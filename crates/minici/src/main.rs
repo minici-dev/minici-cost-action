@@ -1493,7 +1493,7 @@ pub fn route_at_minici_comment_command_with_base(
             let cc = &rep.cost_components;
             let focus_note = if question.contains("wait") || question.contains("slow") {
                 format!(
-                    "- **Wait-Time Focus:** Critical path is `{:.1}m` (`{}`), costing **`${:.2}/mo`** at 40% DORA context-switch loss.\n",
+                    "- **Wait-Time Focus:** Critical path is `{:.1}m` (`{}`), costing **`${:.2}/mo`** `[est.]` (40% context-switch loss x --dev-hourly-rate).\n",
                     rep.critical_path_wait_mins_per_run,
                     cc.lead_time_feedback_tier,
                     rep.monthly_dev_wait_cost_usd
