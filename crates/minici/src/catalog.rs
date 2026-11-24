@@ -1297,20 +1297,32 @@ fn scale_equiv_rates_for_vcpus(s: &mut RunnerSkuSpec) {
         s.blacksmith_equiv_rate_usd = (0.032_f64 * (vc / 4.0).max(1.0) * 10000.0).round() / 10000.0;
         s.self_hosted_spot_rate_usd = (0.022_f64 * (vc / 4.0).max(1.0) * 10000.0).round() / 10000.0;
     } else if s.os.eq_ignore_ascii_case("windows") {
-        s.blacksmith_equiv_rate_usd = ((vc * 0.0020) * 10000.0).round() / 10000.0;
+        s.blacksmith_equiv_rate_usd = ((vc * crate::assumptions::get("runner_vcpu_usd_per_min")) * 10000.0).round() / 10000.0;
         s.self_hosted_spot_rate_usd = ((vc * 0.000875) * 10000.0).round() / 10000.0;
     } else if s.arch == "arm64" {
-        s.blacksmith_equiv_rate_usd = ((vc * 0.0015) * 10000.0).round() / 10000.0;
+        s.blacksmith_equiv_rate_usd = ((vc * crate::assumptions::get("runner_arm_vcpu_usd_per_min")) * 10000.0).round() / 10000.0;
         s.self_hosted_spot_rate_usd = ((vc * 0.00045) * 10000.0).round() / 10000.0;
     } else {
-        s.blacksmith_equiv_rate_usd = ((vc * 0.0020) * 10000.0).round() / 10000.0;
+        s.blacksmith_equiv_rate_usd = ((vc * crate::assumptions::get("runner_vcpu_usd_per_min")) * 10000.0).round() / 10000.0;
         s.self_hosted_spot_rate_usd = ((vc * 0.0006) * 10000.0).round() / 10000.0;
     }
 }
 
 /// Zero-allocation microsecond lookup (`< 5 µs`) resolving any runner label across all providers,
 /// using `EMBEDDED_SKU_CATALOG`, `INFRACOST_CLOUD_CATALOG` for AWS/GCP/Azure instances, and `~/.minici/pricing_overrides.json`.
+/// Resolves a runner label to a SKU, then applies the `vendor_rate_scale` and `free_tier_mins_scale` assumptions.
 pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
+    let mut s = resolve_runner_sku_unscaled(raw_label);
+    let (rate, free) = (crate::assumptions::get("vendor_rate_scale"), crate::assumptions::get("free_tier_mins_scale"));
+    s.rate_per_min_usd *= rate;
+    s.blacksmith_equiv_rate_usd *= rate;
+    s.self_hosted_spot_rate_usd *= rate;
+    s.free_tier_mins_per_month *= free;
+    s.paid_team_included_mins *= free;
+    s
+}
+
+fn resolve_runner_sku_unscaled(raw_label: &str) -> RunnerSkuSpec {
     let lower = raw_label.trim().to_lowercase();
     for spec in EMBEDDED_SKU_CATALOG {
         if lower == spec.sku_label.to_lowercase() {
@@ -1350,7 +1362,7 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
                 ceil_to_whole_minute: false,
                 free_tier_mins_per_month: 0.0,
                 paid_team_included_mins: 0.0,
-                blacksmith_equiv_rate_usd: (cloud.vcpus as f64) * 0.0020,
+                blacksmith_equiv_rate_usd: (cloud.vcpus as f64) * crate::assumptions::get("runner_vcpu_usd_per_min"),
                 self_hosted_spot_rate_usd: spot_per_min,
             };
             scale_equiv_rates_for_vcpus(&mut s);
@@ -1391,7 +1403,7 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
                 ceil_to_whole_minute: false,
                 free_tier_mins_per_month: 0.0,
                 paid_team_included_mins: 0.0,
-                blacksmith_equiv_rate_usd: (seed.vcpus as f64) * 0.0020,
+                blacksmith_equiv_rate_usd: (seed.vcpus as f64) * crate::assumptions::get("runner_vcpu_usd_per_min"),
                 self_hosted_spot_rate_usd: spot_per_min,
             };
             scale_equiv_rates_for_vcpus(&mut s);
@@ -1442,7 +1454,7 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
                 ceil_to_whole_minute: js.ceil_to_whole_minute,
                 free_tier_mins_per_month: if js.uses_allowance { js.included_qty } else { 0.0 },
                 paid_team_included_mins: 0.0,
-                blacksmith_equiv_rate_usd: (js.vcpus as f64) * 0.0020,
+                blacksmith_equiv_rate_usd: (js.vcpus as f64) * crate::assumptions::get("runner_vcpu_usd_per_min"),
                 self_hosted_spot_rate_usd: (js.vcpus as f64) * 0.0006,
             };
             scale_equiv_rates_for_vcpus(&mut s);
@@ -1731,14 +1743,14 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
             s.arch = if is_arm { "arm64" } else { "x86_64" };
             s.vcpus = vc;
             s.ram_gb = (vc as f64) * 4.0;
-            s.rate_per_min_usd = (vc as f64) * 0.0020;
+            s.rate_per_min_usd = (vc as f64) * crate::assumptions::get("runner_vcpu_usd_per_min");
             scale_equiv_rates_for_vcpus(&mut s);
         } else {
             let vc = explicit_vcpus.unwrap_or(2);
             s.vcpus = vc;
             s.ram_gb = (vc as f64) * 4.0;
             s.arch = if is_arm { "arm64" } else { "x86_64" };
-            let per_vcpu = if !is_blacksmith && is_arm { 0.0015 } else { 0.0020 };
+            let per_vcpu = if !is_blacksmith && is_arm { crate::assumptions::get("runner_arm_vcpu_usd_per_min") } else { crate::assumptions::get("runner_vcpu_usd_per_min") };
             s.rate_per_min_usd = ((vc as f64) * per_vcpu * 100000.0).round() / 100000.0;
             s.sku_label = if is_blacksmith {
                 match vc {

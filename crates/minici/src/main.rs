@@ -255,7 +255,7 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                     let repo_opt = extract_json_str(trimmed, "repo");
                     let window_days = extract_json_u32(trimmed, "days")
                         .or_else(|| extract_json_u32(trimmed, "window_days"))
-                        .unwrap_or(30)
+                        .unwrap_or(assumptions::get("analysis_window_days") as u32)
                         .clamp(1, 365);
                     let max_runs = extract_json_u32(trimmed, "max_runs").unwrap_or(300) as usize;
                     let save_dir = if target_arg.exists() {
@@ -2445,7 +2445,7 @@ fn main() {
             let mut compact_json = false;
             let mut force_refresh = false;
             let mut live_sync = false;
-            let mut window_days: u32 = 30;
+            let mut window_days: u32 = assumptions::get("analysis_window_days") as u32;
             let mut max_runs: usize = 300;
             let mut billing_csv: Option<PathBuf> = None;
 
@@ -2461,7 +2461,7 @@ fn main() {
                     "--live" => live_sync = true,
                     "--days" | "--window-days" => {
                         if i + 1 < rest.len() {
-                            window_days = rest[i + 1].parse::<u32>().unwrap_or(30).clamp(1, 365);
+                            window_days = rest[i + 1].parse::<u32>().unwrap_or(assumptions::get("analysis_window_days") as u32).clamp(1, 365);
                             i += 1;
                         }
                     }
@@ -3384,7 +3384,7 @@ fn main() {
             let mut circleci_slug: Option<String> = None;
             let mut billing_csv: Option<PathBuf> = None;
             let mut max_runs: usize = 300;
-            let mut window_days: u32 = 30;
+            let mut window_days: u32 = assumptions::get("analysis_window_days") as u32;
             let mut format = "table".to_string();
             let mut i = 0;
             while i < rest.len() {
@@ -3433,7 +3433,7 @@ fn main() {
                     }
                     "--days" | "--window-days" => {
                         if i + 1 < rest.len() {
-                            window_days = rest[i + 1].parse::<u32>().unwrap_or(30).clamp(1, 365);
+                            window_days = rest[i + 1].parse::<u32>().unwrap_or(assumptions::get("analysis_window_days") as u32).clamp(1, 365);
                             i += 1;
                         }
                     }
@@ -3733,7 +3733,7 @@ fn main() {
             let mut circleci_slug: Option<String> = None;
             let mut out_csv = PathBuf::from(".minici/vendor_telemetry.csv");
             let mut max_runs: usize = 300;
-            let mut window_days: u32 = 30;
+            let mut window_days: u32 = assumptions::get("analysis_window_days") as u32;
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
@@ -3782,7 +3782,7 @@ fn main() {
                     }
                     "--days" | "--window-days" => {
                         if i + 1 < rest.len() {
-                            window_days = rest[i + 1].parse::<u32>().unwrap_or(30).clamp(1, 365);
+                            window_days = rest[i + 1].parse::<u32>().unwrap_or(assumptions::get("analysis_window_days") as u32).clamp(1, 365);
                             i += 1;
                         }
                     }
@@ -4275,7 +4275,7 @@ fn main() {
                 if out.status.success() {
                     let raw = String::from_utf8_lossy(&out.stdout);
                     let plan = extract_json_str(&raw, "plan").unwrap_or_else(|| "starter".to_string());
-                    let ret = extract_json_u32(&raw, "retention_days").unwrap_or(30);
+                    let ret = extract_json_u32(&raw, "retention_days").unwrap_or(assumptions::get("artifact_retention_days") as u32);
                     let max_r = extract_json_u32(&raw, "max_repos").unwrap_or(3);
                     if !quiet {
                         println!(
