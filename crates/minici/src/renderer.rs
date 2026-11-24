@@ -740,7 +740,7 @@ pub fn render_cli_compact_summary_with_opts(
         ));
     }
 
-    out
+    out + &format!("\n{}\n", crate::assumptions::footer())
 }
 
 fn csv_escape(s: &str) -> String {
@@ -1145,7 +1145,7 @@ pub fn render_cli_compact_diff_with_opts(d: &DiffReport, ascii_mode: bool) -> St
         d.delta_monthly_dev_wait_usd.abs(),
         changes_block,
         format!(" {}", rule)
-    )
+    ) + &format!("\n{}\n", crate::assumptions::footer())
 }
 
 fn render_applicable_summary_notes_markdown(r: &BreakdownReport) -> String {
@@ -1438,7 +1438,7 @@ pub fn render_breakdown_markdown(r: &BreakdownReport) -> String {
         r.billed_mins_per_run,
         r.gross_compute_cost_per_run_usd,
         r.gross_monthly_compute_cost_usd
-    )
+    ) + &format!("\n{}\n", crate::assumptions::footer())
 }
 
 pub fn render_diff_markdown(d: &DiffReport) -> String {
@@ -1557,7 +1557,7 @@ pub fn render_diff_markdown_for_platform(d: &DiffReport, platform: &str) -> Stri
         d.delta_monthly_dev_wait_usd.abs(),
         change_lines,
         six_comp_md
-    )
+    ) + &format!("\n{}\n", crate::assumptions::footer())
 }
 
 fn truncate_slack_header(raw: &str) -> String {
