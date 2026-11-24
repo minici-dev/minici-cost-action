@@ -1,6 +1,6 @@
 # MiniCI Compatibility
 
-Verification status per client. Tested on macOS (Darwin 24.1.0) with `minici` 0.9.1 and Claude Code 2.1.309 on 2026-11-24.
+Verification status per client. Tested on macOS (Darwin 24.1.0) with Claude Code 2.1.309, `claude-agent-sdk` 0.2.188 (Python) and `@anthropic-ai/claude-agent-sdk` 0.3.331 (TypeScript) on 2026-11-24. Client runs used a `minici` debug build of `t/T20` merged with `t/T17` (which includes `t/T15`); the server reports `serverInfo.version` 0.9.0.
 
 ## Claude
 
@@ -8,9 +8,22 @@ Verification status per client. Tested on macOS (Darwin 24.1.0) with `minici` 0.
 
 `minici mcp --path <repo>` speaks JSON-RPC over stdio.
 
-- `initialize` answers `protocolVersion: "2024-11-05"` for every requested version: 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25 (probe). The server does not negotiate; it always echoes 2024-11-05. Claude Code connected anyway.
-- `tools/list` returns 8 tools, each with a valid `inputSchema` (`type: object`, `properties` object). Structural check only, not a full JSON Schema meta-validation.
-- Known gap: no tool exposes a `window` input, and `assumptions` is absent from this branch (it lives on `t/T15` and `t/T17`).
+`initialize` negotiates the protocol version. It echoes the client's `protocolVersion` when it is 2024-11-05, 2025-03-26 or 2025-06-18. Any other value, or none, gets the latest supported version, 2025-06-18.
+
+| Client requests | Server answers |
+|-----------------|----------------|
+| 2024-11-05 | 2024-11-05 |
+| 2025-03-26 | 2025-03-26 |
+| 2025-06-18 | 2025-06-18 |
+| 2025-11-25 | 2025-06-18 |
+| (none) | 2025-06-18 |
+
+`tools/list` schemas validate under JSON Schema draft 2020-12 (`Draft202012Validator.check_schema`).
+
+Gaps in the window and assumptions params (T15/T17):
+
+- `t/T20` alone: 8 tools, no `window`, no `assumptions`.
+- `t/T20` merged with `t/T17`: 9 tools (adds `list_assumptions`). `window` appears only on `minici_breakdown` and `minici_diff`. `assumptions` appears on 7 of 9 tools. `minici_sync_live` has neither. The ticket's "every tool" requirement is not met.
 
 ### Claude Code
 
@@ -35,7 +48,7 @@ Smoke test (headless, capped at $0.30):
 ```bash
 claude -p --mcp-config mcp.json --strict-mcp-config \
   --allowedTools "mcp__minici__minici_breakdown" --max-budget-usd 0.3 \
-  --output-format stream-json --verbose \
+  --output-format json \
   "Call the minici_breakdown MCP tool with compact=true, then reply with the single word DONE." < /dev/null
 ```
 
@@ -45,7 +58,7 @@ claude -p --mcp-config mcp.json --strict-mcp-config \
 {"mcpServers":{"minici":{"command":"minici","args":["mcp","--path","/abs/path/to/repo"]}}}
 ```
 
-Result on 2026-11-24: server `connected`, `mcp__minici__minici_breakdown` called, `is_error: false`, reported cost $0.093.
+Result on 2026-11-24: `subtype: success`, `is_error: false`, `result: DONE`, `num_turns: 3`, no permission denials, reported cost $0.104.
 
 ### Claude Desktop
 
@@ -61,11 +74,11 @@ Config file, merged into the existing `mcpServers` object:
 {"mcpServers":{"minici":{"command":"minici","args":["mcp","--path","/abs/path/to/repo"]}}}
 ```
 
-Not run: Claude Desktop is not installed on the test machine. Use the absolute path from `which minici` if Desktop cannot resolve the command (untested).
+Not run: Claude Desktop is not installed on the test machine. If Desktop cannot resolve `minici` from its PATH, use the absolute path from `which minici` (untested).
 
-### Claude Agent SDK (Python)
+### Claude Agent SDK
 
-Installed `claude-agent-sdk` 0.2.188 in a temp venv. Verified run:
+Python (`claude-agent-sdk` 0.2.188). Verified run: `minici` connected, `success`, `DONE`, cost $0.0064.
 
 ```python
 import anyio
@@ -96,13 +109,41 @@ async def main() -> None:
 anyio.run(main)
 ```
 
-Result: minici `connected`, `success`, `DONE`, cost $0.0018. Note `max_turns` must leave room for the tool call and the final answer: `max_turns=2` stopped with `error_max_turns`, `4` succeeded. A first run with the default model hit `max_budget_usd` 0.3 at $0.34 because the cap is checked after a turn.
+TypeScript (`@anthropic-ai/claude-agent-sdk` 0.3.331). Verified run: `minici` connected, `success`, `DONE`, cost $0.0019.
 
-TypeScript (`@anthropic-ai/claude-agent-sdk`): not run.
+```js
+import { query } from "@anthropic-ai/claude-agent-sdk";
 
-### Plugin and skill
+const REPO = "/abs/path/to/repo";
 
-- `claude plugin validate .` passes (marketplace and plugin manifests).
-- `skills/minici-cost/SKILL.md` frontmatter: `name` matches the directory; `description` is 736 characters (limit 1024) and includes the "Use this skill whenever..." trigger.
-- The plugin ships no hooks. The `init-hooks` command writes `.claude/settings.json` with `minici breakdown --path . --hook pre-tool-use`, a plain command with no shell syntax. Measured at about 0.00 s on macOS. Windows not tested.
-- Windows gap: `skills/minici-cost/scripts/ensure_minici.sh` is bash-only (`#!/usr/bin/env bash`, `set -euo pipefail`) and has no PowerShell counterpart.
+for await (const message of query({
+  prompt: "Call the minici_breakdown MCP tool with compact=true, then reply with the single word DONE.",
+  options: {
+    cwd: REPO,
+    mcpServers: { minici: { type: "stdio", command: "minici", args: ["mcp", "--path", REPO] } },
+    allowedTools: ["mcp__minici__minici_breakdown"],
+    model: "claude-haiku-5-5",
+    maxTurns: 4,
+    maxBudgetUsd: 0.15,
+  },
+})) {
+  if (message.type === "system" && message.subtype === "init") {
+    console.log(message.mcp_servers.filter((s) => s.name === "minici"));
+  }
+  if (message.type === "result") {
+    console.log(message.subtype, message.is_error, message.total_cost_usd, message.result);
+  }
+}
+```
+
+Both runs used a `minici` symlink on PATH pointing at the merged debug build. `max_turns` must leave room for the tool call and the final answer: `2` stopped with `error_max_turns`, `4` succeeded. The budget cap is checked after a turn, so an earlier run overshot a $0.30 cap at $0.34; use a cap with headroom.
+
+### Plugin, skill and hooks
+
+- `claude plugin validate .` passes ("Validation passed"). The safety scan and policy review are not part of that command.
+- `skills/minici-cost/SKILL.md` frontmatter has only `name` and `description`. `name` matches the directory. `description` is 736 characters (limit 1024) and includes the "Use this skill whenever..." trigger.
+- The plugin ships no hooks of its own. `init-hooks` writes two:
+  - PreToolUse (`Edit|Write|MultiEdit`): `minici breakdown --path . --hook pre-tool-use`. About 0.01 s wall time on macOS.
+  - PostToolUse (`Edit|Write|MultiEdit`): `minici diff --path . --compare-to HEAD`. About 0.07 s on macOS.
+  - Both are under the 200 ms budget. Both commands are plain argv with no shell syntax, so they should run on Windows if `minici` is on PATH. Windows not tested.
+- Windows gap: `skills/minici-cost/scripts/ensure_minici.sh` is bash-only (`#!/usr/bin/env bash`, `set -euo pipefail`). `SKILL.md` tells the agent to run it with `bash`. There is no PowerShell counterpart.
