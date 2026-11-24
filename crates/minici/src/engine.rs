@@ -12,11 +12,12 @@
 //!    - **Paid-Tier / FinOps Metrics:** Billed Runner Compute Cost (`$`), Hidden Artifact Storage Markup (`$0.25/GB` vs `$0.023` S3),
 //!      and the `5,000 min/mo` Self-Hosted / Blacksmith Break-Even analysis.
 
+use crate::assumptions;
 use crate::catalog::{
     infracost_aws_nat_gateway_rate_usd, infracost_ec2_runner_profile, resolve_runner_sku,
     stack_cache_savings_profile, vendor_cache_mechanics,
     ARTIFACT_STORAGE_S3_INTELLIGENT_USD_PER_GB_MO, ARTIFACT_STORAGE_S3_USD_PER_GB_MO,
-    ARTIFACT_STORAGE_VENDOR_USD_PER_GB_MO, AWS_CROSS_AZ_USD_PER_GB, AWS_CROSS_REGION_USD_PER_GB,
+    AWS_CROSS_AZ_USD_PER_GB, AWS_CROSS_REGION_USD_PER_GB,
     AWS_INTERNET_EGRESS_USD_PER_GB, AWS_VPC_ENDPOINT_USD_PER_GB,
     SELF_HOSTED_BREAKEVEN_MINS_PER_MONTH, SELF_HOSTED_C5_4XLARGE_SPOT_BREAKEVEN_MINS,
     SELF_HOSTED_VPS_BASE_MONTHLY_USD,
@@ -60,11 +61,11 @@ impl Default for UsageConfig {
     fn default() -> Self {
         Self {
             tier: "auto".to_string(),
-            prs_per_week: 25.0,
-            pushes_per_pr: 4.0,
-            dev_hourly_rate_usd: 65.0,
-            artifact_gb_per_run: 0.25,
-            artifact_retention_days: 30,
+            prs_per_week: crate::assumptions::get("prs_per_week"),
+            pushes_per_pr: crate::assumptions::get("pushes_per_pr"),
+            dev_hourly_rate_usd: crate::assumptions::get("dev_hourly_rate_usd"),
+            artifact_gb_per_run: crate::assumptions::get("artifact_gb_per_run"),
+            artifact_retention_days: crate::assumptions::get("artifact_retention_days") as u32,
         }
     }
 }
@@ -1037,8 +1038,11 @@ fn load_usage_config(root: &Path, override_cfg: Option<UsageConfig>) -> UsageCon
         root
     };
     let usage_file = base_dir.join("minici-usage.yml");
+    // The repo file is the lowest explicit layer; `--assume`, env, and MCP values beat it.
+    assumptions::set_file_layer(Vec::new());
     if usage_file.is_file() {
         if let Ok(raw) = fs::read_to_string(&usage_file) {
+            assumptions::set_file_layer(assumptions::parse_file(&raw));
             for line in raw.lines() {
                 let t = line.trim();
                 if t.starts_with('#') || !t.contains(':') {
@@ -1046,6 +1050,9 @@ fn load_usage_config(root: &Path, override_cfg: Option<UsageConfig>) -> UsageCon
                 }
                 let parts: Vec<&str> = t.splitn(2, ':').collect();
                 let k = parts[0].trim();
+                if assumptions::is_explicit(k) {
+                    continue;
+                }
                 let v = parts[1]
                     .split('#')
                     .next()
@@ -5373,7 +5380,7 @@ pub fn analyze_path_with_telemetry(
     };
     let billed_mins_per_run: f64 = jobs.iter().map(|j| j.total_billed_mins_all_matrix).sum();
 
-    let pr_monthly_runs = (usage.prs_per_week * usage.pushes_per_pr * 4.33).round();
+    let pr_monthly_runs = (usage.prs_per_week * usage.pushes_per_pr * assumptions::get("weeks_per_month")).round();
     let lookup_fixed_wf_runs = |wf_file: &str| -> Option<f64> {
         let wf_base = wf_file.rsplit('/').next().unwrap_or(wf_file);
         hygiene
@@ -5812,7 +5819,7 @@ pub fn analyze_path_with_telemetry(
         ((monthly_created_gb * (configured_retention_days as f64 / 30.0)) * 100.0).round() / 100.0
     };
     let monthly_vendor_storage_configured_usd =
-        ((steady_state_stored_gb_configured * ARTIFACT_STORAGE_VENDOR_USD_PER_GB_MO) * 100.0)
+        ((steady_state_stored_gb_configured * crate::assumptions::get("artifact_storage_usd_per_gb_mo")) * 100.0)
             .round()
             / 100.0;
     let included_storage_gb = if visibility == RepoVisibility::Public {
@@ -5826,7 +5833,7 @@ pub fn analyze_path_with_telemetry(
         (steady_state_stored_gb_configured - included_storage_gb).max(0.0)
     };
     let net_billed_vendor_storage_configured_usd =
-        ((net_billable_storage_gb * ARTIFACT_STORAGE_VENDOR_USD_PER_GB_MO) * 100.0).round() / 100.0;
+        ((net_billable_storage_gb * crate::assumptions::get("artifact_storage_usd_per_gb_mo")) * 100.0).round() / 100.0;
     let monthly_infracost_s3_configured_usd =
         ((steady_state_stored_gb_configured * ARTIFACT_STORAGE_S3_USD_PER_GB_MO) * 100.0).round()
             / 100.0;
@@ -5846,10 +5853,10 @@ pub fn analyze_path_with_telemetry(
             )
         };
     let monthly_vendor_storage_90d_usd =
-        ((steady_state_stored_gb_90d * ARTIFACT_STORAGE_VENDOR_USD_PER_GB_MO) * 100.0).round()
+        ((steady_state_stored_gb_90d * crate::assumptions::get("artifact_storage_usd_per_gb_mo")) * 100.0).round()
             / 100.0;
     let monthly_vendor_storage_14d_usd =
-        ((steady_state_stored_gb_14d * ARTIFACT_STORAGE_VENDOR_USD_PER_GB_MO) * 100.0).round()
+        ((steady_state_stored_gb_14d * crate::assumptions::get("artifact_storage_usd_per_gb_mo")) * 100.0).round()
             / 100.0;
     let monthly_infracost_s3_standard_90d_usd =
         ((steady_state_stored_gb_90d * ARTIFACT_STORAGE_S3_USD_PER_GB_MO) * 100.0).round() / 100.0;
@@ -7390,7 +7397,7 @@ pub fn analyze_path_with_telemetry(
     {
         (obs_prs as f64).max(1.0)
     } else {
-        (usage.prs_per_week * 4.33).max(1.0)
+        (usage.prs_per_week * assumptions::get("weeks_per_month")).max(1.0)
     };
     let est_monthly_deploys = if jobs.is_empty() {
         0.0

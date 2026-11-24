@@ -5,6 +5,7 @@
 //! Zero external crate dependencies (`std` only) so it compiles offline in < 2s anywhere.
 //! Always exits with Code 0 (`Informational Only`).
 
+pub mod assumptions;
 pub mod catalog;
 pub mod engine;
 pub mod jev;
@@ -159,7 +160,7 @@ fn mcp_cache_key(tool: &str, target: &Path, extra: &str) -> String {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    format!("{}|{}|{}|{}|{}", tool, target.display(), extra, mtime, lock_mtime)
+    format!("{}|{}|{}|{}|{}|{}", tool, target.display(), extra, mtime, lock_mtime, assumptions::footer())
 }
 
 pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String> {
@@ -179,19 +180,22 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
         "ping" => Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{}}}}", id)),
         "tools/list" => Some(format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[\
-{{\"name\":\"minici_breakdown\",\"description\":\"Calculate 24-model CI/CD workflow cost, unit economics ($/PR), free-tier quota burn %, developer wait-time breakdown, and per-job YAML line spans\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\",\"description\":\"Repository path or GitHub owner/repo\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient agent digest (<2KB) instead of full 24-model ledger\"}}}}}}}},\
-{{\"name\":\"minici_diff\",\"description\":\"Compare Pull Request / Merge Request CI workflow cost delta against a base branch\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient diff digest (<2KB)\"}}}}}}}},\
+{{\"name\":\"minici_breakdown\",\"description\":\"Calculate 24-model CI/CD workflow cost, unit economics ($/PR), free-tier quota burn %, developer wait-time breakdown, and per-job YAML line spans\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\",\"description\":\"Repository path or GitHub owner/repo\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient agent digest (<2KB) instead of full 24-model ledger\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
+{{\"name\":\"minici_diff\",\"description\":\"Compare Pull Request / Merge Request CI workflow cost delta against a base branch\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient diff digest (<2KB)\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
 {{\"name\":\"minici_sync_live\",\"description\":\"Sync live GitHub Actions telemetry (ETag 304 conditional cache) or FOCUS v1.1 billing CSV into .minici/telemetry.lock.json\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"repo\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}}}}}}}},\
-{{\"name\":\"minici_permissions\",\"description\":\"Audit CI token least-privilege scopes (Actions: Read, Metadata: Read, Contents: Read for private YAML only) and report 108-attribute telemetry coverage\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"repo\":{{\"type\":\"string\"}},\"vendor\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}},\"live\":{{\"type\":\"boolean\"}}}}}}}},\
-{{\"name\":\"minici_anomalies\",\"description\":\"Inspect 7d/23d CI spend burn velocity, projected EOM bill, quota exhaustion day, and missing timeout-minutes exposure\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}}}}}}}},\
-{{\"name\":\"minici_shrink\",\"description\":\"Generate surgical comment-preserving YAML optimizations (concurrency, timeout-minutes, shallow clone, cache, retention-days, plus optional Rust CI toolchain swapper & scoped rust-everywhere CI converter) verified by shadow DiffReport\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"security\":{{\"type\":\"boolean\"}},\"rust_tools\":{{\"type\":\"boolean\"}},\"rust_everywhere\":{{\"type\":\"boolean\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}}}}}}}},\
-{{\"name\":\"minici_migrate\",\"description\":\"Evaluate safe runner migration (arm64 / high-speed / spot) or 7x7 cross-platform CI translation with 5-Layer Switching TCO payback verdict\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"from\":{{\"type\":\"string\"}},\"target\":{{\"type\":\"string\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}}}}}}}},\
-{{\"name\":\"minici_ask\",\"description\":\"Answer any free-form natural-language CI/CD FinOps question by routing intent via Jev /v1/systemone and grounding 100% of dollar figures in the 24-model engine\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"question\":{{\"type\":\"string\"}},\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}}}},\"required\":[\"question\"]}}}}\
+{{\"name\":\"minici_permissions\",\"description\":\"Audit CI token least-privilege scopes (Actions: Read, Metadata: Read, Contents: Read for private YAML only) and report 108-attribute telemetry coverage\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"repo\":{{\"type\":\"string\"}},\"vendor\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}},\"live\":{{\"type\":\"boolean\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
+{{\"name\":\"minici_anomalies\",\"description\":\"Inspect 7d/23d CI spend burn velocity, projected EOM bill, quota exhaustion day, and missing timeout-minutes exposure\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
+{{\"name\":\"minici_shrink\",\"description\":\"Generate surgical comment-preserving YAML optimizations (concurrency, timeout-minutes, shallow clone, cache, retention-days, plus optional Rust CI toolchain swapper & scoped rust-everywhere CI converter) verified by shadow DiffReport\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"security\":{{\"type\":\"boolean\"}},\"rust_tools\":{{\"type\":\"boolean\"}},\"rust_everywhere\":{{\"type\":\"boolean\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
+{{\"name\":\"minici_migrate\",\"description\":\"Evaluate safe runner migration (arm64 / high-speed / spot) or 7x7 cross-platform CI translation with 5-Layer Switching TCO payback verdict\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"from\":{{\"type\":\"string\"}},\"target\":{{\"type\":\"string\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
+{{\"name\":\"minici_ask\",\"description\":\"Answer any free-form natural-language CI/CD FinOps question by routing intent via Jev /v1/systemone and grounding 100% of dollar figures in the 24-model engine\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"question\":{{\"type\":\"string\"}},\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}},\"required\":[\"question\"]}}}},\
+{{\"name\":\"list_assumptions\",\"description\":\"List every cost assumption with its effective value, default, unit, and origin (flag, env, file, or default)\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{}}}}}}\
 ]}}}}",
             id
         )),
         "tools/call" => {
             let tool_name = extract_json_str(trimmed, "name").unwrap_or_else(|| "minici_breakdown".to_string());
+            // Per-request `assumptions` apply until this arm returns (the guard restores the prior state).
+            let _assumption_scope = assumptions::RequestScope::enter(trimmed);
             let target_arg = extract_json_str(trimmed, "path")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| default_path.to_path_buf());
@@ -396,6 +400,7 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                     }
                     res
                 }
+                "list_assumptions" => assumptions::list_json(),
                 other_tool => {
                     is_error = true;
                     format!(
@@ -2141,6 +2146,13 @@ fn extract_pr_number_from_event_json(raw: &str) -> Option<u64> {
     None
 }
 
+/// Registers one `--assume key=value`; a bad pair is reported and skipped.
+fn assumption_flag(pair: &str) {
+    if let Err(e) = assumptions::set_flag(pair) {
+        eprintln!("⚠️ minici: --assume ignored: {}", e);
+    }
+}
+
 fn parse_non_negative_finite_f64(raw: &str, flag_name: &str, default_val: f64) -> f64 {
     match raw.trim().parse::<f64>() {
         Ok(v) if v.is_finite() && v >= 0.0 => v,
@@ -2372,10 +2384,28 @@ fn load_or_analyze_ext(path: &Path, cfg: Option<UsageConfig>, force_refresh: boo
 fn main() {
     let raw_args: Vec<String> = env::args().skip(1).collect();
     let mut args: Vec<String> = Vec::with_capacity(raw_args.len());
+    // `--assume key=value` feeds the assumptions registry; legacy per-flag options also register.
+    let mut assume_next = false;
+    let mut legacy_key: Option<&'static str> = None;
     for a in raw_args {
-        if a == "--consent" || a == "--yes" {
+        if std::mem::take(&mut assume_next) {
+            assumption_flag(&a);
+        } else if let Some(key) = legacy_key.take() {
+            assumption_flag(&format!("{}={}", key, a));
+            args.push(a);
+        } else if let Some(pair) = a.strip_prefix("--assume=") {
+            assumption_flag(pair);
+        } else if a == "--assume" {
+            assume_next = true;
+        } else if a == "--consent" || a == "--yes" {
             permissions::set_session_consent(true);
         } else {
+            legacy_key = match a.as_str() {
+                "--prs-per-week" => Some("prs_per_week"),
+                "--pushes-per-pr" => Some("pushes_per_pr"),
+                "--dev-hourly-rate" => Some("dev_hourly_rate_usd"),
+                _ => None,
+            };
             args.push(a);
         }
     }
@@ -2406,9 +2436,9 @@ fn main() {
             let mut format = "table".to_string();
             let mut out_file: Option<PathBuf> = None;
             let mut tier = "auto".to_string();
-            let mut prs_per_week = 25.0_f64;
-            let mut pushes_per_pr = 4.0_f64;
-            let mut dev_hourly_rate = 65.0_f64;
+            let mut prs_per_week = assumptions::get("prs_per_week");
+            let mut pushes_per_pr = assumptions::get("pushes_per_pr");
+            let mut dev_hourly_rate = assumptions::get("dev_hourly_rate_usd");
             let mut hook: Option<String> = None;
             let mut benchmark = false;
             let mut quiet = false;
@@ -2484,19 +2514,19 @@ fn main() {
                     }
                     "--prs-per-week" => {
                         if i + 1 < rest.len() {
-                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", 25.0);
+                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", assumptions::get("prs_per_week"));
                             i += 1;
                         }
                     }
                     "--pushes-per-pr" => {
                         if i + 1 < rest.len() {
-                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", 4.0);
+                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", assumptions::get("pushes_per_pr"));
                             i += 1;
                         }
                     }
                     "--dev-hourly-rate" => {
                         if i + 1 < rest.len() {
-                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", 65.0);
+                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", assumptions::get("dev_hourly_rate_usd"));
                             i += 1;
                         }
                     }
@@ -2737,9 +2767,9 @@ fn main() {
             let mut compact_json = false;
             let mut custom_usage = false;
             let mut tier = "auto".to_string();
-            let mut prs_per_week = 25.0_f64;
-            let mut pushes_per_pr = 4.0_f64;
-            let mut dev_hourly_rate = 65.0_f64;
+            let mut prs_per_week = assumptions::get("prs_per_week");
+            let mut pushes_per_pr = assumptions::get("pushes_per_pr");
+            let mut dev_hourly_rate = assumptions::get("dev_hourly_rate_usd");
 
             let mut i = 0;
             while i < rest.len() {
@@ -2791,21 +2821,21 @@ fn main() {
                     }
                     "--prs-per-week" => {
                         if i + 1 < rest.len() {
-                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", 25.0);
+                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", assumptions::get("prs_per_week"));
                             custom_usage = true;
                             i += 1;
                         }
                     }
                     "--pushes-per-pr" => {
                         if i + 1 < rest.len() {
-                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", 4.0);
+                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", assumptions::get("pushes_per_pr"));
                             custom_usage = true;
                             i += 1;
                         }
                     }
                     "--dev-hourly-rate" => {
                         if i + 1 < rest.len() {
-                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", 65.0);
+                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", assumptions::get("dev_hourly_rate_usd"));
                             custom_usage = true;
                             i += 1;
                         }
@@ -2892,9 +2922,9 @@ fn main() {
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false);
             let mut tier = "auto".to_string();
-            let mut prs_per_week = 25.0_f64;
-            let mut pushes_per_pr = 4.0_f64;
-            let mut dev_hourly_rate = 65.0_f64;
+            let mut prs_per_week = assumptions::get("prs_per_week");
+            let mut pushes_per_pr = assumptions::get("pushes_per_pr");
+            let mut dev_hourly_rate = assumptions::get("dev_hourly_rate_usd");
             let mut custom_usage = false;
             let mut quiet = false;
 
@@ -2973,21 +3003,21 @@ fn main() {
                     }
                     "--prs-per-week" => {
                         if i + 1 < rest.len() {
-                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", 25.0);
+                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", assumptions::get("prs_per_week"));
                             custom_usage = true;
                             i += 1;
                         }
                     }
                     "--pushes-per-pr" => {
                         if i + 1 < rest.len() {
-                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", 4.0);
+                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", assumptions::get("pushes_per_pr"));
                             custom_usage = true;
                             i += 1;
                         }
                     }
                     "--dev-hourly-rate" => {
                         if i + 1 < rest.len() {
-                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", 65.0);
+                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", assumptions::get("dev_hourly_rate_usd"));
                             custom_usage = true;
                             i += 1;
                         }

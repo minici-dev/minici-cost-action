@@ -107,7 +107,7 @@ pub fn infracost_ec2_runner_profile(
     let inst_token = base.0.split_whitespace().next().unwrap_or("");
     let reg = std::env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
     if let Some((od_hr, spot_hr, _, _)) = crate::providers::load_cached_cloud_price(inst_token, &reg) {
-        let od_mo = ((od_hr * 730.0) * 100.0).round() / 100.0;
+        let od_mo = ((od_hr * crate::assumptions::get("hours_per_month")) * 100.0).round() / 100.0;
         return (base.0, od_hr, od_mo, spot_hr);
     }
     base
