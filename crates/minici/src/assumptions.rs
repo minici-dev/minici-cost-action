@@ -315,7 +315,8 @@ mod tests {
     fn mcp_tools_list_exposes_assumptions_on_cost_tools() {
         let req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#;
         let out = crate::handle_mcp_jsonrpc_line(req, std::path::Path::new(".")).unwrap();
-        assert_eq!(out.matches("\"assumptions\":{\"type\":\"object\"").count(), 7);
+        // Every MCP tool takes per-call overrides (sync_live and list_assumptions included).
+        assert_eq!(out.matches("\"assumptions\":{\"type\":\"object\"").count(), 9);
         assert!(out.contains("\"name\":\"list_assumptions\""));
     }
 
