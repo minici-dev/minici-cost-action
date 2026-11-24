@@ -719,6 +719,8 @@ pub struct BreakdownReport {
     pub exceeds_5000m_self_hosted_breakeven: bool,
     pub cost_components: CostComponentsBreakdown,
     pub jobs: Vec<ExpandedJobCost>,
+    /// Window totals from the live sync (`None` for static estimates).
+    pub window_metrics: Option<crate::window::WindowMetrics>,
 }
 
 impl BreakdownReport {
@@ -885,7 +887,25 @@ impl BreakdownReport {
         )
     }
 
+    /// Full JSON report. When window totals exist, appends `window` and `metrics` (the `metrics.json` shape).
     pub fn to_json(&self) -> String {
+        let base = self.to_json_base();
+        match &self.window_metrics {
+            None => base,
+            Some(m) => {
+                let body = base.trim_end().strip_suffix('}').unwrap_or(&base).trim_end();
+                format!(
+                    "{},\n  \"window\": {},\n  \"monthly_projection_basis\": \"{}\",\n  \"metrics\": {}\n}}",
+                    body,
+                    m.window.to_json(),
+                    m.window.projection_basis(),
+                    m.to_json()
+                )
+            }
+        }
+    }
+
+    fn to_json_base(&self) -> String {
         let provs: Vec<String> = self
             .detected_providers
             .iter()
@@ -7866,6 +7886,7 @@ pub fn analyze_path_with_telemetry(
     let elapsed_us = t0.elapsed().as_micros().max(1);
 
     BreakdownReport {
+        window_metrics: active_telemetry.as_ref().and_then(|t| t.window_metrics.clone()),
         target_path: target.display().to_string(),
         provenance_mode,
         execution_time_us: elapsed_us,

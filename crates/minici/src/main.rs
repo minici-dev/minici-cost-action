@@ -14,6 +14,7 @@ pub mod permissions;
 pub mod providers;
 pub mod renderer;
 pub mod telemetry;
+pub mod window;
 
 use engine::{analyze_path, analyze_path_with_telemetry, compute_diff, BreakdownReport, UsageConfig};
 use renderer::{
@@ -60,6 +61,10 @@ OPTIONS (breakdown):\n  \
   --path <PATH_OR_URL>       Local repo path OR public GitHub URL (e.g. https://github.com/owner/repo) [default: .]\n  \
   --repo <URL_OR_SLUG>       Alias for --path: pass https://github.com/owner/repo or owner/repo directly\n  \
   --live                     Sync live GitHub Actions run/job telemetry before computing breakdown\n  \
+  --window <1d|7d|30d|90d>   Measured window ending today, UTC (implies --live) [default: 30d; --days N is an alias]\n  \
+  --date <YYYY-MM-DD>        Measured window = one UTC day (implies --live)\n  \
+  --since <DATE> [--until <DATE>]  Measured UTC date range, inclusive (implies --live; --until defaults to today)\n  \
+  --tz <UTC>                 Windows are UTC only; any other zone is rejected\n  \
   --billing-csv <FILE>       Reconcile breakdown against GitHub, CircleCI, GitLab, or FOCUS v1.1 billing CSV\n  \
   --refresh                  Force re-fetch of cached public GitHub repository workflows\n  \
   --format <FMT>             Output format: table, markdown, json, html, or csv [default: table]\n  \
@@ -253,10 +258,7 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                 "minici_sync_live" => {
                     mcp_invalidate_cache();
                     let repo_opt = extract_json_str(trimmed, "repo");
-                    let window_days = extract_json_u32(trimmed, "days")
-                        .or_else(|| extract_json_u32(trimmed, "window_days"))
-                        .unwrap_or(assumptions::get("analysis_window_days") as u32)
-                        .clamp(1, 365);
+                    let win_args = mcp_window_args(trimmed);
                     let max_runs = extract_json_u32(trimmed, "max_runs").unwrap_or(300) as usize;
                     let save_dir = if target_arg.exists() {
                         target_arg.clone()
@@ -287,7 +289,10 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                         let slug = repo_opt
                             .or_else(|| infer_github_slug_from_dir(&target_arg))
                             .unwrap_or_else(|| target_arg.display().to_string());
-                        match telemetry::sync_github_live_telemetry_window(&slug, Some(&save_dir), max_runs, window_days) {
+                        match win_args
+                            .resolve(now_epoch_s())
+                            .and_then(|win| telemetry::sync_github_live_telemetry_range(&slug, Some(&save_dir), max_runs, &win))
+                        {
                             Ok(snap) => snap.to_json(),
                             Err(e) => format!(
                                 "{{\"status\":\"offline_fallback\",\"repo\":\"{}\",\"note\":\"{}\"}}",
@@ -372,10 +377,11 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                     jev::answer_natural_language_finops_query(&q, &target_arg, cmp_opt.as_deref()).to_json()
                 }
                 "minici_breakdown" => {
+                    let win_args = mcp_window_args(trimmed);
                     let ck = mcp_cache_key(
                         if want_compact { "breakdown_compact" } else { "breakdown" },
                         &target_arg,
-                        "",
+                        &format!("{:?}", win_args),
                     );
                     if let Ok(guard) = MCP_RESPONSE_CACHE.lock() {
                         if let Some((_, cached)) = guard.iter().find(|(k, _)| k == &ck) {
@@ -386,17 +392,20 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                             ));
                         }
                     }
-                    let rep = load_or_analyze_in_repo(&target_arg, None, None, false, true);
-                    let res = if want_compact {
-                        rep.to_compact_json()
-                    } else {
-                        rep.to_json()
-                    };
-                    if let Ok(mut guard) = MCP_RESPONSE_CACHE.lock() {
-                        if guard.len() >= 32 {
-                            guard.remove(0);
+                    let res = match mcp_breakdown_payload(&target_arg, &win_args, want_compact) {
+                        Ok(res) => res,
+                        Err(e) => {
+                            is_error = true;
+                            format!("{{\"error\":\"{}\"}}", engine::json_escape(&e))
                         }
-                        guard.push((ck, res.clone()));
+                    };
+                    if !is_error {
+                        if let Ok(mut guard) = MCP_RESPONSE_CACHE.lock() {
+                            if guard.len() >= 32 {
+                                guard.remove(0);
+                            }
+                            guard.push((ck, res.clone()));
+                        }
                     }
                     res
                 }
@@ -435,6 +444,35 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
             }
         }
     }
+}
+
+/// Window params for MCP tools: `window` (`7d`), `days`/`window_days`, `date`, `since`, `until`, `tz`.
+fn mcp_window_args(raw: &str) -> window::WindowArgs {
+    let mut args = window::WindowArgs::default();
+    for (flag, key) in [("--window", "window"), ("--date", "date"), ("--since", "since"), ("--until", "until"), ("--tz", "tz")] {
+        if let Some(v) = extract_json_str(raw, key) {
+            args.set(flag, &v);
+        }
+    }
+    if let Some(d) = extract_json_u32(raw, "days").or_else(|| extract_json_u32(raw, "window_days")) {
+        args.set("--days", &d.to_string());
+    }
+    args
+}
+
+/// `minici_breakdown` payload. Without window params it reuses the local estimate; with them it
+/// live-syncs that window and includes its totals (`window` + `metrics`).
+fn mcp_breakdown_payload(target: &Path, win_args: &window::WindowArgs, compact: bool) -> Result<String, String> {
+    let rep = if *win_args == window::WindowArgs::default() {
+        load_or_analyze_in_repo(target, None, None, false, true)
+    } else {
+        let win = win_args.resolve(now_epoch_s())?;
+        let slug = infer_github_slug_from_dir(target)
+            .ok_or_else(|| "cannot infer GitHub owner/repo for a windowed breakdown; point path at a repo checkout".to_string())?;
+        let snap = telemetry::sync_github_live_telemetry_range(&slug, Some(target), 300, &win)?;
+        engine::analyze_path_with_telemetry(target, None, Some(snap))
+    };
+    Ok(if compact { rep.to_compact_json() } else { rep.to_json() })
 }
 
 fn extract_json_u32(raw: &str, key: &str) -> Option<u32> {
@@ -788,6 +826,24 @@ fn resolve_target_to_dir_in_repo(
     }
 
     (p.to_path_buf(), None, raw_spec.to_string())
+}
+
+fn now_epoch_s() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Resolves the shared `--window/--days/--date/--since/--until/--tz` flags; prints the error and returns `None` if invalid.
+fn resolve_window_or_report(args: &window::WindowArgs) -> Option<window::ReportWindow> {
+    match args.resolve(now_epoch_s()) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            eprintln!("❌ {}", e);
+            None
+        }
+    }
 }
 
 fn load_or_analyze(path: &Path, cfg: Option<UsageConfig>) -> BreakdownReport {
@@ -2231,7 +2287,8 @@ fn print_subcommand_help(sub: &str) {
                --circleci <ORG/REPO>          CircleCI v2 project slug\n\
                --bitbucket <WORKSPACE/REPO>   Bitbucket repository slug\n\
                --billing-csv <FILE>           FOCUS v1.1 or vendor billing CSV/TSV file\n\
-               --days, --window-days <NUM>    Observation window in days (1..365) [default: 30]\n\
+               --window <1d|7d|30d|90d>       Window ending today, UTC [default: 30d; --days/--window-days N alias]\n\
+               --date <YYYY-MM-DD>            One UTC day; or --since <DATE> [--until <DATE>] for a range\n\
                --max-runs <NUM>               Maximum workflow runs to sample across pages [default: 300]\n\
                --format <table|json>          Output format [default: table]"
         ),
@@ -2292,7 +2349,8 @@ fn print_subcommand_help(sub: &str) {
                --gitlab <GROUP/PROJECT>       Pull GitLab CI job telemetry into normalized CSV\n\
                --circleci <ORG/REPO>          Pull CircleCI v2 workflow insights into normalized CSV\n\
                --bitbucket <WORKSPACE/REPO>   Pull Bitbucket Pipelines step telemetry into normalized CSV\n\
-               --days, --window-days <NUM>    Observation window in days (1..365) [default: 30]\n\
+               --window <1d|7d|30d|90d>       Window ending today, UTC [default: 30d; --days/--window-days N alias]\n\
+               --date <YYYY-MM-DD>            One UTC day; or --since <DATE> [--until <DATE>] for a range\n\
                --out, --out-file <FILE>       Destination CSV path [default: .minici/vendor_telemetry.csv]\n\
                --max-runs <NUM>               Maximum runs to fetch across pages [default: 300]"
         ),
@@ -2445,7 +2503,7 @@ fn main() {
             let mut compact_json = false;
             let mut force_refresh = false;
             let mut live_sync = false;
-            let mut window_days: u32 = assumptions::get("analysis_window_days") as u32;
+            let mut win_args = window::WindowArgs::default();
             let mut max_runs: usize = 300;
             let mut billing_csv: Option<PathBuf> = None;
 
@@ -2459,9 +2517,9 @@ fn main() {
                         }
                     }
                     "--live" => live_sync = true,
-                    "--days" | "--window-days" => {
+                    "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz" => {
                         if i + 1 < rest.len() {
-                            window_days = rest[i + 1].parse::<u32>().unwrap_or(assumptions::get("analysis_window_days") as u32).clamp(1, 365);
+                            win_args.set(&rest[i], &rest[i + 1]);
                             i += 1;
                         }
                     }
@@ -2599,6 +2657,13 @@ fn main() {
                 return;
             }
 
+            // An explicit window asks for measured data, so `--window`/`--date`/`--since` imply `--live`.
+            if win_args.window.is_some() || win_args.date.is_some() || win_args.since.is_some() {
+                live_sync = true;
+            }
+            let Some(win) = resolve_window_or_report(&win_args) else {
+                std::process::exit(2);
+            };
             let mut telem_override: Option<telemetry::CanonicalTelemetrySnapshot> = None;
             if live_sync {
                 let raw_s = path.to_str().unwrap_or(".");
@@ -2615,8 +2680,13 @@ fn main() {
                     infer_github_slug_from_dir(&res_dir)
                 };
                 if let Some(repo_slug) = slug {
-                    if let Ok(snap) = telemetry::sync_github_live_telemetry_window(&repo_slug, Some(&res_dir), max_runs, window_days) {
-                        telem_override = Some(snap);
+                    match telemetry::sync_github_live_telemetry_range(&repo_slug, Some(&res_dir), max_runs, &win) {
+                        Ok(snap) => telem_override = Some(snap),
+                        Err(e) => {
+                            if !quiet {
+                                eprintln!("⚠️ Live telemetry not applied: {}", e);
+                            }
+                        }
                     }
                 }
             }
@@ -3384,7 +3454,7 @@ fn main() {
             let mut circleci_slug: Option<String> = None;
             let mut billing_csv: Option<PathBuf> = None;
             let mut max_runs: usize = 300;
-            let mut window_days: u32 = assumptions::get("analysis_window_days") as u32;
+            let mut win_args = window::WindowArgs::default();
             let mut format = "table".to_string();
             let mut i = 0;
             while i < rest.len() {
@@ -3431,9 +3501,9 @@ fn main() {
                             i += 1;
                         }
                     }
-                    "--days" | "--window-days" => {
+                    "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz" => {
                         if i + 1 < rest.len() {
-                            window_days = rest[i + 1].parse::<u32>().unwrap_or(assumptions::get("analysis_window_days") as u32).clamp(1, 365);
+                            win_args.set(&rest[i], &rest[i + 1]);
                             i += 1;
                         }
                     }
@@ -3471,7 +3541,7 @@ fn main() {
                 }
             } else if let Some(ref cc) = circleci_slug {
                 let csv_dest = path.join(".minici").join("circleci_telemetry.csv");
-                let win_str = window_days.to_string();
+                let win_str = resolve_window_or_report(&win_args).map_or(30, |w| w.days).to_string();
                 match telemetry::pull_circleci_telemetry_csv(cc, &win_str, &csv_dest) {
                     Ok(n) => {
                         if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(cc)) {
@@ -3503,7 +3573,10 @@ fn main() {
                 let slug = repo_slug
                     .or_else(|| infer_github_slug_from_dir(&path))
                     .unwrap_or_else(|| path.display().to_string());
-                match telemetry::sync_github_live_telemetry_window(&slug, Some(&path), max_runs, window_days) {
+                match resolve_window_or_report(&win_args)
+                    .ok_or_else(|| "invalid window".to_string())
+                    .and_then(|win| telemetry::sync_github_live_telemetry_range(&slug, Some(&path), max_runs, &win))
+                {
                     Ok(snap) => {
                         if format == "json" {
                             println!("{}", snap.to_json());
@@ -3733,7 +3806,7 @@ fn main() {
             let mut circleci_slug: Option<String> = None;
             let mut out_csv = PathBuf::from(".minici/vendor_telemetry.csv");
             let mut max_runs: usize = 300;
-            let mut window_days: u32 = assumptions::get("analysis_window_days") as u32;
+            let mut win_args = window::WindowArgs::default();
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
@@ -3780,9 +3853,9 @@ fn main() {
                             i += 1;
                         }
                     }
-                    "--days" | "--window-days" => {
+                    "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz" => {
                         if i + 1 < rest.len() {
-                            window_days = rest[i + 1].parse::<u32>().unwrap_or(assumptions::get("analysis_window_days") as u32).clamp(1, 365);
+                            win_args.set(&rest[i], &rest[i + 1]);
                             i += 1;
                         }
                     }
@@ -3791,7 +3864,10 @@ fn main() {
                 i += 1;
             }
             if let Some(slug) = gh_repo {
-                match telemetry::sync_github_live_telemetry_window(&slug, Some(&path), max_runs, window_days) {
+                match resolve_window_or_report(&win_args)
+                    .ok_or_else(|| "invalid window".to_string())
+                    .and_then(|win| telemetry::sync_github_live_telemetry_range(&slug, Some(&path), max_runs, &win))
+                {
                     Ok(snap) => println!(
                         "✅ Synced GitHub live telemetry for {} ({}d window, {} API calls, {} ETag 304 hits) -> .minici/telemetry.lock.json",
                         snap.repo_slug, snap.window_days, snap.api_calls_used, snap.etag_304_hits
@@ -3809,7 +3885,7 @@ fn main() {
                     Err(e) => println!("✓ minici telemetry pull --bitbucket offline fallback: {}", e),
                 }
             } else if let Some(cc) = circleci_slug {
-                let win_str = window_days.to_string();
+                let win_str = resolve_window_or_report(&win_args).map_or(30, |w| w.days).to_string();
                 match telemetry::pull_circleci_telemetry_csv(&cc, &win_str, &out_csv) {
                     Ok(n) => println!("✅ Pulled {} CircleCI v2 workflow insights -> {}", n, out_csv.display()),
                     Err(e) => println!("✓ minici telemetry pull --circleci offline fallback: {}", e),
@@ -4900,6 +4976,10 @@ jobs:
                 "--path",
                 "--repo",
                 "--live",
+                "--window",
+                "--date",
+                "--since",
+                "--tz",
                 "--billing-csv",
                 "--refresh",
                 "--format",
@@ -7091,5 +7171,67 @@ jobs:
         assert!((inv_row_sum - 18.20).abs() < 1e-6);
 
         let _ = fs::remove_dir_all(&mix_dir);
+    }
+
+    #[test]
+    fn test_window_totals_reach_every_output_and_lockfile() {
+        let dir = std::env::temp_dir().join("minici_window_totals_outputs");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        fs::write(
+            dir.join(".github/workflows/ci.yml"),
+            "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
+        )
+        .unwrap();
+
+        let mut acc = window::WindowAcc::default();
+        acc.jobs_all = 2;
+        acc.add_job("success", Some(100), Some(105), Some(166), "ubuntu-latest");
+        acc.add_job("failure", Some(200), Some(200), Some(260), "ubuntu-latest");
+        let metrics = acc.into_metrics("octo/demo", window::ReportWindow::rolling(7, 1_795_000_000), 2, 3, 2);
+        let mut snap = telemetry::CanonicalTelemetrySnapshot::default();
+        snap.provenance_mode = "live_telemetry".to_string();
+        snap.window_metrics = Some(metrics);
+        let rep = analyze_path_with_telemetry(&dir, None, Some(snap.clone()));
+
+        let md = crate::renderer::render_breakdown_markdown(&rep);
+        let cli = crate::renderer::render_cli_compact_summary_with_opts(&rep, true, false);
+        let html = crate::renderer::render_breakdown_html(&rep);
+        let json = rep.to_json();
+        for (name, out) in [("markdown", &md), ("cli", &cli), ("html", &html), ("json", &json)] {
+            assert!(out.contains("UTC"), "{} must state the timezone", name);
+            assert!(out.contains("7d"), "{} must state the window length", name);
+            assert!(out.contains("7d actuals x 30/7"), "{} must state the projection basis", name);
+        }
+        assert!(md.starts_with("<!-- minici-cost-comment -->"), "PR-comment marker must stay first");
+        assert!(json.contains("\"metrics\": {"), "json must carry the metrics object");
+        assert!(json.contains("\"job_runs\":2"));
+        assert!(json.contains("\"billed_minutes\":3"));
+
+        // Lockfile round-trip keeps the window totals so a later `breakdown` still shows the period.
+        let back = telemetry::CanonicalTelemetrySnapshot::from_json_str(&snap.to_json());
+        assert_eq!(
+            back.window_metrics.map(|m| m.to_json()),
+            snap.window_metrics.map(|m| m.to_json())
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_mcp_window_params_match_cli_flags() {
+        let now = 1_795_000_000;
+        let by_range = mcp_window_args(r#"{"name":"minici_breakdown","arguments":{"since":"2026-11-01","until":"2026-11-07"}}"#);
+        let w = by_range.resolve(now).unwrap();
+        assert_eq!((w.from.as_str(), w.to.as_str(), w.days), ("2026-11-01", "2026-11-07", 7));
+        let by_window = mcp_window_args(r#"{"arguments":{"window":"90d"}}"#);
+        assert_eq!(by_window.resolve(now).unwrap().days, 90);
+        let by_days = mcp_window_args(r#"{"arguments":{"window_days":7}}"#);
+        assert_eq!(by_days.resolve(now).unwrap().days, 7);
+        let by_date = mcp_window_args(r#"{"arguments":{"date":"2026-11-22"}}"#);
+        assert_eq!(by_date.resolve(now).unwrap().days, 1);
+        let bad_tz = mcp_window_args(r#"{"arguments":{"tz":"Europe/Berlin"}}"#);
+        assert!(bad_tz.resolve(now).is_err());
+        assert_eq!(mcp_window_args(r#"{"arguments":{}}"#), window::WindowArgs::default());
     }
 }
