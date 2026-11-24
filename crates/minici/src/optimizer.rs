@@ -1130,7 +1130,7 @@ fn convert_bespoke_ci_script_via_rust_everywhere(
     shadow_root: &Path,
     interp: &str,
     script_rel: &str,
-) -> Option<(String, String, Vec<(PathBuf, String)>)> {
+) -> Option<(String, String, Vec<(PathBuf, String)>, bool)> {
     let src_script = base_dir.join(script_rel);
     if !src_script.is_file() {
         return None;
@@ -1356,6 +1356,7 @@ fn main() {{
     }
 
     // 3. Mandatory Compiler Verification Gate: if `cargo` is on PATH, `cargo check` MUST pass!
+    let mut cargo_verified = false;
     if let Ok(chk) = Command::new("cargo")
         .args([
             "check",
@@ -1369,6 +1370,7 @@ fn main() {{
             let _ = fs::remove_dir_all(&shadow_crate_dir);
             return None;
         }
+        cargo_verified = true;
     }
 
     let mut rel_files = Vec::new();
@@ -1378,7 +1380,7 @@ fn main() {{
         .map(|(rel, body)| (base_dir.join(&rel_crate_dir).join(rel), body))
         .collect::<Vec<_>>();
 
-    Some((slug, converted_via.to_string(), extra_writes))
+    Some((slug, converted_via.to_string(), extra_writes, cargo_verified))
 }
 
 fn find_enclosing_step_start_and_indent(lines: &[&str], run_idx: usize) -> (usize, usize) {
@@ -1715,7 +1717,7 @@ fn apply_rust_ci_acceleration_to_yaml(
         // (`scripts/*.py`, `tools/*.js`, `ci/*.sh`), convert ONLY that CI script via `rust-everywhere`!
         if !matched_tier1 && enable_rust_everywhere {
             if let Some((interp, script_rel, trailing_args)) = extract_bespoke_ci_script_invocation(cmd_unquoted) {
-                if let Some((slug, via_engine, crate_files)) = convert_bespoke_ci_script_via_rust_everywhere(
+                if let Some((slug, via_engine, crate_files, cargo_verified)) = convert_bespoke_ci_script_via_rust_everywhere(
                     base_dir,
                     shadow_root,
                     &interp,
@@ -1752,8 +1754,11 @@ fn apply_rust_ci_acceleration_to_yaml(
                             workflow_file: rel_name.to_string(),
                             rule_id: "MINICI-RUST-EVERYWHERE-013".to_string(),
                             description: format!(
-                                "Converted standalone CI tool `{}` into cached native Rust binary `.minici/rust-everywhere/{}` via `{}` (`cargo check` verified)",
-                                script_rel, slug, via_engine
+                                "Converted standalone CI tool `{}` into cached native Rust binary `.minici/rust-everywhere/{}` via `{}` ({})",
+                                script_rel,
+                                slug,
+                                via_engine,
+                                if cargo_verified { "`cargo check` verified" } else { "not compile-checked: `cargo` not on PATH" }
                             ),
                             line_number: idx + 1,
                             original_snippet: raw_l.to_string(),
