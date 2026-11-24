@@ -2156,6 +2156,24 @@ fn parse_non_negative_finite_f64(raw: &str, flag_name: &str, default_val: f64) -
 
 fn print_subcommand_help(sub: &str) {
     match sub {
+        "breakdown" => println!(
+            "Usage: minici breakdown [OPTIONS]\n\n\
+             Calculate CI/CD cost per workflow, job, matrix combination, and runner, plus free-tier quota burn and dev wait-time.\n\n\
+             OPTIONS:\n\
+               --path, --repo <PATH_OR_URL>   Local repo directory or GitHub URL/owner/repo [default: .]\n\
+               --format <FMT>                 table, markdown (or md), json, html, or csv [default: table]\n\
+               --report, --out-file <FILE>    Write report to file (format from .html/.json/.md/.csv extension)\n\
+               --all                          Show every job row instead of the top cost drivers\n\
+               --live                         Sync live GitHub Actions telemetry before computing\n\
+               --billing-csv <FILE>           Reconcile against a GitHub, CircleCI, GitLab, or FOCUS billing CSV\n\
+               --refresh                      Re-fetch cached public GitHub repository workflows\n\
+               --tier <TIER>                  auto, free, pro, team, enterprise, or paid [default: auto]\n\
+               --prs-per-week <NUM>           Pull requests per week [default: 25]\n\
+               --pushes-per-pr <NUM>          Pushes per pull request [default: 4]\n\
+               --dev-hourly-rate <USD>        Developer hourly rate for wait-time cost [default: 65]\n\
+               --compact, --ascii, --quiet    Agent JSON digest / ASCII glyphs / suppress output\n\n\
+             EXAMPLE:\n  minici breakdown --path . --format markdown --report minici-cost.md"
+        ),
         "diff" => println!(
             "Usage: minici diff [OPTIONS]\n\n\
              Compare base vs PR workflows/branches/repos to isolate Pull Request CI cost & time deltas.\n\n\
@@ -2531,9 +2549,29 @@ fn main() {
                         print_help();
                         return;
                     }
-                    _ => {}
+                    other => {
+                        eprintln!("minici: unknown option or argument '{}'. Run `minici breakdown --help` for usage.", other);
+                        std::process::exit(2);
+                    }
                 }
                 i += 1;
+            }
+
+            if !matches!(format.as_str(), "table" | "markdown" | "md" | "json" | "html" | "htm" | "csv") {
+                eprintln!("minici: unsupported --format '{}'. Use one of: table, markdown, json, html, csv.", format);
+                std::process::exit(2);
+            }
+            let raw_path = path.to_string_lossy().to_string();
+            let is_remote_spec = raw_path.starts_with("https://")
+                || raw_path.starts_with("http://")
+                || raw_path.starts_with("git@")
+                || (raw_path.split('/').count() == 2 && !raw_path.starts_with('.') && !raw_path.contains(' '));
+            if !path.exists() && !is_remote_spec {
+                eprintln!(
+                    "minici: path '{}' does not exist. Pass a repository directory (e.g. --path .), a GitHub URL, or owner/repo.",
+                    raw_path
+                );
+                std::process::exit(2);
             }
 
             let cfg = UsageConfig {
