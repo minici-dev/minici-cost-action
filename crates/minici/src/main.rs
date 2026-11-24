@@ -162,6 +162,9 @@ fn mcp_cache_key(tool: &str, target: &Path, extra: &str) -> String {
     format!("{}|{}|{}|{}|{}", tool, target.display(), extra, mtime, lock_mtime)
 }
 
+const MCP_SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
+const MCP_LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
+
 pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
@@ -171,10 +174,19 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
     let method = extract_json_str(trimmed, "method").unwrap_or_default();
 
     match method.as_str() {
-        "initialize" => Some(format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"minici\",\"version\":\"0.9.0\"}}}}}}",
-            id
-        )),
+        "initialize" => {
+            // Echo the client's protocolVersion when supported, else answer the latest we speak.
+            let requested = extract_json_str(trimmed, "protocolVersion").unwrap_or_default();
+            let negotiated = if MCP_SUPPORTED_PROTOCOL_VERSIONS.contains(&requested.as_str()) {
+                requested.as_str()
+            } else {
+                MCP_LATEST_PROTOCOL_VERSION
+            };
+            Some(format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"{}\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"minici\",\"version\":\"0.9.0\"}}}}}}",
+                id, negotiated
+            ))
+        }
         "notifications/initialized" | "initialized" => None,
         "ping" => Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{}}}}", id)),
         "tools/list" => Some(format!(
@@ -4787,13 +4799,13 @@ jobs:
         )
         .unwrap();
 
-        // 1. initialize handshake
+        // 1. initialize handshake (no version requested -> latest)
         let init_resp = handle_mcp_jsonrpc_line(
             r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
             &tmp,
         )
         .unwrap();
-        assert!(init_resp.contains("\"protocolVersion\":\"2024-11-05\""));
+        assert!(init_resp.contains("\"protocolVersion\":\"2025-06-18\""));
         assert!(init_resp.contains("\"id\":1"));
 
         // 2. tools/list
@@ -6051,13 +6063,27 @@ jobs:
         assert!(resp_bad_tool.contains("\"isError\":true"));
 
         // 4. LSP `Content-Length` framing without trailing newline
-        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#;
         let framed = format!("Content-Length: {}\r\n\r\n{}", body.len(), body);
         let mut out_buf: Vec<u8> = Vec::new();
         run_mcp_stdio_stream(std::io::Cursor::new(framed.into_bytes()), &mut out_buf, &dir);
         let out_str = String::from_utf8(out_buf).unwrap();
         assert!(out_str.starts_with("Content-Length: "));
         assert!(out_str.contains("\"protocolVersion\":\"2024-11-05\""));
+
+        // Protocol negotiation: echo supported versions, fall back to latest otherwise.
+        for (requested, expected) in [
+            ("2025-03-26", "2025-03-26"),
+            ("2025-06-18", "2025-06-18"),
+            ("2099-01-01", "2025-06-18"),
+        ] {
+            let req = format!(
+                r#"{{"jsonrpc":"2.0","id":7,"method":"initialize","params":{{"protocolVersion":"{}"}}}}"#,
+                requested
+            );
+            let resp = handle_mcp_jsonrpc_line(&req, &dir).unwrap();
+            assert!(resp.contains(&format!("\"protocolVersion\":\"{}\"", expected)), "{requested} -> {resp}");
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }
