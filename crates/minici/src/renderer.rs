@@ -806,13 +806,25 @@ pub fn html_escape(s: &str) -> String {
     out
 }
 
+/// Window columns appended to every CSV row, so each number carries its period (empty when not measured).
+fn csv_window_cells(r: &BreakdownReport) -> String {
+    match &r.window_metrics {
+        Some(m) => format!(
+            "{},{},{},{},{},{},{}",
+            m.window.from, m.window.to, m.window.timezone, m.window.days, m.window.mode, m.runs, m.job_runs
+        ),
+        None => ",,,,,,".to_string(),
+    }
+}
+
 pub fn render_breakdown_csv(r: &BreakdownReport) -> String {
-    let mut out = String::from("workflow_file,job_id,line_start,line_end,matrix_count,runner_label,provider,os,vcpus,raw_mins,billed_mins_total,rate_per_min_usd,cost_per_run_usd\n");
+    let mut out = String::from("workflow_file,job_id,line_start,line_end,matrix_count,runner_label,provider,os,vcpus,raw_mins,billed_mins_total,rate_per_min_usd,cost_per_run_usd,window_from,window_to,window_timezone,window_days,window_mode,window_runs,window_job_runs\n");
+    let window_cells = csv_window_cells(r);
     for j in &r.jobs {
         let ls = j.line_start.max(1);
         let le = j.line_end.max(ls);
         out.push_str(&format!(
-            "\"{}\",\"{}\",{},{},{},\"{}\",\"{}\",\"{}\",{},{:.2},{:.2},{:.4},{:.4}\n",
+            "\"{}\",\"{}\",{},{},{},\"{}\",\"{}\",\"{}\",{},{:.2},{:.2},{:.4},{:.4},{}\n",
             csv_escape(&normalize_ci_path(&j.workflow_file)),
             csv_escape(&j.job_id),
             ls,
@@ -825,7 +837,8 @@ pub fn render_breakdown_csv(r: &BreakdownReport) -> String {
             j.est_raw_duration_mins_per_job,
             j.total_billed_mins_all_matrix,
             j.rate_per_min_usd,
-            j.run_compute_cost_usd
+            j.run_compute_cost_usd,
+            window_cells
         ));
     }
     out
@@ -1172,6 +1185,7 @@ pub fn render_cli_compact_diff_with_opts(d: &DiffReport, ascii_mode: bool) -> St
          {} MINICI {} {} COST DIFF ({} {}{}Exit Code 0 Informational)\n\
          {}\n\
            Comparing            : `{}` (Base) -> `{}` ({})\n\
+           Window               : {}\n\
            1. Matrix Jobs       : {} jobs -> {} jobs ({:+} jobs)\n\
            2. Billed Mins / Run : {:.1}m -> {:.1}m ({:+.1}m / run)\n\
            3. Monthly CI Cost   : ${:.2}/mo -> ${:.2}/mo ({}${:.2}/mo{}{}{:.1}%)\n\
@@ -1189,6 +1203,10 @@ pub fn render_cli_compact_diff_with_opts(d: &DiffReport, ascii_mode: bool) -> St
         normalize_ci_path(&d.base_path),
         normalize_ci_path(&d.head_path),
         cr_short,
+        match &d.head_report.window_metrics {
+            Some(m) => m.window.caption(),
+            None => "not measured (static estimate)".to_string(),
+        },
         d.base_expanded_jobs,
         d.head_expanded_jobs,
         d.delta_expanded_jobs,
@@ -1644,7 +1662,10 @@ pub fn render_slack_breakdown_payload(r: &BreakdownReport) -> String {
     let rec = build_contextual_recommendation(r);
     let repo_lbl = short_workflow_label(&r.target_path);
     let period = match &r.window_metrics {
-        Some(m) => format!(" · {} · {} runs", m.window.short_label(), m.runs),
+        Some(m) => {
+            let partial = if m.window.mode == "full" { "" } else { " · partial" };
+            format!(" · {} · {} runs{}", m.window.short_label(), m.runs, partial)
+        }
         None => String::new(),
     };
     let hdr = truncate_slack_header(&format!("MiniCI CI/CD FinOps Breakdown — {}{}", repo_lbl, period));

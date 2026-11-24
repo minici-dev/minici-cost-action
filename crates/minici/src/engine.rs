@@ -866,7 +866,7 @@ impl BreakdownReport {
             .map(|p| format!("\"{}\"", json_escape(p)))
             .collect();
         format!(
-            "{{\n  \"schema\": \"minici.compact.v1\",\n  \"target_path\": \"{}\",\n  \"provenance_mode\": \"{}\",\n  \"execution_time_ms\": {:.3},\n  \"detected_providers\": [{}],\n  \"total_workflows\": {},\n  \"total_defined_jobs\": {},\n  \"total_expanded_matrix_jobs\": {},\n  \"billed_mins_per_run\": {:.2},\n  \"critical_path_wait_mins_per_run\": {:.2},\n  \"monthly_runs\": {:.1},\n  \"gross_monthly_compute_cost_usd\": {:.2},\n  \"net_billed_monthly_compute_cost_usd\": {:.2},\n  \"free_tier_quota_burn_pct\": {:.1},\n  \"monthly_dev_wait_cost_usd\": {:.2},\n  \"cost_per_merged_pr_usd\": {:.2},\n  \"spend_anomaly_alert_active\": {},\n  \"agent_digest\": {}\n}}",
+            "{{\n  \"schema\": \"minici.compact.v1\",\n  \"target_path\": \"{}\",\n  \"provenance_mode\": \"{}\",\n  \"execution_time_ms\": {:.3},\n  \"detected_providers\": [{}],\n  \"total_workflows\": {},\n  \"total_defined_jobs\": {},\n  \"total_expanded_matrix_jobs\": {},\n  \"billed_mins_per_run\": {:.2},\n  \"critical_path_wait_mins_per_run\": {:.2},\n  \"monthly_runs\": {:.1},\n  \"gross_monthly_compute_cost_usd\": {:.2},\n  \"net_billed_monthly_compute_cost_usd\": {:.2},\n  \"free_tier_quota_burn_pct\": {:.1},\n  \"monthly_dev_wait_cost_usd\": {:.2},\n  \"cost_per_merged_pr_usd\": {:.2},\n  \"spend_anomaly_alert_active\": {},\n  \"agent_digest\": {}{}\n}}",
             json_escape(&normalize_ci_path(&self.target_path)),
             json_escape(&self.provenance_mode),
             self.execution_time_ms,
@@ -883,8 +883,22 @@ impl BreakdownReport {
             self.monthly_dev_wait_cost_usd,
             self.cost_components.cost_per_merged_pr_usd,
             self.cost_components.spend_anomaly_alert_active,
-            self.agent_digest_json()
+            self.agent_digest_json(),
+            self.window_json_tail()
         )
+    }
+
+    /// `window`, `monthly_projection_basis`, and `metrics` keys for the compact JSON (empty when not measured).
+    fn window_json_tail(&self) -> String {
+        match &self.window_metrics {
+            None => String::new(),
+            Some(m) => format!(
+                ",\n  \"window\": {},\n  \"monthly_projection_basis\": \"{}\",\n  \"metrics\": {}",
+                m.window.to_json(),
+                m.window.projection_basis(),
+                m.to_json()
+            ),
+        }
     }
 
     /// Full JSON report. When window totals exist, appends `window` and `metrics` (the `metrics.json` shape).
@@ -992,7 +1006,7 @@ impl DiffReport {
             .collect();
         let nz = |v: f64| if v.abs() < 0.0005 { 0.0 } else { v };
         format!(
-            "{{\n  \"schema\": \"minici.diff.compact.v1\",\n  \"base_path\": \"{}\",\n  \"head_path\": \"{}\",\n  \"execution_time_us\": {},\n  \"base_expanded_jobs\": {},\n  \"head_expanded_jobs\": {},\n  \"delta_expanded_jobs\": {},\n  \"delta_billed_mins_per_run\": {:.2},\n  \"base_monthly_compute_usd\": {:.2},\n  \"head_monthly_compute_usd\": {:.2},\n  \"delta_monthly_compute_usd\": {:.2},\n  \"delta_monthly_compute_pct\": {:.1},\n  \"delta_monthly_dev_wait_usd\": {:.2},\n  \"total_job_changes\": {},\n  \"top_job_changes\": [{}],\n  \"head_agent_digest\": {}\n}}",
+            "{{\n  \"schema\": \"minici.diff.compact.v1\",\n  \"base_path\": \"{}\",\n  \"head_path\": \"{}\",\n  \"execution_time_us\": {},\n  \"base_expanded_jobs\": {},\n  \"head_expanded_jobs\": {},\n  \"delta_expanded_jobs\": {},\n  \"delta_billed_mins_per_run\": {:.2},\n  \"base_monthly_compute_usd\": {:.2},\n  \"head_monthly_compute_usd\": {:.2},\n  \"delta_monthly_compute_usd\": {:.2},\n  \"delta_monthly_compute_pct\": {:.1},\n  \"delta_monthly_dev_wait_usd\": {:.2},\n  \"total_job_changes\": {},\n  \"top_job_changes\": [{}],\n  \"head_agent_digest\": {}{}\n}}",
             json_escape(&normalize_ci_path(&self.base_path)),
             json_escape(&normalize_ci_path(&self.head_path)),
             self.execution_time_us,
@@ -1007,7 +1021,8 @@ impl DiffReport {
             nz(self.delta_monthly_dev_wait_usd),
             self.job_changes.len(),
             ch.join(", "),
-            self.head_report.agent_digest_json()
+            self.head_report.agent_digest_json(),
+            self.head_report.window_json_tail()
         )
     }
 
