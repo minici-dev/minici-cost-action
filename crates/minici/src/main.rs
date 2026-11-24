@@ -172,20 +172,21 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
 
     match method.as_str() {
         "initialize" => Some(format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"minici\",\"version\":\"0.9.0\"}}}}}}",
-            id
+            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"minici\",\"version\":\"{}\"}}}}}}",
+            id,
+            env!("CARGO_PKG_VERSION")
         )),
         "notifications/initialized" | "initialized" => None,
         "ping" => Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{}}}}", id)),
         "tools/list" => Some(format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[\
-{{\"name\":\"minici_breakdown\",\"description\":\"Calculate 24-model CI/CD workflow cost, unit economics ($/PR), free-tier quota burn %, developer wait-time breakdown, and per-job YAML line spans\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\",\"description\":\"Repository path or GitHub owner/repo\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient agent digest (<2KB) instead of full 24-model ledger\"}}}}}}}},\
-{{\"name\":\"minici_diff\",\"description\":\"Compare Pull Request / Merge Request CI workflow cost delta against a base branch\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient diff digest (<2KB)\"}}}}}}}},\
+{{\"name\":\"minici_breakdown\",\"description\":\"Answers 'what costs the most in this repo CI'. Returns monthly CI cost, the top cost jobs (workflow file, job id, runner, monthly USD, missing guardrails) and $/merged PR. Call this first; to fix costs, follow up with minici_shrink. Returns a short digest by default; pass compact=false only if you need the full 117KB ledger. Quote dollar figures exactly as returned.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\",\"description\":\"Local repo directory (must exist) or public GitHub owner/repo. Omit to use the server default repo.\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient agent digest (<2KB) instead of full 24-model ledger\"}}}}}}}},\
+{{\"name\":\"minici_diff\",\"description\":\"Answers 'what will this PR add'. Compares the working tree workflows against a base git ref and returns the monthly USD delta, job-count delta and which jobs changed. Needs a local git repo; compare_to defaults to main (use master or origin/main if that is the base branch). Quote numbers exactly as returned.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\",\"description\":\"Base git ref, e.g. main, master, origin/main, HEAD~1. Default main.\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Default true (short digest). false returns the full report.\"}}}}}}}},\
 {{\"name\":\"minici_sync_live\",\"description\":\"Sync live GitHub Actions telemetry (ETag 304 conditional cache) or FOCUS v1.1 billing CSV into .minici/telemetry.lock.json\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"repo\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}}}}}}}},\
 {{\"name\":\"minici_permissions\",\"description\":\"Audit CI token least-privilege scopes (Actions: Read, Metadata: Read, Contents: Read for private YAML only) and report 108-attribute telemetry coverage\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"repo\":{{\"type\":\"string\"}},\"vendor\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}},\"live\":{{\"type\":\"boolean\"}}}}}}}},\
 {{\"name\":\"minici_anomalies\",\"description\":\"Inspect 7d/23d CI spend burn velocity, projected EOM bill, quota exhaustion day, and missing timeout-minutes exposure\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}}}}}}}},\
-{{\"name\":\"minici_shrink\",\"description\":\"Generate surgical comment-preserving YAML optimizations (concurrency, timeout-minutes, shallow clone, cache, retention-days, plus optional Rust CI toolchain swapper & scoped rust-everywhere CI converter) verified by shadow DiffReport\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"security\":{{\"type\":\"boolean\"}},\"rust_tools\":{{\"type\":\"boolean\"}},\"rust_everywhere\":{{\"type\":\"boolean\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}}}}}}}},\
-{{\"name\":\"minici_migrate\",\"description\":\"Evaluate safe runner migration (arm64 / high-speed / spot) or 7x7 cross-platform CI translation with 5-Layer Switching TCO payback verdict\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"from\":{{\"type\":\"string\"}},\"target\":{{\"type\":\"string\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}}}}}}}},\
+{{\"name\":\"minici_shrink\",\"description\":\"Answers 'how do I fix/reduce the cost'. Previews comment-preserving YAML edits (concurrency cancel, timeout-minutes, shallow clone, cache, retention-days) with a re-priced verified saving. Dry-run by default, writes nothing. Never set apply or confirm_write for a question; only when the user explicitly asks you to change files. To write files set BOTH apply=true and confirm_write=true. Returns a digest; pass full=true for every edit. Applies to the whole repo, not one workflow. Quote verified_monthly_savings_usd as the saving.\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"security\":{{\"type\":\"boolean\"}},\"rust_tools\":{{\"type\":\"boolean\"}},\"rust_everywhere\":{{\"type\":\"boolean\"}},\"apply\":{{\"type\":\"boolean\",\"description\":\"Write the edits to disk. Only takes effect with confirm_write=true.\"}},\"confirm_write\":{{\"type\":\"boolean\",\"description\":\"Must be true together with apply to write files.\"}},\"full\":{{\"type\":\"boolean\",\"description\":\"Return every edit (large, ~90KB).\"}}}}}}}},\
+{{\"name\":\"minici_migrate\",\"description\":\"Evaluate safe runner migration (arm64 / high-speed / spot) or 7x7 cross-platform CI translation with 5-Layer Switching TCO payback verdict. Dry-run by default. Never set apply or confirm_write unless the user explicitly asks to change files\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"from\":{{\"type\":\"string\",\"description\":\"Source CI vendor when translating, e.g. github-actions, gitlab-ci, circleci. Usually omit.\"}},\"target\":{{\"type\":\"string\",\"description\":\"Migration target: github-arm64 (default), ubuntu-slim, self-hosted, aws-spot, gitlab-ci, circleci or bitbucket. The CLI flag --to is accepted here as to.\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}}}}}}}},\
 {{\"name\":\"minici_ask\",\"description\":\"Answer any free-form natural-language CI/CD FinOps question by routing intent via classifier /v1/systemone and grounding 100% of dollar figures in the 24-model engine\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"question\":{{\"type\":\"string\"}},\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}}}},\"required\":[\"question\"]}}}}\
 ]}}}}",
             id
@@ -195,7 +196,7 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
             let target_arg = extract_json_str(trimmed, "path")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| default_path.to_path_buf());
-            let want_compact = trimmed.contains("\"compact\":true") || trimmed.contains("\"compact\": true");
+            let want_compact = !(trimmed.contains("\"compact\":false") || trimmed.contains("\"compact\": false"));
             let mut is_error = false;
             let payload_json = match tool_name.as_str() {
                 "minici_diff" => {
@@ -322,7 +323,8 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                     let with_fixer = trimmed.contains("\"with_fixer\":true") || trimmed.contains("\"with_fixer\": true");
                     let rust_tools = trimmed.contains("\"rust_tools\":true") || trimmed.contains("\"rust_tools\": true");
                     let rust_everywhere = trimmed.contains("\"rust_everywhere\":true") || trimmed.contains("\"rust_everywhere\": true");
-                    optimizer::run_surgical_optimizer_with_opts(
+                    let want_full = trimmed.contains("\"full\":true") || trimmed.contains("\"full\": true");
+                    let receipt = optimizer::run_surgical_optimizer_with_opts(
                         &target_arg,
                         "shrink",
                         "arm64",
@@ -334,8 +336,12 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                             rust_everywhere,
                             ..Default::default()
                         },
-                    )
-                    .to_json()
+                    );
+                    if want_full {
+                        receipt.to_json()
+                    } else {
+                        receipt.to_compact_json()
+                    }
                 }
                 "minici_migrate" => {
                     let want_apply = trimmed.contains("\"apply\":true") || trimmed.contains("\"apply\": true");
@@ -346,7 +352,9 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                     if apply {
                         mcp_invalidate_cache();
                     }
-                    let target_mode = extract_json_str(trimmed, "target").unwrap_or_else(|| "arm64".to_string());
+                    let target_mode = extract_json_str(trimmed, "target")
+                        .or_else(|| extract_json_str(trimmed, "to"))
+                        .unwrap_or_else(|| "arm64".to_string());
                     let from_vendor = extract_json_str(trimmed, "from");
                     optimizer::run_surgical_optimizer_with_opts(
                         &target_arg,
@@ -4838,6 +4846,35 @@ jobs:
         assert!(md_out.contains("MiniCI"));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_mcp_defaults_return_digests_and_accept_to_alias() {
+        let tmp = std::env::temp_dir().join("minici_mcp_digest_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".github/workflows")).unwrap();
+        fs::write(
+            tmp.join(".github/workflows/ci.yml"),
+            "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: cargo test\n",
+        )
+        .unwrap();
+        let call = |name: &str, args: &str| {
+            handle_mcp_jsonrpc_line(
+                &format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"{}","arguments":{}}}}}"#, name, args),
+                &tmp,
+            )
+            .unwrap()
+        };
+        assert!(call("minici_breakdown", "{}").contains("minici.compact.v1"));
+        assert!(!call("minici_breakdown", r#"{"compact":false}"#).contains("minici.compact.v1"));
+        let shrink = call("minici_shrink", "{}");
+        assert!(shrink.contains("minici.shrink.compact.v1") && shrink.contains("verified_monthly_savings_usd"));
+        assert!(!shrink.contains("modeled_upper_bound"));
+        assert!(call("minici_shrink", r#"{"full":true}"#).contains("verified_diff"));
+        assert!(call("minici_migrate", r#"{"to":"ubuntu-slim"}"#).contains("ubuntu-slim"));
+        assert!(handle_mcp_jsonrpc_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#, &tmp)
+            .unwrap()
+            .contains(env!("CARGO_PKG_VERSION")));
     }
 
     #[test]

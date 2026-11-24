@@ -504,6 +504,18 @@ pub fn render_cli_compact_summary_with_opts(
     } else {
         String::new()
     };
+    if !full_table && r.jobs.len() > max_default_rows && display_indices.len() >= 3 {
+        let first = app_costs[display_indices[0]];
+        let last = app_costs[display_indices[display_indices.len() - 1]];
+        if (first - last).abs() < 0.005 {
+            out.push_str(&format!(
+                " {} Reading tip    : The top {} rows tie at ${:.2}/mo, so this ranking does not identify a single top job. Tied rows are usually jobs that call a reusable workflow (`uses:`) whose contents are priced at a flat default. Run with --all, or analyze the called workflow file directly.\n",
+                g.bullet,
+                display_indices.len(),
+                first
+            ));
+        }
+    }
     out.push_str(&format!(
         " {} Dev Wait-Time    : {:.1}m critical path (${:.2}/run{}${:.2}/mo at 40% DORA context-switch loss){}\n",
         g.bullet,
