@@ -1,0 +1,9 @@
+repo,window,truth_min,minici_min,truth_usd,minici_usd,delta_pct,root_cause,usd_delta_pct,runs_sampled,jobs_truth,jobs_minici
+"apache/arrow","1d",1487,1362,45.151,31.8630,-8.41,"",-29.43,24,92,91
+"cli/cli","1d",128,128,2.352,2.3520,0,"",0,24,56,56
+"electron/electron","1d",33,33,0.126,0.2900,0,"",130.16,24,28,28
+"godotengine/godot","1d",313,265,4.878,4.0060,-15.34,"",-17.88,4,61,52
+"neovim/neovim","1d",325,302,7.149,5.9090,-7.08,"",-17.35,24,80,78
+"numpy/numpy","1d",512,512,5.325,5.4750,0,"",2.82,24,86,86
+"prometheus/prometheus","1d",648,648,4.068,4.0680,0,"",0,23,115,115
+"tauri-apps/tauri","1d",187,187,4.182,4.1820,0,"",0,24,50,50
