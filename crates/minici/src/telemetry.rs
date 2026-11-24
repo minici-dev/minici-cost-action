@@ -1538,6 +1538,8 @@ pub fn sync_github_live_telemetry_range(
     let mut win_acc = crate::window::WindowAcc::default();
     let mut job_fetch_failures = 0usize;
     let mut phase_seconds = [0.0_f64; 6];
+    // Same-sample audit totals: every executed (non-skipped) job of every attempt, per-job ceil minutes, cancelled included
+    let mut audit = GithubWindowAudit::default();
 
     if !stratified_run_ids.is_empty() {
         // Jobs are fetched for every in-window run (not a per-workflow sample) so window totals are complete.
@@ -1547,10 +1549,7 @@ pub fn sync_github_live_telemetry_range(
                 let handles: Vec<_> = batch
                     .iter()
                     .map(|(rid, wf_base)| {
-                        let u = format!(
-                            "https://api.github.com/repos/{}/actions/runs/{}/jobs?per_page=100",
-                            slug, rid
-                        );
+                        let u = github_jobs_url(&slug, rid, 1);
                         let wfb = wf_base.clone();
                         let r_id = rid.clone();
                         s.spawn(move || (r_id, wfb, github_get_with_etag(&u, tok_ref)))
@@ -1574,10 +1573,7 @@ pub fn sync_github_live_telemetry_range(
                 job_page_bodies.push(jr.body);
                 if first_cnt >= 100 && token.is_some() {
                     for jp in 2..=3 {
-                        let jp_url = format!(
-                            "https://api.github.com/repos/{}/actions/runs/{}/jobs?per_page=100&page={}",
-                            slug, rid, jp
-                        );
+                        let jp_url = github_jobs_url(&slug, &rid, jp);
                         let jp_resp = github_get_with_etag(&jp_url, tok_ref);
                         record_resp(&jp_resp);
                         if let Some(jpr) = jp_resp {
@@ -1593,6 +1589,9 @@ pub fn sync_github_live_telemetry_range(
                 }
             }
 
+            for jbody in &job_page_bodies {
+                audit.add_jobs_body(jbody);
+            }
             for jbody in &job_page_bodies {
                 for jchunk in top_level_objects(jbody, "jobs") {
                     if !jchunk.contains("\"started_at\":") || !jchunk.contains("\"completed_at\":") {
@@ -1932,6 +1931,21 @@ pub fn sync_github_live_telemetry_range(
         workflows_total,
         workflows_active,
     );
+
+    if let Some(dir) = save_dir {
+        let ids: Vec<&str> = stratified_run_ids.iter().map(|(r, _)| r.as_str()).collect();
+        let audit = format!(
+            "{{\"repo\":\"{}\",\"window_days\":{},\"sampled_run_ids\":[{}],\"jobs\":{},\"billed_mins\":{:.0},\"usd\":{:.4}}}\n",
+            slug,
+            eff_window_days,
+            ids.join(","),
+            audit.jobs,
+            audit.mins,
+            audit.usd
+        );
+        let _ = fs::create_dir_all(dir.join(".minici"));
+        let _ = fs::write(dir.join(".minici").join("github_window_audit.json"), audit);
+    }
 
     let snap = CanonicalTelemetrySnapshot {
         provenance_mode: "live_telemetry".to_string(),
@@ -3200,6 +3214,91 @@ pub fn parse_universal_billing_csv(
     })
 }
 
+/// Jobs-list URL for one run. `filter=all` returns every attempt: GitHub bills re-run attempts too, while the
+/// default `latest` filter silently drops the earlier attempts' minutes.
+pub(crate) fn github_jobs_url(slug: &str, run_id: &str, page: usize) -> String {
+    let base = format!(
+        "https://api.github.com/repos/{}/actions/runs/{}/jobs?per_page=100&filter=all",
+        slug, run_id
+    );
+    if page > 1 {
+        format!("{}&page={}", base, page)
+    } else {
+        base
+    }
+}
+
+/// Window-total audit of the sampled runs' jobs: every attempt (`filter=all`), cancelled included,
+/// per-job ceil minutes (GitHub billing), skipped excluded. Non-GitHub-billed runners add minutes but no USD.
+/// Written to `.minici/github_window_audit.json` for vendor reconciliation.
+#[derive(Default)]
+pub(crate) struct GithubWindowAudit {
+    pub jobs: usize,
+    pub mins: f64,
+    pub usd: f64,
+}
+
+/// True when GitHub bills the job's runner. Excludes `self-hosted`, off-platform fleets (s390x/ppc64le/riscv64)
+/// and custom labels (e.g. an ARC pool named `...-32core`) whose runner_name is not a `GitHub Actions N` /
+/// `Hosted Compute Agent` host: those are self-hosted machines, not GitHub larger runners.
+pub(crate) fn github_job_is_github_billed(labels: &[String], runner_name: &str) -> bool {
+    let low: Vec<String> = labels.iter().map(|l| l.to_ascii_lowercase()).collect();
+    if low.iter().any(|l| l == "self-hosted") {
+        return false;
+    }
+    let joined = low.join("-");
+    if ["s390x", "ppc64le", "riscv64"].iter().any(|a| joined.contains(a)) {
+        return false;
+    }
+    let standard = low
+        .iter()
+        .any(|l| l.starts_with("ubuntu") || l.starts_with("windows") || l.starts_with("macos"));
+    standard
+        || runner_name.starts_with("GitHub Actions")
+        || runner_name.starts_with("Hosted Compute Agent")
+}
+
+impl GithubWindowAudit {
+    pub(crate) fn add_jobs_body(&mut self, body: &str) {
+        for jchunk in body.split("{\"id\":") {
+            if parse_str_field(jchunk, "conclusion").as_deref() == Some("skipped") {
+                continue;
+            }
+            let ep = |k: &str| {
+                parse_str_field(jchunk, k)
+                    .and_then(|s| parse_iso8601_utc_epoch(&s))
+                    .map(|x| x.0)
+            };
+            let (Some(st), Some(co)) = (ep("started_at"), ep("completed_at")) else {
+                continue;
+            };
+            if co <= st || parse_str_field(jchunk, "name").is_none() {
+                continue;
+            }
+            let mins = ((co - st) as f64 / 60.0).ceil();
+            self.jobs += 1;
+            self.mins += mins;
+            let labels: Vec<String> = jchunk
+                .find("\"labels\":[")
+                .and_then(|i| {
+                    let sub = &jchunk[i + 10..];
+                    sub.find(']').map(|e| &sub[..e])
+                })
+                .map(|l| {
+                    l.split(',')
+                        .map(|t| t.trim().trim_matches('"').to_string())
+                        .filter(|t| !t.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let runner = parse_str_field(jchunk, "runner_name").unwrap_or_default();
+            if github_job_is_github_billed(&labels, &runner) {
+                self.usd += mins * resolve_runner_sku(&labels.join("-")).rate_per_min_usd;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     const GL_JOBS_FIXTURE: &str = include_str!("../tests/fixtures/gitlab_jobs_mixed_page.json");
@@ -3243,6 +3342,36 @@ mod tests {
         assert_eq!(f("k8s.saas-linux-medium-amd64-gpu-standard.runners-manager.gitlab.com").1, 7.0);
         assert_eq!(f("eigen-cpu-builders.gcloud (Pool 001-010)").1, 0.0);
         assert_eq!(f("").1, 0.0);
+    }
+
+    #[test]
+    fn github_jobs_url_requests_all_attempts() {
+        assert!(github_jobs_url("o/r", "42", 1).ends_with("/runs/42/jobs?per_page=100&filter=all"));
+        assert!(github_jobs_url("o/r", "42", 2).ends_with("filter=all&page=2"));
+    }
+
+    // Real GitHub job records (godot cancelled Android job, electron ARC 32core + ubuntu-slim, numpy s390x,
+    // numpy ubuntu-24.04, pandas skipped job), 2026-11-24.
+    #[test]
+    fn github_window_audit_matches_vendor_billing() {
+        let body = include_str!("../../../tests/fixtures/github_jobs_audit_page.json");
+        let mut a = GithubWindowAudit::default();
+        a.add_jobs_body(body);
+        // skipped excluded; cancelled (361s -> 7m) counted; ceil per job: 7+2+1+10+5
+        assert_eq!(a.jobs, 5);
+        assert_eq!(a.mins, 25.0);
+        // billed only: ubuntu-26.04 7m + ubuntu-slim 1m @ $0.002 + ubuntu-24.04 5m @ $0.006
+        let expected = 7.0 * resolve_runner_sku("ubuntu-26.04").rate_per_min_usd + 0.002 + 5.0 * 0.006;
+        assert!((a.usd - expected).abs() < 1e-9, "usd {} != {}", a.usd, expected);
+    }
+
+    #[test]
+    fn github_self_hosted_custom_label_is_not_billed_as_larger_runner() {
+        let arc = vec!["electron-arc-centralus-linux-amd64-32core".to_string()];
+        assert!(!github_job_is_github_billed(&arc, "arc-runner-abc12"));
+        assert!(github_job_is_github_billed(&arc, "GitHub Actions 1000123456"));
+        assert!(!github_job_is_github_billed(&["ubuntu-24.04-s390x".to_string()], ""));
+        assert!(github_job_is_github_billed(&["ubuntu-24.04".to_string()], ""));
     }
 
     use super::*;
