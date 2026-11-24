@@ -851,24 +851,158 @@ pub fn sync_github_live_telemetry_window(
     sync_github_live_telemetry_range(repo_or_path, save_dir, max_runs, &win)
 }
 
-/// Splits a runs-list body into one string per top-level run object.
-/// A plain `split("{\"id\":")` also cuts at nested objects such as `pull_requests[].head.repo`, which
-/// drops `created_at` for pull-request runs and lets them past the window check. A top-level run starts
-/// with `<digits>,"name":`; any other fragment is nested and is joined back onto the run before it.
-fn split_run_objects(body: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for frag in body.split("{\"id\":") {
-        let digits = frag.bytes().take_while(|b| b.is_ascii_digit()).count();
-        let starts_run = digits > 0 && frag[digits..].starts_with(",\"name\":");
-        match out.last_mut() {
-            Some(prev) if !starts_run => {
-                prev.push_str("{\"id\":");
-                prev.push_str(frag);
+fn split_run_objects(body: &str) -> Vec<&str> {
+    top_level_objects(body, "workflow_runs")
+}
+
+/// Returns the raw text of every top-level object in the array stored under `key`, using a string-aware
+/// brace walker. Nested objects (`pull_requests[].head.repo`, job `steps[]`) stay inside their parent.
+fn top_level_objects<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
+    iter_json_array_objects(body, key)
+}
+
+/// Raw value text of `key` at depth 1 of the object `obj` (strings keep their quotes), or `None`.
+/// Unlike `parse_str_field`, a nested `"id"`/`"name"` can never be returned.
+fn top_level_field<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
+    let b = obj.as_bytes();
+    let (mut depth, mut i) = (0i32, 0usize);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                let start = i + 1;
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                let tok = &obj[start..i.min(b.len())];
+                i += 1;
+                if depth == 1 && tok == key {
+                    let rest = obj[i.min(b.len())..].trim_start();
+                    if let Some(v) = rest.strip_prefix(':') {
+                        let v = v.trim_start();
+                        let end = if v.starts_with('"') {
+                            let vb = v.as_bytes();
+                            let mut j = 1;
+                            while j < vb.len() && vb[j] != b'"' {
+                                j += if vb[j] == b'\\' { 2 } else { 1 };
+                            }
+                            j + 1
+                        } else {
+                            v.find(|c| c == ',' || c == '}' || c == ']').unwrap_or(v.len())
+                        };
+                        return Some(v[..end.min(v.len())].trim());
+                    }
+                }
+                continue;
             }
-            _ => out.push(frag.to_string()),
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Top-level numeric `id` of a run/job/artifact object as a string, or empty.
+fn top_level_id(obj: &str) -> String {
+    top_level_field(obj, "id")
+        .filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()))
+        .unwrap_or("")
+        .to_string()
+}
+
+/// GitHub caps one runs query at 1000 results (10 pages of 100).
+const RUNS_QUERY_CAP: usize = 1000;
+/// Safety ceiling on runs collected for one window (bounds job-fetch API calls).
+const SHARD_RUN_CEILING: usize = 5000;
+
+#[derive(Debug, Default)]
+struct RunCollection {
+    /// Run objects, de-duplicated by run id, in fetch order.
+    runs: Vec<String>,
+    /// False when any range stayed truncated or a page failed.
+    complete: bool,
+    /// Why `complete` is false.
+    note: String,
+    api_calls: usize,
+}
+
+/// Collects every run created in `[from, to]` (inclusive epoch seconds). `get(from, to, page)` must return the
+/// raw runs-list body (100 per page) for `created=from..to`. A range whose `total_count` exceeds the 1000-run
+/// query cap is split in half recursively, so each fetched range fits; results are merged and de-duplicated
+/// by run id. A single-second range that still exceeds the cap is reported as truncated.
+fn collect_runs_sharded(
+    get: &mut dyn FnMut(u64, u64, usize) -> Option<String>,
+    from: u64,
+    to: u64,
+) -> RunCollection {
+    let mut col = RunCollection { complete: true, ..Default::default() };
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut lost = 0usize;
+    shard_range(get, from, to, &mut col, &mut seen, &mut lost);
+    if lost > 0 {
+        col.complete = false;
+        col.note = format!(
+            "{} run(s) not fetched: a created= range stayed over the {}-run API query cap or a page failed",
+            lost, RUNS_QUERY_CAP
+        );
+    }
+    col
+}
+
+fn shard_range(
+    get: &mut dyn FnMut(u64, u64, usize) -> Option<String>,
+    a: u64,
+    b: u64,
+    col: &mut RunCollection,
+    seen: &mut HashSet<String>,
+    lost: &mut usize,
+) {
+    col.api_calls += 1;
+    let Some(p1) = get(a, b, 1) else {
+        *lost += 1;
+        return;
+    };
+    let total = parse_num_field(&p1, "total_count").unwrap_or(0.0) as usize;
+    if total == 0 {
+        return;
+    }
+    if total > RUNS_QUERY_CAP && b > a {
+        let mid = a + (b - a) / 2;
+        shard_range(get, a, mid, col, seen, lost);
+        shard_range(get, mid + 1, b, col, seen, lost);
+        return;
+    }
+    let fetchable = total.min(RUNS_QUERY_CAP);
+    if total > fetchable {
+        *lost += total - fetchable;
+    }
+    let mut bodies = vec![p1];
+    for page in 2..=((fetchable + 99) / 100) {
+        col.api_calls += 1;
+        match get(a, b, page) {
+            Some(p) => bodies.push(p),
+            None => {
+                *lost += 1;
+                break;
+            }
         }
     }
-    out
+    for body in &bodies {
+        for obj in top_level_objects(body, "workflow_runs") {
+            let id = top_level_id(obj);
+            if id.is_empty() || seen.insert(id) {
+                col.runs.push(obj.to_string());
+            }
+        }
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ` for the `created=` query.
+fn iso_utc(epoch: u64) -> String {
+    let s = epoch % 86400;
+    format!("{}T{:02}:{:02}:{:02}Z", crate::window::civil_from_epoch(epoch), s / 3600, (s % 3600) / 60, s % 60)
 }
 
 /// Job fetches per thread-scope batch, so a 1,000-run window never spawns 1,000 threads at once.
@@ -889,7 +1023,10 @@ pub fn sync_github_live_telemetry_range(
     let token = discover_github_token_with_keyring(true);
     let tok_ref = token.as_deref();
     let eff_window_days = win.days.clamp(1, 365);
-    let effective_max_runs = if token.is_some() {
+    let sharded = token.is_some() && win.to_epoch != u64::MAX;
+    let effective_max_runs = if sharded {
+        SHARD_RUN_CEILING
+    } else if token.is_some() {
         max_runs.clamp(1, 1000)
     } else {
         max_runs.clamp(1, 100)
@@ -991,7 +1128,33 @@ pub fn sync_github_live_telemetry_range(
     // Multi-page pagination (`page=2..=max_pages`) until we either cover `cutoff_window` or hit `effective_max_runs`!
     let mut all_run_bodies: Vec<String> = Vec::new();
     let mut hit_cutoff_or_end = false;
-    if let Some(r1) = runs_p1_resp {
+    let mut shard_note = String::new();
+    if let (true, Some(r1)) = (sharded, runs_p1_resp.as_ref()) {
+        let seed = r1.body.clone();
+        let (win_from, win_to) = (win.from_epoch, window_to - 1);
+        let col = collect_runs_sharded(
+            &mut |a, b, page| {
+                if (a, b, page) == (win_from, win_to, 1) {
+                    return Some(seed.clone());
+                }
+                let u = format!(
+                    "https://api.github.com/repos/{}/actions/runs?per_page=100&page={}&created={}..{}",
+                    slug, page, iso_utc(a), iso_utc(b)
+                );
+                let r = github_get_with_etag(&u, tok_ref);
+                record_resp(&r);
+                r.map(|x| x.body)
+            },
+            win_from,
+            win_to,
+        );
+        hit_cutoff_or_end = col.complete;
+        if !col.complete {
+            eprintln!("warning: {} window {}..{} is partial: {}", slug, win.from, win.to, col.note);
+            shard_note = col.note.clone();
+        }
+        all_run_bodies.push(format!("{{\"workflow_runs\":[{}]}}", col.runs.join(",")));
+    } else if let Some(r1) = runs_p1_resp {
         let mut oldest_seen = u64::MAX;
         let mut p1_count = 0usize;
         for c in split_run_objects(&r1.body).iter() {
@@ -1139,7 +1302,7 @@ pub fn sync_github_live_telemetry_range(
                 }
                 total_runs_parsed += 1;
 
-                let rid: String = chunk.chars().take_while(|c| c.is_ascii_digit()).collect();
+                let rid: String = top_level_id(chunk);
                 let wf_path = parse_str_field(chunk, "path").unwrap_or_default();
                 let wf_base = wf_path
                     .rsplit('/')
@@ -1431,7 +1594,7 @@ pub fn sync_github_live_telemetry_range(
             }
 
             for jbody in &job_page_bodies {
-                for jchunk in jbody.split("{\"id\":") {
+                for jchunk in top_level_objects(jbody, "jobs") {
                     if !jchunk.contains("\"started_at\":") || !jchunk.contains("\"completed_at\":") {
                         continue;
                     }
@@ -1718,7 +1881,7 @@ pub fn sync_github_live_telemetry_range(
             if let Some(ar) = a_resp {
                 got_any_art_resp = true;
                 let mut page_cnt = 0usize;
-                for achunk in ar.body.split("{\"id\":") {
+                for achunk in top_level_objects(&ar.body, "artifacts") {
                     if !achunk.contains("\"size_in_bytes\":") {
                         continue;
                     }
@@ -1744,7 +1907,9 @@ pub fn sync_github_live_telemetry_range(
 
     let mut window = win.clone();
     let mut partial_reasons: Vec<String> = Vec::new();
-    if !pagination_complete {
+    if !shard_note.is_empty() {
+        partial_reasons.push(shard_note.clone());
+    } else if !pagination_complete {
         partial_reasons.push("API page cap reached before window start".to_string());
     }
     if truncated_by_cap {
@@ -2930,13 +3095,93 @@ mod tests {
             "\"created_at\":\"2026-11-22T10:00:00Z\"},",
             "{\"id\":102,\"name\":\"ci\",\"run_number\":6,\"created_at\":\"2026-11-23T10:00:00Z\"}]}"
         );
-        let runs: Vec<String> = split_run_objects(body)
+        let runs: Vec<&str> = split_run_objects(body)
             .into_iter()
             .filter(|c| c.contains("\"run_number\":"))
             .collect();
         assert_eq!(runs.len(), 2);
+        assert_eq!(top_level_id(runs[0]), "101");
+        assert_eq!(top_level_id(runs[1]), "102");
         assert_eq!(parse_str_field(&runs[0], "created_at").as_deref(), Some("2026-11-22T10:00:00Z"));
         assert_eq!(parse_str_field(&runs[1], "created_at").as_deref(), Some("2026-11-23T10:00:00Z"));
+    }
+
+    #[test]
+    fn top_level_walker_ignores_nested_id_keys_in_jobs_and_artifacts() {
+        let jobs = concat!(
+            "{\"total_count\":2,\"jobs\":[",
+            "{\"steps\":[{\"id\":1,\"name\":\"s\"}],\"id\":501,\"name\":\"a {\\\"id\\\":9} b\",\"started_at\":\"t\",\"completed_at\":\"u\"},",
+            "{\"id\":502,\"runner\":{\"id\":3},\"started_at\":\"t\",\"completed_at\":\"u\"}]}"
+        );
+        let objs = top_level_objects(jobs, "jobs");
+        assert_eq!(objs.len(), 2);
+        assert_eq!(top_level_id(objs[0]), "501");
+        assert_eq!(top_level_id(objs[1]), "502");
+        assert_eq!(top_level_field(objs[0], "completed_at"), Some("\"u\""));
+        // object with no top-level id never borrows a nested one
+        assert_eq!(top_level_id("{\"runner\":{\"id\":3}}"), "");
+    }
+
+    /// Fake runs API: `n` runs at distinct seconds in `[from, from+n)`, 100 per page, capped at 1000 per query.
+    fn fake_runs_api(from: u64, ids: Vec<u64>) -> impl FnMut(u64, u64, usize) -> Option<String> {
+        move |a, b, page| {
+            let hit: Vec<u64> = ids.iter().copied().filter(|t| *t >= a && *t <= b).collect();
+            let start = (page - 1) * 100;
+            let chunk: Vec<String> = hit
+                .iter()
+                .take(1000)
+                .skip(start)
+                .take(100)
+                .map(|t| format!("{{\"id\":{},\"name\":\"ci\",\"run_number\":1,\"head_repository\":{{\"id\":7}}}}", t - from + 1))
+                .collect();
+            Some(format!("{{\"total_count\":{},\"workflow_runs\":[{}]}}", hit.len(), chunk.join(",")))
+        }
+    }
+
+    #[test]
+    fn sharding_splits_windows_over_the_query_cap_and_dedupes() {
+        let from = 1_000_000u64;
+        // 2055 runs, one per 40s, so two halves of the day cannot each fit 1000 but quarters do.
+        let ids: Vec<u64> = (0..2055).map(|i| from + i * 40).collect();
+        let mut api = fake_runs_api(from, ids);
+        let col = collect_runs_sharded(&mut api, from, from + 86_399);
+        assert!(col.complete, "{}", col.note);
+        assert_eq!(col.runs.len(), 2055);
+        let uniq: HashSet<String> = col.runs.iter().map(|r| top_level_id(r)).collect();
+        assert_eq!(uniq.len(), 2055);
+
+        // a run reported by two shards (boundary overlap) is counted once
+        let mut dup = |a: u64, b: u64, page: usize| -> Option<String> {
+            let _ = (a, b);
+            if page > 1 { return None; }
+            Some("{\"total_count\":2,\"workflow_runs\":[{\"id\":5,\"run_number\":1},{\"id\":5,\"run_number\":1}]}".to_string())
+        };
+        let col = collect_runs_sharded(&mut dup, 0, 0);
+        assert_eq!(col.runs.len(), 1);
+    }
+
+    #[test]
+    fn sharding_marks_partial_when_one_second_still_exceeds_cap() {
+        let from = 5_000u64;
+        // 1500 runs all in the same second cannot be split further.
+        let ids: Vec<u64> = vec![from; 1500];
+        let mut api = fake_runs_api(from, ids);
+        let col = collect_runs_sharded(&mut api, from, from + 3599);
+        assert!(!col.complete);
+        assert_eq!(col.runs.len() <= 1000, true);
+        assert!(col.note.contains("500 run(s) not fetched"), "{}", col.note);
+    }
+
+    #[test]
+    fn sharding_marks_partial_when_a_page_fails() {
+        let mut api = |_a: u64, _b: u64, _p: usize| -> Option<String> { None };
+        let col = collect_runs_sharded(&mut api, 0, 10);
+        assert!(!col.complete);
+    }
+
+    #[test]
+    fn iso_utc_formats_created_range_bounds() {
+        assert_eq!(iso_utc(1_795_305_599), "2026-11-21T23:59:59Z");
     }
 
     #[test]

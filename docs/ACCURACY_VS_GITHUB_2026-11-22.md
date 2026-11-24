@@ -12,8 +12,8 @@ minici: `breakdown --repo <slug> --live --refresh --date 2026-11-22 --max-runs 1
 | denoland/deno | 95 | 95 | 0.0% | 10 | 10 | exact |
 | freeCodeCamp/freeCodeCamp | 56 | 56 | 0.0% | 13 | 13 | exact |
 | microsoft/vscode | 12599 | 12572 | -0.2% | 2731 | 2745 | within 5% |
-| supabase/supabase | 1398 | 1404 | +0.4% | 748 | 777 | jobs +3.9%, within 5% |
-| ggml-org/llama.cpp | 38431 | 16029 | -58.3% | 3566 | 1577 | **FAIL: API page cap** |
+| supabase/supabase | 1398 | 1398 | 0.0% | 748 | 750 | jobs +0.3% (T34 re-run) |
+| ggml-org/llama.cpp | 38431 | not re-run live | n/a | 3566 | n/a | sharding implemented and unit-tested; live check skipped (API budget) |
 
 Window mode for every row is `full` except llama.cpp, which is `partial` ("API page cap reached before window start").
 
@@ -29,8 +29,9 @@ Commit `877563c` on `t/T02`. The four T17 window commits (`0c63683`, `2d0550f`, 
 ## Explanations for the remaining errors
 
 - **vscode (-0.2% minutes, +0.5% jobs):** within tolerance. Not investigated further.
-- **supabase (+3.9% jobs):** 777 vs 748 job runs. Minutes are within 0.4%. The evidence jobs file also has 776 non-skipped rows against the UI's 748, and 3 rows with null timestamps. The UI and the API appear to disagree slightly on job-run counting. Cause not confirmed.
-- **llama.cpp (-58%): not fixed.** The day had 2055 runs. `--max-runs` is clamped to 1000 and pagination stops at 10 pages, so the cap is hit before the window is covered. The result is `partial`. Covering this needs more pages or per-day sharding, which is a feature change and was not made here. The `gh-actions-evidence/live` llama metrics file is itself a `sampled_00-06Z` sample, so it cannot be used as a full-day truth check either.
+- **supabase (was +3.9% jobs):** cause found from the cached `supabase__supabase__2026-11-22.jobs.jsonl` (923 jobs). 147 are `skipped` (already dropped). Of the 776 left, 27 are `cancelled` jobs that ended within 1s of starting (21 with zero or negative duration, 6 with 1s); the usage page does not list them. Dropping them gives 749 vs 748 from the file; the live run gave 750 jobs and 1398 minutes (exact). Ruled out: re-run attempts (61 jobs have `run_attempt` 2 but none has a superseded attempt-1 twin, no duplicate job ids), matrix children (not special), and the time-zone edge (no job created, started or completed outside 22 Nov UTC). Fix: `WindowAcc::add_job` in `window.rs` ignores a `cancelled` job whose `completed_at <= started_at + 1`. vscode has 11 such jobs and is unaffected by the choice of 0s or 1s. The 1s threshold is fitted to this data; minutes also move closer (1403 to 1397 in the file). Test: `cancelled_jobs_that_never_ran_are_not_job_runs`.
+- **llama.cpp (was -58%):** the day has 2055 runs (API `total_count`; 932 for 00:00-11:59Z, 1123 for 12:00-23:59Z). A `created=` query can page only 1000, so absolute windows with a token now start with the whole window and split any range whose `total_count` exceeds 1000 in half, recursively, down to one second. Runs are merged and de-duplicated by run id. If a range still exceeds the cap or a page fails, minici prints `warning: ... partial: ...` on stderr and sets `window.mode` to `partial` with the reason in `window.partial_reason` (JSON). Run ceiling per window is 5000. For llama this is about 7 list probes, 21 list pages and 2055 job calls, over the ~1500-call budget for this ticket, so the live minute and job check was not run; it is covered by `sharding_splits_windows_over_the_query_cap_and_dedupes` (2055 runs, none lost or duplicated). Note the evidence `live/*llama*` jobs file is a `sampled_00-06Z` sample (562 jobs), so the manifest headline above is the only full-day truth.
+- **Parsing:** the run, job and artifact bodies are now read with a string-aware top-level JSON walker (`top_level_objects`, `top_level_field`) instead of splitting on `{"id":`; test `top_level_walker_ignores_nested_id_keys_in_jobs_and_artifacts`.
 - **pydantic jobs_all = 140 (not 178):** minici drops runs whose conclusion is `skipped` before counting jobs. This does not affect billed minutes or job runs.
 - **Reruns:** none. All pydantic jobs in the evidence file have `run_attempt = 1`.
 - **Timezone:** window is UTC for both sides, so no offset error.
@@ -38,6 +39,5 @@ Commit `877563c` on `t/T02`. The four T17 window commits (`0c63683`, `2d0550f`, 
 
 ## Open questions
 
-- llama.cpp: raise the page cap, or shard the window by hour with `created=`, to reach 2055 runs?
-- supabase: which job-run definition does the UI use for the +29 difference?
-- `telemetry.rs` still splits pull and job bodies on `{"id":`. Jobs did not show the problem in these runs, but pull-request parsing may have the same issue.
+- llama.cpp: run `breakdown --repo ggml-org/llama.cpp --live --refresh --date 2026-11-22` once (about 2100 API calls) to confirm minutes and jobs are within 1% of 38431 and 3566.
+- Is the 1s cut-off for never-run cancelled jobs the UI's rule, or only a fit to supabase?
