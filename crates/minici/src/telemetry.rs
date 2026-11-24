@@ -628,7 +628,7 @@ fn http_get_with_etag_inner(
         "--connect-timeout",
         "2",
         "-m",
-        "6",
+        "30",
         "-H",
         &format!("Accept: {}", accept_header),
         "-H",
