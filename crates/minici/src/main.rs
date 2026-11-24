@@ -64,7 +64,7 @@ OPTIONS (breakdown):\n  \
   --window <1d|7d|30d|90d>   Measured window ending today, UTC (implies --live) [default: 30d; --days N is an alias]\n  \
   --date <YYYY-MM-DD>        Measured window = one UTC day (implies --live)\n  \
   --since <DATE> [--until <DATE>]  Measured UTC date range, inclusive (implies --live; --until defaults to today)\n  \
-  --tz <UTC>                 Windows are UTC only; any other zone is rejected\n  \
+  --tz <UTC|+HH:MM>          Day boundaries in UTC (default) or a fixed offset such as +05:30; named zones are rejected\n  \
   --billing-csv <FILE>       Reconcile breakdown against GitHub, CircleCI, GitLab, or FOCUS v1.1 billing CSV\n  \
   --refresh                  Force re-fetch of cached public GitHub repository workflows\n  \
   --format <FMT>             Output format: table, markdown, json, html, or csv [default: table]\n  \
@@ -185,8 +185,8 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
         "ping" => Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{}}}}", id)),
         "tools/list" => Some(format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[\
-{{\"name\":\"minici_breakdown\",\"description\":\"Calculate 24-model CI/CD workflow cost, unit economics ($/PR), free-tier quota burn %, developer wait-time breakdown, and per-job YAML line spans\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\",\"description\":\"Repository path or GitHub owner/repo\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient agent digest (<2KB) instead of full 24-model ledger\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
-{{\"name\":\"minici_diff\",\"description\":\"Compare Pull Request / Merge Request CI workflow cost delta against a base branch\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient diff digest (<2KB)\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
+{{\"name\":\"minici_breakdown\",\"description\":\"Calculate 24-model CI/CD workflow cost, unit economics ($/PR), free-tier quota burn %, developer wait-time breakdown, and per-job YAML line spans\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\",\"description\":\"Repository path or GitHub owner/repo\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient agent digest (<2KB) instead of full 24-model ledger\"}},\"window\":{{\"type\":\"string\",\"description\":\"Rolling window ending today (UTC), 1d..365d, e.g. 1d, 7d, 30d, 90d. Implies live GitHub sync\"}},\"days\":{{\"type\":\"integer\",\"description\":\"Alias of window: rolling length in days\"}},\"date\":{{\"type\":\"string\",\"description\":\"One UTC day, YYYY-MM-DD. Implies live GitHub sync\"}},\"since\":{{\"type\":\"string\",\"description\":\"Inclusive window start, YYYY-MM-DD\"}},\"until\":{{\"type\":\"string\",\"description\":\"Inclusive window end, YYYY-MM-DD (default today)\"}},\"tz\":{{\"type\":\"string\",\"description\":\"UTC (default) or a fixed offset such as +05:30\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
+{{\"name\":\"minici_diff\",\"description\":\"Compare Pull Request / Merge Request CI workflow cost delta against a base branch\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient diff digest (<2KB)\"}},\"window\":{{\"type\":\"string\",\"description\":\"Rolling window ending today (UTC), 1d..365d, e.g. 1d, 7d, 30d, 90d. Implies live GitHub sync\"}},\"days\":{{\"type\":\"integer\",\"description\":\"Alias of window: rolling length in days\"}},\"date\":{{\"type\":\"string\",\"description\":\"One UTC day, YYYY-MM-DD. Implies live GitHub sync\"}},\"since\":{{\"type\":\"string\",\"description\":\"Inclusive window start, YYYY-MM-DD\"}},\"until\":{{\"type\":\"string\",\"description\":\"Inclusive window end, YYYY-MM-DD (default today)\"}},\"tz\":{{\"type\":\"string\",\"description\":\"UTC (default) or a fixed offset such as +05:30\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
 {{\"name\":\"minici_sync_live\",\"description\":\"Sync live GitHub Actions telemetry (ETag 304 conditional cache) or FOCUS v1.1 billing CSV into .minici/telemetry.lock.json\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"repo\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}}}}}}}},\
 {{\"name\":\"minici_permissions\",\"description\":\"Audit CI token least-privilege scopes (Actions: Read, Metadata: Read, Contents: Read for private YAML only) and report 108-attribute telemetry coverage\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"repo\":{{\"type\":\"string\"}},\"vendor\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}},\"live\":{{\"type\":\"boolean\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
 {{\"name\":\"minici_anomalies\",\"description\":\"Inspect 7d/23d CI spend burn velocity, projected EOM bill, quota exhaustion day, and missing timeout-minutes exposure\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
@@ -7207,6 +7207,16 @@ jobs:
         assert!(json.contains("\"metrics\": {"), "json must carry the metrics object");
         assert!(json.contains("\"job_runs\":2"));
         assert!(json.contains("\"billed_minutes\":3"));
+
+        // CSV has no caption, so its window columns carry the period on every row.
+        let csv = crate::renderer::render_breakdown_csv(&rep);
+        assert!(csv.lines().next().unwrap_or("").ends_with(",window_from,window_to,window_timezone,window_days,window_mode,window_runs,window_job_runs"));
+        assert!(csv.lines().skip(1).all(|row| row.contains(",UTC,7,full,2,2")), "every CSV row must carry the window");
+        // Compact JSON (`--compact`, MCP compact) keeps the same window keys as the full JSON.
+        let compact = rep.to_compact_json();
+        assert!(compact.contains("\"window\": {\"from\":"), "compact json must carry the window");
+        assert!(compact.contains("\"monthly_projection_basis\": \"7d actuals x 30/7\""));
+        assert!(compact.contains("\"job_runs\":2"));
 
         // Lockfile round-trip keeps the window totals so a later `breakdown` still shows the period.
         let back = telemetry::CanonicalTelemetrySnapshot::from_json_str(&snap.to_json());

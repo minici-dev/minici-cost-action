@@ -78,11 +78,11 @@ Every data command (`breakdown`, `diff`, `telemetry`, `sync_live`) and every MCP
 | `--window 1d\|7d\|30d\|90d` (`--days N` and `--window-days N` are aliases) | `window`, `days` / `window_days` | rolling window ending today |
 | `--date YYYY-MM-DD` | `date` | one UTC day |
 | `--since DATE [--until DATE]` | `since`, `until` | inclusive UTC range; `--until` defaults to today; at most 365 days |
-| `--tz UTC` | `tz` | UTC only. Any other zone is rejected |
+| `--tz UTC` (default) or `--tz +HH:MM` / `-HH:MM` | `tz` | fixed UTC offset; day boundaries and the `--since` default "today" move with it. Named zones such as `America/New_York` are rejected (minici bundles no tzdata) and daylight saving is not applied |
 
-Any explicit window flag implies `--live` (it needs GitHub access). Conflicting flags, reversed ranges, impossible dates, and unsupported zones exit with code 2 and a message.
+Any explicit window flag implies `--live` (it needs GitHub access). Conflicting flags, reversed ranges, impossible dates, and unsupported zones exit with code 2 and a message. Omitting every window flag keeps the static estimate for `breakdown` and the rolling 30-day window for `telemetry`.
 
-Every output states the window: from, to, timezone, days, `full` or `partial` (with the reason), and the run and job counts behind it. Monthly figures from a window state their basis, e.g. `7d actuals x 30/7`. JSON carries `window`, `monthly_projection_basis`, and `metrics`.
+Every output states the window: from, to, timezone, days, `full` or `partial` (with the reason), and the run and job counts behind it. Monthly figures from a window state their basis, e.g. `7d actuals x 30/7`. JSON and compact JSON carry `window`, `monthly_projection_basis`, and `metrics`. CSV carries `window_from`, `window_to`, `window_timezone`, `window_days`, `window_mode`, `window_runs`, and `window_job_runs` on every row. Table, Markdown, HTML, PR comment, and Slack output print the same caption; a partial window is marked `partial` in the Slack header.
 
 `metrics` uses the field names of `gh-actions-evidence/live/*.metrics.json`:
 
@@ -100,7 +100,9 @@ Job data is fetched for every in-window run, not a per-workflow sample. A 30-day
 
 The legacy trend fields (`observed_runs_last_7d`, `observed_monthly_runs`) are unchanged and are still measured relative to now, not to the requested window.
 
-Not covered yet: `--tz` values other than UTC, CSV output (it has no window columns), and `--compact-json` (no window block).
+Known limits: named IANA time zones are not supported. A breakdown with no jobs produces a CSV with only the header, so the window is not repeated there; use the JSON or table output for that case. The compact JSON includes the full `metrics` object, including `minutes_by_runner`, so it is larger than the old digest.
+
+Monthly projections are actuals scaled by 30 / window days. A 1-day window multiplies by 30, so treat it as a smoke test rather than a forecast.
 
 ## Not located
 

@@ -60,32 +60,75 @@ impl WindowArgs {
 
     /// Resolves the flags against `now_epoch`. Default (nothing given): rolling 30 days, UTC.
     pub fn resolve(&self, now_epoch: u64) -> Result<ReportWindow, String> {
-        if let Some(tz) = &self.tz {
-            if !matches!(tz.to_ascii_uppercase().as_str(), "UTC" | "Z" | "GMT" | "+00:00") {
-                return Err(format!("--tz {} is not supported: windows are UTC only (omit --tz or pass UTC)", tz));
-            }
-        }
+        let (offset, label) = match &self.tz {
+            Some(tz) => parse_tz(tz)?,
+            None => (0, "UTC".to_string()),
+        };
         let absolute = self.date.is_some() || self.since.is_some() || self.until.is_some();
         if absolute && self.window.is_some() {
             return Err("pick one window style: --window/--days OR --date/--since/--until".to_string());
         }
         if let Some(d) = &self.date {
-            return ReportWindow::absolute(d, d);
+            if self.since.is_some() || self.until.is_some() {
+                return Err("pick one absolute style: --date OR --since/--until".to_string());
+            }
+            return ReportWindow::absolute_tz(d, d, offset, &label);
         }
         if self.until.is_some() && self.since.is_none() {
             return Err("--until needs --since (or use --date YYYY-MM-DD for one day)".to_string());
         }
         if let Some(since) = &self.since {
-            let today = civil_from_epoch(now_epoch);
+            let today = local_date(now_epoch, offset);
             let until = self.until.clone().unwrap_or(today);
-            return ReportWindow::absolute(since, &until);
+            return ReportWindow::absolute_tz(since, &until, offset, &label);
         }
         let days = match &self.window {
             None => crate::assumptions::get("analysis_window_days") as u32,
             Some(w) => parse_window_days(w)?,
         };
-        Ok(ReportWindow::rolling(days, now_epoch))
+        Ok(ReportWindow::rolling_tz(days, now_epoch, offset, &label))
     }
+}
+
+/// Parses `--tz`: `UTC` (also `Z`, `GMT`) or a fixed offset `+HH:MM` / `+HHMM` / `+HH` (and `-`).
+/// Returns the offset in seconds and the label stored in [`ReportWindow::timezone`].
+/// Named zones (`America/New_York`) need tzdata, which minici does not bundle, so they are rejected.
+pub fn parse_tz(raw: &str) -> Result<(i64, String), String> {
+    let s = raw.trim();
+    if matches!(s.to_ascii_uppercase().as_str(), "UTC" | "Z" | "GMT") {
+        return Ok((0, "UTC".to_string()));
+    }
+    let bad = || {
+        format!(
+            "--tz {} is not supported: use UTC or a fixed offset such as +05:30 (named zones need tzdata, which minici does not bundle)",
+            raw
+        )
+    };
+    let sign = match s.chars().next() {
+        Some('+') => 1_i64,
+        Some('-') => -1_i64,
+        _ => return Err(bad()),
+    };
+    let body = &s[1..];
+    let (hh, mm) = match body.split_once(':') {
+        Some((h, m)) => (h, m),
+        None if body.len() == 4 => body.split_at(2),
+        None => (body, "0"),
+    };
+    let (h, m) = match (hh.parse::<u32>(), mm.parse::<u32>()) {
+        (Ok(h), Ok(m)) if h <= 14 && m <= 59 && hh.len() == 2 && (mm.len() == 2 || mm == "0") => (h, m),
+        _ => return Err(bad()),
+    };
+    let secs = sign * (h as i64 * 3600 + m as i64 * 60);
+    if secs == 0 {
+        return Ok((0, "UTC".to_string()));
+    }
+    Ok((secs, format!("{}{:02}:{:02}", if sign < 0 { '-' } else { '+' }, h, m)))
+}
+
+/// Calendar date `YYYY-MM-DD` of `epoch` shifted by a fixed UTC offset.
+fn local_date(epoch: u64, offset: i64) -> String {
+    civil_from_epoch((epoch as i64 + offset).max(0) as u64)
 }
 
 /// Parses `1d`, `7d`, `30d`, `90d` (any `Nd` with `1 <= N <= 365`).
@@ -99,15 +142,20 @@ pub fn parse_window_days(s: &str) -> Result<u32, String> {
 }
 
 impl ReportWindow {
-    /// Rolling window ending now: `[now - days, now]`, UTC.
+    /// Rolling UTC window ending now: `[now - days, now]`.
     pub fn rolling(days: u32, now_epoch: u64) -> Self {
+        Self::rolling_tz(days, now_epoch, 0, "UTC")
+    }
+
+    /// Rolling window ending now, with calendar dates shown in the fixed offset `offset` (seconds).
+    pub fn rolling_tz(days: u32, now_epoch: u64, offset: i64, label: &str) -> Self {
         let days = days.clamp(1, MAX_WINDOW_DAYS);
         let from_epoch = now_epoch.saturating_sub(days as u64 * SECS_PER_DAY);
         Self {
-            from: civil_from_epoch(from_epoch),
-            to: civil_from_epoch(now_epoch),
+            from: local_date(from_epoch, offset),
+            to: local_date(now_epoch, offset),
             days,
-            timezone: "UTC".to_string(),
+            timezone: label.to_string(),
             mode: "full".to_string(),
             partial_reason: String::new(),
             from_epoch,
@@ -117,6 +165,11 @@ impl ReportWindow {
 
     /// Absolute inclusive UTC date range `from..=to`.
     pub fn absolute(from: &str, to: &str) -> Result<Self, String> {
+        Self::absolute_tz(from, to, 0, "UTC")
+    }
+
+    /// Absolute inclusive date range `from..=to`; day boundaries are midnight in the fixed offset `offset` (seconds).
+    pub fn absolute_tz(from: &str, to: &str, offset: i64, label: &str) -> Result<Self, String> {
         let (fy, fm, fd) = parse_ymd(from)?;
         let (ty, tm, td) = parse_ymd(to)?;
         let from_day = days_from_civil(fy, fm, fd);
@@ -128,15 +181,16 @@ impl ReportWindow {
         if days > MAX_WINDOW_DAYS as u64 {
             return Err(format!("window is {} days; the maximum is {}", days, MAX_WINDOW_DAYS));
         }
+        let day_secs = SECS_PER_DAY as i64;
         Ok(Self {
             from: from.to_string(),
             to: to.to_string(),
             days: days as u32,
-            timezone: "UTC".to_string(),
+            timezone: label.to_string(),
             mode: "full".to_string(),
             partial_reason: String::new(),
-            from_epoch: from_day as u64 * SECS_PER_DAY,
-            to_epoch: (to_day + 1) as u64 * SECS_PER_DAY,
+            from_epoch: (from_day * day_secs - offset) as u64,
+            to_epoch: ((to_day + 1) * day_secs - offset) as u64,
         })
     }
 
@@ -530,13 +584,41 @@ mod tests {
     fn conflicting_and_unsupported_flags_are_errors() {
         let conflict = WindowArgs { date: Some("2026-11-22".into()), window: Some("7d".into()), ..Default::default() };
         assert!(conflict.resolve(NOW).is_err());
+        let date_and_since = WindowArgs { date: Some("2026-11-22".into()), since: Some("2026-11-01".into()), ..Default::default() };
+        assert!(date_and_since.resolve(NOW).unwrap_err().contains("pick one absolute style"));
         let tz = WindowArgs { tz: Some("America/New_York".into()), ..Default::default() };
-        assert!(tz.resolve(NOW).unwrap_err().contains("UTC only"));
+        assert!(tz.resolve(NOW).unwrap_err().contains("fixed offset"));
         let until_only = WindowArgs { until: Some("2026-11-07".into()), ..Default::default() };
         assert!(until_only.resolve(NOW).is_err());
         assert!(parse_window_days("0d").is_err());
         assert!(parse_window_days("400d").is_err());
         assert_eq!(parse_window_days("30d").unwrap(), 30);
+    }
+
+    #[test]
+    fn fixed_offset_tz_moves_day_boundaries_and_is_labelled() {
+        assert_eq!(parse_tz("utc").unwrap(), (0, "UTC".to_string()));
+        assert_eq!(parse_tz("+05:30").unwrap(), (19_800, "+05:30".to_string()));
+        assert_eq!(parse_tz("-0800").unwrap(), (-28_800, "-08:00".to_string()));
+        assert_eq!(parse_tz("+09").unwrap(), (32_400, "+09:00".to_string()));
+        assert!(parse_tz("+25:00").is_err());
+        assert!(parse_tz("+05:7").is_err());
+        assert!(parse_tz("Europe/Berlin").is_err());
+
+        // 2026-11-22 in UTC+05:30 starts 5.5h earlier in UTC than the UTC day does.
+        let day_start = days_from_civil(2026, 11, 22) as u64 * SECS_PER_DAY;
+        let ist = WindowArgs { date: Some("2026-11-22".into()), tz: Some("+05:30".into()), ..Default::default() };
+        let w = ist.resolve(NOW).unwrap();
+        assert_eq!((w.from_epoch, w.to_epoch), (day_start - 19_800, day_start + SECS_PER_DAY - 19_800));
+        assert_eq!((w.timezone.as_str(), w.days), ("+05:30", 1));
+        assert!(w.caption().contains("+05:30"));
+        assert!(w.to_json().contains("\"timezone\":\"+05:30\""));
+
+        // Rolling dates are shown in the requested offset; the window length is unchanged.
+        let rolling = WindowArgs { window: Some("7d".into()), tz: Some("-08:00".into()), ..Default::default() };
+        let r = rolling.resolve(NOW).unwrap();
+        assert_eq!((r.days, r.timezone.as_str()), (7, "-08:00"));
+        assert_eq!(r.to, civil_from_epoch(NOW - 28_800));
     }
 
     #[test]
