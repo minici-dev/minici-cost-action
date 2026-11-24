@@ -2267,10 +2267,15 @@ fn print_subcommand_help(sub: &str) {
         "cloud-price" => println!(
             "Usage: minici cloud-price <INSTANCE_TYPE> [OPTIONS]\n\n\
              Resolve AWS EC2, GCP Compute Engine, or Azure VM On-Demand & Spot pricing.\n\n\
+             EXAMPLE:\n\
+               minici cloud-price c7g.2xlarge --region us-east-1\n\n\
              OPTIONS:\n\
+               --instance <INSTANCE_TYPE>     Same as the positional <INSTANCE_TYPE>\n\
                --region <REGION>              Cloud region (e.g. us-east-1, sa-east-1, asia-northeast1, westeurope)\n\
+                                              [default: $AWS_REGION, else us-east-1]\n\
                --live                         Refresh from upstream cloud pricing API when configured\n\
-               --format <table|json>          Output format [default: table]"
+               --format <table|json>          Output format [default: table]\n\n\
+             Prices are hourly USD from the local cache or embedded catalog; --live refreshes them when an upstream API key is configured."
         ),
         "telemetry" => println!(
             "Usage: minici telemetry pull [OPTIONS]\n\n\
@@ -3644,32 +3649,50 @@ fn main() {
         }
 
         "cloud-price" => {
-            let mut instance = "c7g.xlarge".to_string();
+            let mut instance: Option<String> = None;
             let mut region = env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
             let mut live = false;
             let mut format = "table".to_string();
             let mut i = 0;
             while i < rest.len() {
-                match rest[i].as_str() {
-                    "--region" => {
-                        if i + 1 < rest.len() {
-                            region = rest[i + 1].clone();
-                            i += 1;
+                let flag = rest[i].as_str();
+                match flag {
+                    "--instance" | "--region" | "--format" => {
+                        if i + 1 >= rest.len() || rest[i + 1].starts_with("--") {
+                            eprintln!("❌ `{}` needs a value. See `minici cloud-price --help`.", flag);
+                            std::process::exit(1);
                         }
+                        match flag {
+                            "--instance" => instance = Some(rest[i + 1].clone()),
+                            "--region" => region = rest[i + 1].clone(),
+                            _ => format = rest[i + 1].clone(),
+                        }
+                        i += 1;
                     }
                     "--live" => live = true,
-                    "--format" => {
-                        if i + 1 < rest.len() {
-                            format = rest[i + 1].clone();
-                            i += 1;
-                        }
+                    arg if !arg.starts_with('-') => instance = Some(arg.to_string()),
+                    other => {
+                        eprintln!("❌ Unknown option `{}` for `minici cloud-price`. See `minici cloud-price --help`.", other);
+                        std::process::exit(1);
                     }
-                    arg if !arg.starts_with('-') => instance = arg.to_string(),
-                    _ => {}
                 }
                 i += 1;
             }
+            let Some(instance) = instance else {
+                eprintln!("❌ Missing instance type, e.g. `minici cloud-price c7g.xlarge --region us-east-1`.");
+                std::process::exit(1);
+            };
+            if format != "table" && format != "json" {
+                eprintln!("❌ Invalid --format `{}` (expected `table` or `json`).", format);
+                std::process::exit(1);
+            }
             let quote = providers::resolve_cloud_instance_price(&instance, &region, live);
+            if quote.source == "estimated_family_rate" {
+                eprintln!(
+                    "ℹ️ `{}` is not in the embedded catalog; the prices below are an estimate from the per-vCPU family rate.",
+                    quote.instance_type
+                );
+            }
             if format == "json" {
                 println!(
                     "{{\"cloud\":\"{}\",\"instance_type\":\"{}\",\"region\":\"{}\",\"on_demand_hourly_usd\":{:.4},\"spot_hourly_usd\":{:.4},\"rate_per_min_usd\":{:.5},\"source\":\"{}\"}}",
