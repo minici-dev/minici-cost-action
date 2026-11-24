@@ -1789,7 +1789,7 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
         if is_arm {
             s.sku_label = "windows-11-arm";
             s.arch = "arm64";
-            s.rate_per_min_usd = 0.008;
+            s.rate_per_min_usd = 0.010; // GitHub windows-11-arm list price (docs/pricing-sources/github-actions-runner-pricing.txt)
         }
         match explicit_vcpus {
             Some(96) => {
@@ -2160,7 +2160,7 @@ mod tests {
 
         let win_arm = resolve_runner_sku("windows-11-arm64");
         assert_eq!(win_arm.arch, "arm64");
-        assert!((win_arm.rate_per_min_usd - 0.008).abs() < 1e-6);
+        assert!((win_arm.rate_per_min_usd - 0.010).abs() < 1e-6); // GitHub list price (windows-11-arm)
 
         let depot = resolve_runner_sku("depot-ubuntu-24.04-16vcpu");
         assert_eq!(depot.vcpus, 16);

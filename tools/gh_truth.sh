@@ -22,7 +22,7 @@ for id in $ids; do cat "$OUT/${slug}__run_$id.jsonl"; done | jq -s --arg r "$r" 
   def rate: lab as $l
     | if ($l|test("s390x|ppc64le|riscv64|self-hosted")) then 0
       elif ($l|test("(^|\\|)(ubuntu|windows|macos)")|not) and (hosted|not) then 0
-      elif ($l|test("macos")) then (if ($l|test("xlarge")) then 0.16 elif ($l|test("large|intel")) then 0.08 else 0.062 end)
+      elif ($l|test("macos")) then (if ($l|test("xlarge")) then 0.102 elif ($l|test("large")) then 0.077 else 0.062 end)
       elif ($l|test("windows")) then (if ($l|test("arm")) then 0.010 else ({"2":0.010,"4":0.022,"8":0.042,"16":0.082,"32":0.162,"64":0.322}[(cores|tostring)] // 0.010) end)
       elif ($l|test("slim")) then 0.002
       elif ($l|test("arm")) then ({"2":0.005,"4":0.008,"8":0.014,"16":0.026,"32":0.050,"64":0.098}[(cores|tostring)] // 0.005)

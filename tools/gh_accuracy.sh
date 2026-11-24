@@ -7,7 +7,7 @@ if [ "$rem" -lt 150 ]; then echo "quota $rem; sleeping until reset" >&2; sleep $
 [ -s "$CSV" ] || echo "repo,window,truth_min,minici_min,truth_usd,minici_usd,delta_pct,root_cause,usd_delta_pct,runs_sampled,jobs_truth,jobs_minici" > "$CSV"
 w=/tmp/t25/run/${r/\//__}_${d}d; rm -rf "$w"; mkdir -p "$w"
 "$BIN" sync --repo "$r" --days "$d" --max-runs 300 --path "$w" --format json >/dev/null 2>"$w/err" || { echo "sync failed $r $d" >&2; exit 1; }
-a="$w/.minici/github_window_audit.json"
+a="$w/.minici/github_window_audit.json"; [ -s "$a" ] || { echo "no audit for $r $d" >&2; exit 1; }
 ids=$(jq -r '.sampled_run_ids|join(",")' "$a")
 t=$("$here/gh_truth.sh" "$r" "$ids")
 echo "$t" | jq -r --argjson m "$(cat "$a")" --arg r "$r" --arg w "${d}d" '
