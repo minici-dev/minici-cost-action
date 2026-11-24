@@ -69,6 +69,39 @@ Each MCP cost tool accepts `assumptions` (object of key to number): `minici_brea
 
 Notes: the 720 and 744 hour constants are kept as separate keys (`fleet_hours_per_month`, `storage_hours_per_month`) so defaults and outputs are unchanged; `hours_per_month` stays 730. Cron weekday expansion reuses `weeks_per_month`. The `artifact_retention_days` key now also seeds the CLI default when `retention_days` is absent.
 
+## Reporting window and measured totals
+
+Every data command (`breakdown`, `diff`, `telemetry`, `sync_live`) and every MCP tool takes the same window parameters. The default is the rolling `analysis_window_days` (30) ending today, UTC.
+
+| CLI flag | MCP param | meaning |
+| :--- | :--- | :--- |
+| `--window 1d\|7d\|30d\|90d` (`--days N` and `--window-days N` are aliases) | `window`, `days` / `window_days` | rolling window ending today |
+| `--date YYYY-MM-DD` | `date` | one UTC day |
+| `--since DATE [--until DATE]` | `since`, `until` | inclusive UTC range; `--until` defaults to today; at most 365 days |
+| `--tz UTC` | `tz` | UTC only. Any other zone is rejected |
+
+Any explicit window flag implies `--live` (it needs GitHub access). Conflicting flags, reversed ranges, impossible dates, and unsupported zones exit with code 2 and a message.
+
+Every output states the window: from, to, timezone, days, `full` or `partial` (with the reason), and the run and job counts behind it. Monthly figures from a window state their basis, e.g. `7d actuals x 30/7`. JSON carries `window`, `monthly_projection_basis`, and `metrics`.
+
+`metrics` uses the field names of `gh-actions-evidence/live/*.metrics.json`:
+
+- `runs`: completed, non-skipped workflow runs in the window (`skipped`, `startup_failure`, `action_required`, and `stale` are excluded).
+- `job_runs`: jobs that ran (non-skipped). `jobs_all`: every job returned for those runs, including skipped ones.
+- `billed_minutes`: each job rounded up to the whole minute (GitHub's per-job rule), minimum 1 minute for a job that ran. Self-hosted labels use the same count, although GitHub does not bill them. Compare with an invoice only for hosted labels.
+- `avg_job_s`: mean duration of jobs that ran. `avg_queue_s`: mean time from created to started, over jobs that ran. Both are rounded to whole seconds.
+- `failure_rate_pct`: jobs with conclusion `failure` or `timed_out`, as a percentage of `job_runs`, one decimal. `failed_minutes`: billed minutes of those jobs.
+- `minutes_by_runner`: billed minutes keyed by the job's runner label (`""` when the job had no labels).
+- `workflows_total` / `workflows_active`: from the repository's workflow list.
+
+`mode` is `full` only when every in-window run's jobs were fetched and the run listing reached the window start. Otherwise it is `partial`, with one or more reasons: the API page cap was reached (anonymous requests read one page of runs and are limited to 60 requests an hour), the run cap (`--max-runs`) was reached, job fetches failed (usually rate limiting), or the workflow list was unavailable. Totals from a partial window are lower bounds; do not quote them as complete.
+
+Job data is fetched for every in-window run, not a per-workflow sample. A 30-day window with `--max-runs 300` can cost up to 300 job requests. ETag caching keeps repeat syncs cheap, and fetches run in batches of 16 threads.
+
+The legacy trend fields (`observed_runs_last_7d`, `observed_monthly_runs`) are unchanged and are still measured relative to now, not to the requested window.
+
+Not covered yet: `--tz` values other than UTC, CSV output (it has no window columns), and `--compact-json` (no window block).
+
 ## Not located
 
 - Per-job minute rounding: the SKU spec has a `ceil_to_whole_minute` flag per SKU (`catalog.rs`), set in the catalog data rather than a constant.

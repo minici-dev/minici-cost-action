@@ -272,6 +272,46 @@ fn primary_change_request_label(providers: &[String]) -> &'static str {
     }
 }
 
+/// Window block shared by every breakdown output: the period, measured totals, and the projection basis.
+fn window_summary_lines(r: &BreakdownReport) -> Vec<String> {
+    match &r.window_metrics {
+        Some(m) => {
+            let mut lines = m.summary_lines();
+            lines.push(format!("Monthly basis  : {} (30-day projection)", m.window.projection_basis()));
+            lines
+        }
+        None => vec![
+            "Window          : not measured (static estimate; use --window 7d, --date YYYY-MM-DD, or --live)".to_string(),
+            "Monthly basis   : static assumptions (PRs/week x 4.33 x pushes/PR)".to_string(),
+        ],
+    }
+}
+
+/// One-line Markdown window block (period, counts, billed minutes, projection basis).
+fn window_markdown_block(r: &BreakdownReport) -> String {
+    match &r.window_metrics {
+        Some(m) => format!(
+            "> **Window:** {} · **Runs:** {} · **Job runs:** {} ({} jobs incl. skipped) · **Billed:** {} min · **Failure rate:** {}% · **Monthly:** {} (30-day projection)\n\n",
+            m.window.caption(),
+            m.runs,
+            m.job_runs,
+            m.jobs_all,
+            m.billed_minutes,
+            crate::window::fmt_pct(m.failure_rate_pct),
+            m.window.projection_basis()
+        ),
+        None => "> **Window:** not measured (static estimate; use `--window 7d`, `--date YYYY-MM-DD`, or `--live`)\n\n".to_string(),
+    }
+}
+
+/// Inserts `block` after the first line, so a leading `<!-- minici-cost-comment -->` marker stays first.
+fn insert_after_first_line(body: String, block: &str) -> String {
+    match body.find('\n') {
+        Some(i) => format!("{}\n{}{}", &body[..i], block, &body[i + 1..]),
+        None => format!("{}\n{}", body, block),
+    }
+}
+
 pub fn render_cli_compact_summary(r: &BreakdownReport) -> String {
     render_cli_compact_summary_with_opts(r, use_ascii_mode(), show_full_job_table())
 }
@@ -316,6 +356,10 @@ pub fn render_cli_compact_summary_with_opts(
         prov_badge,
         view_suffix
     ));
+    for line in window_summary_lines(r) {
+        out.push_str(&format!("{}\n", line));
+    }
+    out.push('\n');
 
     let mat_hdr = format!("MATRIX {} RUNNER", g.times);
     let r42: String = std::iter::repeat(g.rule_char).take(42).collect();
@@ -863,6 +907,26 @@ fn build_contextual_recommendation(r: &BreakdownReport) -> String {
 }
 
 pub fn render_breakdown_html(r: &BreakdownReport) -> String {
+    let body = render_breakdown_html_body(r);
+    let line = window_summary_lines(r)
+        .iter()
+        .map(|l| l.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"))
+        .collect::<Vec<_>>()
+        .join("<br>");
+    let block = format!(
+        "<div class=\"window\" style=\"margin:8px 0;padding:8px 12px;border-left:3px solid #6366f1\"><strong>Measured window</strong><br>{}</div>",
+        line
+    );
+    match body.find("<body") {
+        Some(i) => match body[i..].find('>') {
+            Some(j) => format!("{}{}{}", &body[..i + j + 1], block, &body[i + j + 1..]),
+            None => body,
+        },
+        None => format!("{}{}", block, body),
+    }
+}
+
+fn render_breakdown_html_body(r: &BreakdownReport) -> String {
     let mut rows = String::new();
     for j in &r.jobs {
         rows.push_str(&format!(
@@ -1347,6 +1411,10 @@ fn build_agent_meta_comment_diff(d: &DiffReport, platform: &str) -> String {
 }
 
 pub fn render_breakdown_markdown(r: &BreakdownReport) -> String {
+    insert_after_first_line(render_breakdown_markdown_body(r), &window_markdown_block(r))
+}
+
+fn render_breakdown_markdown_body(r: &BreakdownReport) -> String {
     if r.total_workflows == 0 {
         return "<!-- minici-cost-comment -->\n✓ **MiniCI:** Skipped (0 CI workflow files found)\n".to_string();
     }
@@ -1441,6 +1509,10 @@ pub fn render_breakdown_markdown(r: &BreakdownReport) -> String {
 }
 
 pub fn render_diff_markdown(d: &DiffReport) -> String {
+    insert_after_first_line(render_diff_markdown_body(d), &window_markdown_block(&d.head_report))
+}
+
+fn render_diff_markdown_body(d: &DiffReport) -> String {
     render_diff_markdown_for_platform(d, "github")
 }
 
@@ -1571,7 +1643,11 @@ fn truncate_slack_header(raw: &str) -> String {
 pub fn render_slack_breakdown_payload(r: &BreakdownReport) -> String {
     let rec = build_contextual_recommendation(r);
     let repo_lbl = short_workflow_label(&r.target_path);
-    let hdr = truncate_slack_header(&format!("MiniCI CI/CD FinOps Breakdown — {}", repo_lbl));
+    let period = match &r.window_metrics {
+        Some(m) => format!(" · {} · {} runs", m.window.short_label(), m.runs),
+        None => String::new(),
+    };
+    let hdr = truncate_slack_header(&format!("MiniCI CI/CD FinOps Breakdown — {}{}", repo_lbl, period));
     let cr_lbl = if r.detected_providers.len() == 1 && r.detected_providers[0] == "gitlab-ci" {
         "MR"
     } else {
