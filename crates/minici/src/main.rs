@@ -2508,6 +2508,110 @@ fn load_or_analyze_ext(path: &Path, cfg: Option<UsageConfig>, force_refresh: boo
     load_or_analyze_in_repo(path, None, cfg, force_refresh, quiet)
 }
 
+/// Shared implementation of the surgical-optimizer subcommands: `shrink`, `migrate`, and
+/// `accelerate`. `sub` sets the defaults: `accelerate` targets `rust-everywhere` and enables
+/// the Rust tool swaps; the other two target ARM64. Flags and positional targets are the same.
+fn run_surgical_command(sub: &str, rest: &[String]) {
+    let mut path = PathBuf::from(".");
+    let mut target_mode = if sub == "accelerate" {
+        "rust-everywhere".to_string()
+    } else {
+        "arm64".to_string()
+    };
+    let mut from_vendor: Option<String> = None;
+    let mut out_file: Option<PathBuf> = None;
+    let mut security_mode = false;
+    let mut with_fixer = false;
+    let mut rust_tools = sub == "accelerate";
+    let mut rust_everywhere = sub == "accelerate";
+    let mut apply = false;
+    let mut format = "table".to_string();
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--path" | "--repo" => {
+                if i + 1 < rest.len() {
+                    path = PathBuf::from(&rest[i + 1]);
+                    i += 1;
+                }
+            }
+            "--from" | "--source" => {
+                if i + 1 < rest.len() {
+                    from_vendor = Some(rest[i + 1].clone());
+                    i += 1;
+                }
+            }
+            "--target" | "--to" => {
+                if i + 1 < rest.len() {
+                    target_mode = rest[i + 1].clone();
+                    i += 1;
+                }
+            }
+            "--out" | "--out-file" => {
+                if i + 1 < rest.len() {
+                    out_file = Some(PathBuf::from(&rest[i + 1]));
+                    i += 1;
+                }
+            }
+            "--security" => security_mode = true,
+            "--with-fixer" => {
+                security_mode = true;
+                with_fixer = true;
+            }
+            "--rust-tools" => rust_tools = true,
+            "--rust-everywhere" => {
+                rust_tools = true;
+                rust_everywhere = true;
+            }
+            "--apply" | "--write" => apply = true,
+            "--suggest-pr" | "--pr-suggestions" => format = "markdown".to_string(),
+            "--format" => {
+                if i + 1 < rest.len() {
+                    format = rest[i + 1].clone();
+                    i += 1;
+                }
+            }
+            arg if !arg.starts_with('-') => {
+                target_mode = arg.to_string();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let plan = optimizer::run_surgical_optimizer_with_opts(
+        &path,
+        sub,
+        &target_mode,
+        apply,
+        optimizer::MigrateOptions {
+            from_vendor,
+            out_file,
+            security_mode,
+            with_fixer,
+            rust_tools,
+            rust_everywhere,
+        },
+    );
+    let out = match format.as_str() {
+        "json" => plan.to_json(),
+        "markdown" | "md" => plan.render_pr_suggestions_markdown(),
+        _ => plan.render_table(),
+    };
+    println!("{}", out);
+}
+
+fn run_shrink_command(rest: &[String]) {
+    run_surgical_command("shrink", rest);
+}
+
+fn run_migrate_command(rest: &[String]) {
+    run_surgical_command("migrate", rest);
+}
+
+fn run_accelerate_command(rest: &[String]) {
+    run_surgical_command("accelerate", rest);
+}
+
 fn main() {
     let raw_args: Vec<String> = env::args().skip(1).collect();
     let mut args: Vec<String> = Vec::with_capacity(raw_args.len());
@@ -3675,94 +3779,9 @@ fn main() {
             }
         }
 
-        "shrink" | "migrate" | "accelerate" => {
-            let mut path = PathBuf::from(".");
-            let mut target_mode = if sub == "accelerate" {
-                "rust-everywhere".to_string()
-            } else {
-                "arm64".to_string()
-            };
-            let mut from_vendor: Option<String> = None;
-            let mut out_file: Option<PathBuf> = None;
-            let mut security_mode = false;
-            let mut with_fixer = false;
-            let mut rust_tools = sub == "accelerate";
-            let mut rust_everywhere = sub == "accelerate";
-            let mut apply = false;
-            let mut format = "table".to_string();
-            let mut i = 0;
-            while i < rest.len() {
-                match rest[i].as_str() {
-                    "--path" | "--repo" => {
-                        if i + 1 < rest.len() {
-                            path = PathBuf::from(&rest[i + 1]);
-                            i += 1;
-                        }
-                    }
-                    "--from" | "--source" => {
-                        if i + 1 < rest.len() {
-                            from_vendor = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--target" | "--to" => {
-                        if i + 1 < rest.len() {
-                            target_mode = rest[i + 1].clone();
-                            i += 1;
-                        }
-                    }
-                    "--out" | "--out-file" => {
-                        if i + 1 < rest.len() {
-                            out_file = Some(PathBuf::from(&rest[i + 1]));
-                            i += 1;
-                        }
-                    }
-                    "--security" => security_mode = true,
-                    "--with-fixer" => {
-                        security_mode = true;
-                        with_fixer = true;
-                    }
-                    "--rust-tools" => rust_tools = true,
-                    "--rust-everywhere" => {
-                        rust_tools = true;
-                        rust_everywhere = true;
-                    }
-                    "--apply" | "--write" => apply = true,
-                    "--suggest-pr" | "--pr-suggestions" => format = "markdown".to_string(),
-                    "--format" => {
-                        if i + 1 < rest.len() {
-                            format = rest[i + 1].clone();
-                            i += 1;
-                        }
-                    }
-                    arg if !arg.starts_with('-') => {
-                        target_mode = arg.to_string();
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-            let plan = optimizer::run_surgical_optimizer_with_opts(
-                &path,
-                sub,
-                &target_mode,
-                apply,
-                optimizer::MigrateOptions {
-                    from_vendor,
-                    out_file,
-                    security_mode,
-                    with_fixer,
-                    rust_tools,
-                    rust_everywhere,
-                },
-            );
-            let out = match format.as_str() {
-                "json" => plan.to_json(),
-                "markdown" | "md" => plan.render_pr_suggestions_markdown(),
-                _ => plan.render_table(),
-            };
-            println!("{}", out);
-        }
+        "shrink" => run_shrink_command(rest),
+        "migrate" => run_migrate_command(rest),
+        "accelerate" => run_accelerate_command(rest),
 
         "ask" => {
             let mut path = PathBuf::from(".");
