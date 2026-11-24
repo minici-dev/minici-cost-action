@@ -1,54 +1,43 @@
 # MiniCI accuracy vs GitHub Actions usage, 2026-11-22 (UTC)
 
-Ground truth: `headline` column of the evidence `manifest.csv` (GitHub Actions usage page,
-period 22/11/2026 to 22/11/2026, timezone UTC, no filters). The CSV exports are missing from the
-evidence folder, so only the headline totals are available.
+Ground truth: `headline` column of the evidence `manifest.csv` (GitHub Actions usage page, 22/11/2026 to 22/11/2026, UTC, no filters). Job column = UI "Total job runs" (excludes skipped jobs).
+
+minici: `breakdown --repo <slug> --live --refresh --date 2026-11-22 --max-runs 1000 --format json`, `metrics` block. Run with `GITHUB_TOKEN` from `gh auth token` (never printed).
 
 ## Result
 
-| repo | truth minutes | minici minutes | % error | truth jobs | minici jobs | minici data source |
+| repo | truth minutes | minici minutes | % error | truth jobs | minici jobs | status |
 |---|---:|---:|---:|---:|---:|---|
-| supabase/supabase | 1398 | n/a | n/a | 748 | n/a | live_telemetry |
-| freeCodeCamp/freeCodeCamp | 56 | n/a | n/a | 13 | n/a | live_telemetry |
-| microsoft/vscode | 12599 | n/a | n/a | 2731 | n/a | static_heuristic (live sync failed) |
-| pydantic/pydantic | 449 | n/a | n/a | 120 | n/a | live_telemetry |
-| ggml-org/llama.cpp | 38431 | n/a | n/a | 3566 | n/a | live_telemetry |
-| denoland/deno | 95 | n/a | n/a | 10 | n/a | live_telemetry |
+| pydantic/pydantic | 449 | 449 | 0.0% | 120 | 120 | exact |
+| denoland/deno | 95 | 95 | 0.0% | 10 | 10 | exact |
+| freeCodeCamp/freeCodeCamp | 56 | 56 | 0.0% | 13 | 13 | exact |
+| microsoft/vscode | 12599 | 12572 | -0.2% | 2731 | 2745 | within 5% |
+| supabase/supabase | 1398 | 1404 | +0.4% | 748 | 777 | jobs +3.9%, within 5% |
+| ggml-org/llama.cpp | 38431 | 16029 | -58.3% | 3566 | 1577 | **FAIL: API page cap** |
 
-No percentage error can be computed. `minici breakdown` does not emit a minutes total or a job-run
-count for any time window, so there is no minici value to compare against the truth.
+Window mode for every row is `full` except llama.cpp, which is `partial` ("API page cap reached before window start").
 
-## Why the minici columns are n/a
+## Bug found and fixed (before this run)
 
-1. **No day-scoped window.** `breakdown --days N` is a rolling window ending at the current time
-   (`crates/minici/src/telemetry.rs`, `cutoff_window = now - N*86400`). There is no `--date` or
-   `--since/--until`. A window that starts at 22 Nov 00:00 UTC also includes 23 and 24 Nov.
-2. **No total output.** The JSON output is a cost model: `billed_mins_per_run` (a per-run average),
-   `monthly_runs` (extrapolated), and `monthly_billed_mins`. None of these is the sum of billed
-   minutes or the count of jobs in a window.
-3. **Run-count cap.** `--max-runs` is capped at 1000. On 22 Nov, GitHub recorded 2055 workflow
-   runs for llama.cpp, so even a rolling window could not cover the day.
+Live syncs were counting runs outside the requested day. Two causes, both in `crates/minici/src/telemetry.rs`:
 
-Reference only (GitHub API `actions/runs?created=2026-11-22..2026-11-22`, UTC; these are workflow
-runs, not jobs, so they are not comparable to the manifest's job-run column):
-supabase 781, freeCodeCamp 4, vscode 534, pydantic 12, llama.cpp 2055, deno 9.
+1. **Run objects were cut in half.** Run bodies were split on `{"id":`. Pull-request runs contain nested `{"id":` objects (`pull_requests[].head.repo`) before `created_at`, so `created_at` was lost. A run with no `created_at` skipped the window check and was counted. Before the fix, deno showed 12 runs and 4720 min against truth 1 run and 95 min. Fix: `split_run_objects` keeps each top-level run (`<digits>,"name":`) whole. Regression test: `split_run_objects_keeps_created_at_after_nested_ids`.
+2. **Busy repos never reached the day.** The runs list is newest-first with a 1000-run cap, so supabase, vscode and llama returned 0 runs for 22 Nov. Fix: absolute windows send `created=<from>..<to>` on the runs URLs. Rolling windows are unchanged.
 
-## Defects found while running the CLI
+Commit `877563c` on `t/T02`. The four T17 window commits (`0c63683`, `2d0550f`, `fff21a9`, `284f3d9`) were cherry-picked onto this branch first, because `--date` only existed on `t/T17`.
 
-- **`--live` is required for real data.** Without it, `breakdown` returns
-  `provenance_mode: static_heuristic` with `monthly_runs: 433.0` for every repo. The numbers look
-  plausible and are not from the repo's runs.
-- **Silent fallback.** A failed live sync (`telemetry.rs`, `runs_p1_resp is None`) drops to the static
-  heuristic without any warning.
-- **Hard 6 s curl cap.** `http_get_with_etag_inner` ran `curl -m 6`. The vscode runs page 1
-  (~1.8 MB) measured 5.9–6.3 s from curl directly, so it was aborted. The cap is now 30 s
-  (`telemetry.rs`, `-m` argument). This is not sufficient on its own: vscode still falls back to
-  static after the change, so the cause of that second failure is unresolved.
+## Explanations for the remaining errors
+
+- **vscode (-0.2% minutes, +0.5% jobs):** within tolerance. Not investigated further.
+- **supabase (+3.9% jobs):** 777 vs 748 job runs. Minutes are within 0.4%. The evidence jobs file also has 776 non-skipped rows against the UI's 748, and 3 rows with null timestamps. The UI and the API appear to disagree slightly on job-run counting. Cause not confirmed.
+- **llama.cpp (-58%): not fixed.** The day had 2055 runs. `--max-runs` is clamped to 1000 and pagination stops at 10 pages, so the cap is hit before the window is covered. The result is `partial`. Covering this needs more pages or per-day sharding, which is a feature change and was not made here. The `gh-actions-evidence/live` llama metrics file is itself a `sampled_00-06Z` sample, so it cannot be used as a full-day truth check either.
+- **pydantic jobs_all = 140 (not 178):** minici drops runs whose conclusion is `skipped` before counting jobs. This does not affect billed minutes or job runs.
+- **Reruns:** none. All pydantic jobs in the evidence file have `run_attempt = 1`.
+- **Timezone:** window is UTC for both sides, so no offset error.
+- **Rounding:** billed minutes use per-job `ceil(seconds/60)`, as in the evidence files.
 
 ## Open questions
 
-- Should the CLI gain a UTC-day mode (`--date YYYY-MM-DD`) that sums billed minutes and job runs
-  for that day? That is a feature, not a bug fix, so it was not implemented here.
-- What causes the vscode live sync to fail after the timeout change? Needs a traced run of
-  `sync_github_live_telemetry_window` for that repo.
-- Should `breakdown` warn or refuse when it falls back to `static_heuristic`?
+- llama.cpp: raise the page cap, or shard the window by hour with `created=`, to reach 2055 runs?
+- supabase: which job-run definition does the UI use for the +29 difference?
+- `telemetry.rs` still splits pull and job bodies on `{"id":`. Jobs did not show the problem in these runs, but pull-request parsing may have the same issue.
