@@ -12,7 +12,7 @@
     "slash_commands": [
       {
         "command": "/minici",
-        "url": "{{MINICI_API_URL}}/slack/interactions",
+        "url": "{{MINICI_API_URL}}/slack/command",
         "description": "Audit CI/CD spend, shrink workflow waste, or preview ARM64 savings for any repo",
         "usage_hint": "[breakdown|shrink|accelerate|migrate] <owner/repo>",
         "should_escape": false
