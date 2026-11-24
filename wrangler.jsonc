@@ -24,15 +24,16 @@
   "triggers": {
     "crons": ["0 14 * * 5"]
   }
-  // Optional stateful persistence — uncomment after creating in Cloudflare Dashboard (`wrangler d1 create minici-telemetry` & `wrangler kv namespace create MINICI_KV`):
+  // REQUIRED for paid plans: without both bindings every paid route returns 503 "cloud storage not configured".
+  // Create the resources and paste the ids below — exact steps in docs/CLOUD_SETUP.md.
   // "kv_namespaces": [
-  //   { "binding": "MINICI_KV", "id": "00000000000000000000000000000000" }
+  //   { "binding": "MINICI_KV", "id": "<KV_NAMESPACE_ID from `wrangler kv namespace create MINICI_KV`>" }
   // ],
   // "d1_databases": [
   //   {
   //     "binding": "MINICI_D1",
   //     "database_name": "minici-telemetry",
-  //     "database_id": "00000000-0000-0000-0000-000000000000",
+  //     "database_id": "<D1_DATABASE_ID from `wrangler d1 create minici-telemetry`>",
   //     "migrations_dir": "migrations"
   //   }
   // ]
