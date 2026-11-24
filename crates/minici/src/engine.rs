@@ -2344,6 +2344,7 @@ fn parse_gitlab_or_other_ci(
         has_interruptible: bool,
         has_cache: bool,
         in_tags_list: bool,
+        is_machine: bool,
         in_parallel_matrix: bool,
         matrix_item_axes: Vec<Vec<usize>>,
     }
@@ -2433,6 +2434,7 @@ fn parse_gitlab_or_other_ci(
                     has_interruptible: default_interruptible,
                     has_cache: default_cache,
                     in_tags_list: false,
+                    is_machine: false,
                     in_parallel_matrix: false,
                     matrix_item_axes: Vec::new(),
                 });
@@ -2487,6 +2489,7 @@ fn parse_gitlab_or_other_ci(
                     has_interruptible: default_interruptible,
                     has_cache: default_cache,
                     in_tags_list: false,
+                    is_machine: false,
                     in_parallel_matrix: false,
                     matrix_item_axes: Vec::new(),
                 });
@@ -2521,6 +2524,7 @@ fn parse_gitlab_or_other_ci(
                     has_interruptible: default_interruptible,
                     has_cache: default_cache,
                     in_tags_list: false,
+                    is_machine: false,
                     in_parallel_matrix: false,
                     matrix_item_axes: Vec::new(),
                 });
@@ -2549,6 +2553,7 @@ fn parse_gitlab_or_other_ci(
                 has_interruptible: default_interruptible,
                 has_cache: default_cache,
                 in_tags_list: false,
+                is_machine: false,
                 in_parallel_matrix: false,
                 matrix_item_axes: Vec::new(),
             });
@@ -2655,12 +2660,30 @@ fn parse_gitlab_or_other_ci(
             } else if trimmed.starts_with("resource_class:") {
                 if let Some(rc) = trimmed.splitn(2, ':').nth(1) {
                     let rc_clean = rc.trim().trim_matches('"').trim_matches('\'');
-                    job.sku_label = if rc_clean.contains("macos") || rc_clean.contains("arm.") || rc_clean.contains("gpu") {
+                    job.sku_label = if rc_clean.starts_with("m4pro.")
+                        || rc_clean.starts_with("m2pro.")
+                        || rc_clean.starts_with("m1.")
+                    {
+                        format!("macos.{}", rc_clean)
+                    } else if rc_clean.contains("macos")
+                        || rc_clean.starts_with("windows.")
+                        || rc_clean.contains("gpu")
+                    {
                         rc_clean.to_string()
+                    } else if rc_clean.starts_with("arm.") {
+                        if job.is_machine {
+                            format!("machine-{}", rc_clean)
+                        } else {
+                            rc_clean.to_string()
+                        }
+                    } else if job.is_machine {
+                        format!("machine-{}", rc_clean)
                     } else {
                         format!("docker-{}", rc_clean)
                     };
                 }
+            } else if trimmed.starts_with("machine:") {
+                job.is_machine = true;
             } else if trimmed.starts_with("macos:") {
                 job.sku_label = "macos.m2pro.medium".to_string();
             } else if trimmed.starts_with("size:") {
@@ -2771,6 +2794,7 @@ fn parse_gitlab_or_other_ci(
             has_interruptible: default_interruptible,
             has_cache: default_cache,
             in_tags_list: false,
+            is_machine: false,
             in_parallel_matrix: false,
             matrix_item_axes: Vec::new(),
         });
@@ -2932,14 +2956,14 @@ fn parse_gcp_cloudbuild_file(
                     }
                     "N1_HIGHCPU_8" => {
                         runner_label = "N1_HIGHCPU_8".to_string();
-                        rate_per_min = 0.0160;
+                        rate_per_min = 0.0156;
                         vcpus = 8;
                         bs_equiv = 0.0160;
                         spot_equiv = 0.0040;
                     }
                     "N1_HIGHCPU_32" => {
                         runner_label = "N1_HIGHCPU_32".to_string();
-                        rate_per_min = 0.0640;
+                        rate_per_min = 0.0624;
                         vcpus = 32;
                         bs_equiv = 0.0640;
                         spot_equiv = 0.0160;
@@ -2947,7 +2971,7 @@ fn parse_gcp_cloudbuild_file(
                     "E2_MEDIUM" => {
                         runner_label = "E2_MEDIUM".to_string();
                         rate_per_min = 0.0030;
-                        vcpus = 2;
+                        vcpus = 1;
                         bs_equiv = 0.0040;
                         spot_equiv = 0.0010;
                     }

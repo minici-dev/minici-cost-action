@@ -1,0 +1,30 @@
+SOURCE: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/CodeBuild/current/index.json (AWS Price List API, us-east-1, OnDemand terms only)
+FETCHED: 2026-11-24 (curl)
+FORMAT: usagetype | OS | family | vCPU | memory | unit | USD per unit
+---
+Build-Min:ARM:g1.2xlarge | Linux | OnDemand-EC2 | 48 | 96 GiB | minutes | 0.0900000000
+Build-Min:ARM:g1.large | Linux | OnDemand-EC2 | 8 | 16 GiB | minutes | 0.0150000000
+Build-Min:ARM:g1.medium | Linux | OnDemand-EC2 | 4 | 8 GiB | minutes | 0.0070000000
+Build-Min:ARM:g1.small | Linux | OnDemand-EC2 | 2 | 3 GB | minutes | 0.0034000000
+Build-Min:ARM:g1.xlarge | Linux | OnDemand-EC2 | 32 | 64 GiB | minutes | 0.0600000000
+Build-Min:Linux:g1.2xlarge | Linux | OnDemand-EC2 | 72 | 144 GiB | minutes | 0.2000000000
+Build-Min:Linux:g1.large | Linux | OnDemand-EC2 | 8 | 15 GB | minutes | 0.0200000000
+Build-Min:Linux:g1.medium | Linux | OnDemand-EC2 | 4 | 7 GB | minutes | 0.0100000000
+Build-Min:Linux:g1.small | Linux | OnDemand-EC2 | 2 | 3 GB | minutes | 0.0050000000
+Build-Min:Linux:g1.xlarge | Linux | OnDemand-EC2 | 36 | 72 GiB | minutes | 0.0798000000
+Build-Min:LinuxGPU:g1.large | Linux | OnDemand-EC2 | 48 | 192 GiB | minutes | 0.3000000000
+Build-Min:LinuxGPU:g1.small | Linux | OnDemand-EC2 | 4 | 15 GB | minutes | 0.0500000000
+Build-Min:Windows:g1.2xlarge | Windows | OnDemand-EC2 | 72 | 144 GiB | minutes | 0.3200000000
+Build-Min:Windows:g1.large | Windows | OnDemand-EC2 | 8 | 16 GiB | minutes | 0.0360000000
+Build-Min:Windows:g1.medium | Windows | OnDemand-EC2 | 4 | 8 GB | minutes | 0.0180000000
+Build-Min:Windows:g1.xlarge | Windows | OnDemand-EC2 | 36 | 72 GiB | minutes | 0.1600000000
+Build-Sec:Linux:Lambda:arm.10GB | Linux | OnDemand-Lambda | 6 | 10 GB | seconds | 0.0001000000
+Build-Sec:Linux:Lambda:arm.1GB | Linux | OnDemand-Lambda | 1 | 1 GB | seconds | 0.0000100000
+Build-Sec:Linux:Lambda:arm.2GB | Linux | OnDemand-Lambda | 2 | 2 GB | seconds | 0.0000200000
+Build-Sec:Linux:Lambda:arm.4GB | Linux | OnDemand-Lambda | 2 | 4 GB | seconds | 0.0000400000
+Build-Sec:Linux:Lambda:arm.8GB | Linux | OnDemand-Lambda | 4 | 8 GB | seconds | 0.0000800000
+Build-Sec:Linux:Lambda:x86-64.10GB | Linux | OnDemand-Lambda | 6 | 10 GB | seconds | 0.0002000000
+Build-Sec:Linux:Lambda:x86-64.1GB | Linux | OnDemand-Lambda | 1 | 1 GB | seconds | 0.0000200000
+Build-Sec:Linux:Lambda:x86-64.2GB | Linux | OnDemand-Lambda | 2 | 2 GB | seconds | 0.0000400000
+Build-Sec:Linux:Lambda:x86-64.4GB | Linux | OnDemand-Lambda | 2 | 4 GB | seconds | 0.0000800000
+Build-Sec:Linux:Lambda:x86-64.8GB | Linux | OnDemand-Lambda | 4 | 8 GB | seconds | 0.0001600000
