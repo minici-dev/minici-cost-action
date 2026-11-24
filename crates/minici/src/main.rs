@@ -184,10 +184,11 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
 {{\"name\":\"minici_diff\",\"description\":\"Compare Pull Request / Merge Request CI workflow cost delta against a base branch\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient diff digest (<2KB)\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
 {{\"name\":\"minici_sync_live\",\"description\":\"Sync live GitHub Actions telemetry (ETag 304 conditional cache) or FOCUS v1.1 billing CSV into .minici/telemetry.lock.json\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"repo\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}}}}}}}},\
 {{\"name\":\"minici_permissions\",\"description\":\"Audit CI token least-privilege scopes (Actions: Read, Metadata: Read, Contents: Read for private YAML only) and report 108-attribute telemetry coverage\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"repo\":{{\"type\":\"string\"}},\"vendor\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}},\"live\":{{\"type\":\"boolean\"}}}}}}}},\
-{{\"name\":\"minici_anomalies\",\"description\":\"Inspect 7d/23d CI spend burn velocity, projected EOM bill, quota exhaustion day, and missing timeout-minutes exposure\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}}}}}}}},\
-{{\"name\":\"minici_shrink\",\"description\":\"Generate surgical comment-preserving YAML optimizations (concurrency, timeout-minutes, shallow clone, cache, retention-days, plus optional Rust CI toolchain swapper & scoped rust-everywhere CI converter) verified by shadow DiffReport\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"security\":{{\"type\":\"boolean\"}},\"rust_tools\":{{\"type\":\"boolean\"}},\"rust_everywhere\":{{\"type\":\"boolean\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}}}}}}}},\
-{{\"name\":\"minici_migrate\",\"description\":\"Evaluate safe runner migration (arm64 / high-speed / spot) or 7x7 cross-platform CI translation with 5-Layer Switching TCO payback verdict\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"from\":{{\"type\":\"string\"}},\"target\":{{\"type\":\"string\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}}}}}}}},\
-{{\"name\":\"minici_ask\",\"description\":\"Answer any free-form natural-language CI/CD FinOps question by routing intent via classifier /v1/systemone and grounding 100% of dollar figures in the 24-model engine\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"question\":{{\"type\":\"string\"}},\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}}}},\"required\":[\"question\"]}}}}\
+{{\"name\":\"minici_anomalies\",\"description\":\"Inspect 7d/23d CI spend burn velocity, projected EOM bill, quota exhaustion day, and missing timeout-minutes exposure\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
+{{\"name\":\"minici_shrink\",\"description\":\"Generate surgical comment-preserving YAML optimizations (concurrency, timeout-minutes, shallow clone, cache, retention-days, plus optional Rust CI toolchain swapper & scoped rust-everywhere CI converter) verified by shadow DiffReport\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"security\":{{\"type\":\"boolean\"}},\"rust_tools\":{{\"type\":\"boolean\"}},\"rust_everywhere\":{{\"type\":\"boolean\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
+{{\"name\":\"minici_migrate\",\"description\":\"Evaluate safe runner migration (arm64 / high-speed / spot) or 7x7 cross-platform CI translation with 5-Layer Switching TCO payback verdict\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"from\":{{\"type\":\"string\"}},\"target\":{{\"type\":\"string\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
+{{\"name\":\"minici_ask\",\"description\":\"Answer any free-form natural-language CI/CD FinOps question by routing intent via classifier /v1/systemone and grounding 100% of dollar figures in the 24-model engine\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"question\":{{\"type\":\"string\"}},\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}},\"required\":[\"question\"]}}}},\
+{{\"name\":\"list_assumptions\",\"description\":\"List every cost assumption with its effective value, default, unit, and origin (flag, env, file, or default)\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{}}}}}}\
 {{\"name\":\"minici_permissions\",\"description\":\"Audit CI token least-privilege scopes (Actions: Read, Metadata: Read, Contents: Read for private YAML only) and report 108-attribute telemetry coverage\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"repo\":{{\"type\":\"string\"}},\"vendor\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}},\"live\":{{\"type\":\"boolean\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
 ]}}}}",
             id
@@ -3504,12 +3505,12 @@ fn main() {
             }
             if let Some(ref gl) = gitlab_proj {
                 let csv_dest = path.join(".minici").join("gitlab_telemetry.csv");
-                match telemetry::pull_gitlab_telemetry_csv(gl, 30, None, &csv_dest) {
-                    Ok(n) => {
+                match telemetry::pull_gitlab_telemetry_csv(gl, 30, None, false, &csv_dest) {
+                    Ok(p) => {
                         if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(gl)) {
                             let _ = snap.save_lockfile(&path);
                         }
-                        println!("✅ Pulled {} GitLab CI jobs -> {}", n, csv_dest.display());
+                        println!("✅ Pulled {} GitLab CI jobs -> {}", p.rows, csv_dest.display());
                     }
                     Err(e) => println!("✓ minici sync --gitlab offline fallback: {}", e),
                 }
@@ -3790,6 +3791,8 @@ fn main() {
             let mut max_runs: usize = 300;
             let mut window_days: u32 = assumptions::get("analysis_window_days") as u32;
             let mut window_end: Option<String> = None;
+            let mut public_oss = false;
+            let mut format = String::from("table");
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
@@ -3797,6 +3800,13 @@ fn main() {
                     "--end" => {
                         if i + 1 < rest.len() {
                             window_end = Some(rest[i + 1].clone());
+                            i += 1;
+                        }
+                    }
+                    "--public-oss" => public_oss = true,
+                    "--format" => {
+                        if i + 1 < rest.len() {
+                            format = rest[i + 1].clone();
                             i += 1;
                         }
                     }
@@ -3861,8 +3871,20 @@ fn main() {
                     Err(e) => println!("✓ minici telemetry pull --repo offline fallback: {}", e),
                 }
             } else if let Some(gl) = gitlab_proj {
-                match telemetry::pull_gitlab_telemetry_csv(&gl, window_days, window_end.as_deref(), &out_csv) {
-                    Ok(n) => println!("✅ Pulled {} GitLab CI job records -> {}", n, out_csv.display()),
+                match telemetry::pull_gitlab_telemetry_csv(&gl, window_days, window_end.as_deref(), public_oss, &out_csv) {
+                    Ok(p) if format == "json" => println!("{}", p.to_json()),
+                    Ok(p) => {
+                        println!("✅ Pulled {} GitLab CI job records via {} ({}) -> {}", p.rows, p.method, p.auth, out_csv.display());
+                        println!(
+                            "   list ${:.2}, effective ${:.2}{}",
+                            p.list_usd,
+                            p.effective_usd,
+                            if p.public_oss { format!(" (public OSS factor {} applied)", p.public_cost_factor) } else { String::new() }
+                        );
+                        for r in &p.partial_reasons {
+                            println!("   PARTIAL: {}", r);
+                        }
+                    }
                     Err(e) => println!("✓ minici telemetry pull --gitlab offline fallback: {}", e),
                 }
             } else if let Some(bb) = bitbucket_slug {
@@ -3877,7 +3899,7 @@ fn main() {
                     Err(e) => println!("✓ minici telemetry pull --circleci offline fallback: {}", e),
                 }
             } else {
-                println!("Usage: minici telemetry pull --repo <owner/repo> | --gitlab <group/project> | --bitbucket <workspace/repo> | --circleci <org/repo> [--days 7..365] [--out <file.csv>]");
+                println!("Usage: minici telemetry pull --repo <owner/repo> | --gitlab <group/project> [--public-oss] [--format json] | --bitbucket <workspace/repo> | --circleci <org/repo> [--days 7..365] [--out <file.csv>]");
             }
         }
 

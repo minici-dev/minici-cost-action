@@ -1350,6 +1350,8 @@ const VENDOR_RUNNERS: &[VendorRunner] = &[
     vr!("saas-windows-medium-amd64", "gitlab-ci", "Windows", "x86_64", 2, 7.5, 0.01, false, "saas-linux-small-amd64"),
     vr!("saas-macos-medium-m1", "gitlab-ci", "macOS", "arm64", 4, 8.0, 0.06, false, "saas-linux-small-amd64"),
     vr!("saas-macos-large-m2pro", "gitlab-ci", "macOS", "arm64", 6, 14.0, 0.12, false, "saas-linux-small-amd64"),
+    vr!("saas-linux-xlarge-amd64", "gitlab-ci", "Linux", "x86_64", 16, 64.0, 0.060, false, "saas-linux-small-amd64"),
+    vr!("saas-linux-2xlarge-amd64", "gitlab-ci", "Linux", "x86_64", 32, 128.0, 0.120, false, "saas-linux-small-amd64"),
     // CircleCI: credits/min x $0.0006 (https://circleci.com/product/features/resource-classes/).
     vr!("docker-small", "circleci", "Linux", "x86_64", 1, 2.0, 0.003, false, "docker-medium"),
     vr!("docker-medium", "circleci", "Linux", "x86_64", 2, 4.0, 0.006, false, "docker-medium"),
@@ -1472,6 +1474,25 @@ fn lookup_vendor_runner(lower: &str) -> Option<RunnerSkuSpec> {
     s.ceil_to_whole_minute = v.ceil_to_whole_minute;
     scale_equiv_rates_for_vcpus(&mut s);
     Some(s)
+}
+
+fn gitlab_catalog_sku(label: &str) -> RunnerSkuSpec {
+    lookup_vendor_runner(label).expect("GitLab SKU is listed in VENDOR_RUNNERS")
+}
+
+/// The single GitLab.com SaaS rate table: every `gitlab-ci` SKU in `EMBEDDED_SKU_CATALOG` and `VENDOR_RUNNERS`.
+/// Rate is USD per compute minute (cost factor x $0.01, https://docs.gitlab.com/ci/pipelines/compute_minutes/).
+/// Matches the longest catalog label contained in a runner description (`/jobs` runner.description or a runs-on label).
+/// Returns (sku label, list USD per minute), or None for private/self-managed runners, which use no compute minutes.
+pub fn gitlab_saas_list_rate(desc: &str) -> Option<(&'static str, f64)> {
+    let lower = desc.to_lowercase();
+    let embedded = EMBEDDED_SKU_CATALOG.iter().filter(|s| s.provider == "gitlab-ci").map(|s| (s.sku_label, s.rate_per_min_usd));
+    let vendor = VENDOR_RUNNERS.iter().filter(|v| v.provider == "gitlab-ci").map(|v| (v.label, v.rate_per_min_usd));
+    let (label, rate) = embedded
+        .chain(vendor)
+        .filter(|(l, _)| lower.contains(&l.to_lowercase()))
+        .max_by_key(|(l, _)| l.len())?;
+    Some((label, rate * crate::assumptions::get("vendor_rate_scale")))
 }
 
 /// Zero-allocation microsecond lookup (`< 5 µs`) resolving any runner label across all providers,
@@ -1671,21 +1692,9 @@ fn resolve_runner_sku_unscaled(raw_label: &str) -> RunnerSkuSpec {
         if lower.contains("macos") {
             EMBEDDED_SKU_CATALOG[13].clone()
         } else if lower.contains("2xlarge") {
-            let mut s = EMBEDDED_SKU_CATALOG[12].clone();
-            s.sku_label = "saas-linux-2xlarge-amd64";
-            s.vcpus = 32;
-            s.ram_gb = 128.0;
-            s.rate_per_min_usd = 0.120;
-            scale_equiv_rates_for_vcpus(&mut s);
-            s
+            gitlab_catalog_sku("saas-linux-2xlarge-amd64")
         } else if lower.contains("xlarge") {
-            let mut s = EMBEDDED_SKU_CATALOG[12].clone();
-            s.sku_label = "saas-linux-xlarge-amd64";
-            s.vcpus = 16;
-            s.ram_gb = 64.0;
-            s.rate_per_min_usd = 0.060;
-            scale_equiv_rates_for_vcpus(&mut s);
-            s
+            gitlab_catalog_sku("saas-linux-xlarge-amd64")
         } else if lower.contains("large") {
             EMBEDDED_SKU_CATALOG[12].clone()
         } else if lower.contains("medium") {

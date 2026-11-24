@@ -48,6 +48,7 @@ pub const SPECS: &[Spec] = &[
     Spec { key: "runner_arm_vcpu_usd_per_min", default: 0.0015, unit: "USD/vCPU-min", source: "catalog.rs third-party Arm runner rate" },
     Spec { key: "free_tier_mins_scale", default: 1.0, unit: "x", source: "catalog.rs free_tier_mins_per_month / paid_team_included_mins" },
     Spec { key: "vendor_rate_scale", default: 1.0, unit: "x", source: "catalog.rs resolve_runner_sku per-minute SKU rates" },
+    Spec { key: "gitlab.public_project_cost_factor", default: 0.5, unit: "x", source: "docs.gitlab.com/ci/pipelines/compute_minutes public projects in the GitLab for Open Source program" },
     Spec {
         key: "artifact_storage_usd_per_gb_mo",
         default: ARTIFACT_STORAGE_VENDOR_USD_PER_GB_MO,
