@@ -851,6 +851,26 @@ pub fn sync_github_live_telemetry_window(
     sync_github_live_telemetry_range(repo_or_path, save_dir, max_runs, &win)
 }
 
+/// Splits a runs-list body into one string per top-level run object.
+/// A plain `split("{\"id\":")` also cuts at nested objects such as `pull_requests[].head.repo`, which
+/// drops `created_at` for pull-request runs and lets them past the window check. A top-level run starts
+/// with `<digits>,"name":`; any other fragment is nested and is joined back onto the run before it.
+fn split_run_objects(body: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for frag in body.split("{\"id\":") {
+        let digits = frag.bytes().take_while(|b| b.is_ascii_digit()).count();
+        let starts_run = digits > 0 && frag[digits..].starts_with(",\"name\":");
+        match out.last_mut() {
+            Some(prev) if !starts_run => {
+                prev.push_str("{\"id\":");
+                prev.push_str(frag);
+            }
+            _ => out.push(frag.to_string()),
+        }
+    }
+    out
+}
+
 /// Job fetches per thread-scope batch, so a 1,000-run window never spawns 1,000 threads at once.
 const JOB_FETCH_BATCH: usize = 16;
 
@@ -889,9 +909,15 @@ pub fn sync_github_live_telemetry_range(
     let window_to = win.to_epoch;
 
     let repo_url = format!("https://api.github.com/repos/{}", slug);
+    // Absolute windows ask GitHub for their UTC dates, so busy repos reach the day inside the page cap.
+    let created_q = if window_to == u64::MAX {
+        String::new()
+    } else {
+        format!("&created={}..{}", win.from, win.to)
+    };
     let runs_url_p1 = format!(
-        "https://api.github.com/repos/{}/actions/runs?per_page={}&page=1",
-        slug, per_page
+        "https://api.github.com/repos/{}/actions/runs?per_page={}&page=1{}",
+        slug, per_page, created_q
     );
     let pulls_url = format!(
         "https://api.github.com/repos/{}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1",
@@ -968,7 +994,7 @@ pub fn sync_github_live_telemetry_range(
     if let Some(r1) = runs_p1_resp {
         let mut oldest_seen = u64::MAX;
         let mut p1_count = 0usize;
-        for c in r1.body.split("{\"id\":") {
+        for c in split_run_objects(&r1.body).iter() {
             if c.contains("\"run_number\":") {
                 p1_count += 1;
                 if let Some(cat) = parse_str_field(c, "created_at") {
@@ -985,14 +1011,14 @@ pub fn sync_github_live_telemetry_range(
         let mut page = 2usize;
         while page <= max_pages && !hit_cutoff_or_end {
             let p_url = format!(
-                "https://api.github.com/repos/{}/actions/runs?per_page=100&page={}",
-                slug, page
+                "https://api.github.com/repos/{}/actions/runs?per_page=100&page={}{}",
+                slug, page, created_q
             );
             let p_resp = github_get_with_etag(&p_url, tok_ref);
             record_resp(&p_resp);
             if let Some(pr) = p_resp {
                 let mut cnt = 0usize;
-                for c in pr.body.split("{\"id\":") {
+                for c in split_run_objects(&pr.body).iter() {
                     if c.contains("\"run_number\":") {
                         cnt += 1;
                         if let Some(cat) = parse_str_field(c, "created_at") {
@@ -1079,7 +1105,7 @@ pub fn sync_github_live_telemetry_range(
         truncated_by_cap = false;
 
         'outer_runs: for body in &all_run_bodies {
-            for chunk in body.split("{\"id\":") {
+            for chunk in split_run_objects(body).iter() {
                 if !chunk.contains("\"run_number\":") {
                     continue;
                 }
@@ -2892,6 +2918,25 @@ mod tests {
         assert_eq!(inv4.invoice_gross_usd, Some(0.06));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn split_run_objects_keeps_created_at_after_nested_ids() {
+        // A pull-request run has `{"id":` inside `pull_requests[].head.repo`, before `created_at`.
+        let body = concat!(
+            "{\"total_count\":2,\"workflow_runs\":[",
+            "{\"id\":101,\"name\":\"ci\",\"run_number\":5,\"pull_requests\":[{\"url\":\"u\",\"id\":9,",
+            "\"head\":{\"ref\":\"x\",\"repo\":{\"id\":77,\"node_id\":\"R_1\",\"name\":\"fork\"}}}],",
+            "\"created_at\":\"2026-11-22T10:00:00Z\"},",
+            "{\"id\":102,\"name\":\"ci\",\"run_number\":6,\"created_at\":\"2026-11-23T10:00:00Z\"}]}"
+        );
+        let runs: Vec<String> = split_run_objects(body)
+            .into_iter()
+            .filter(|c| c.contains("\"run_number\":"))
+            .collect();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(parse_str_field(&runs[0], "created_at").as_deref(), Some("2026-11-22T10:00:00Z"));
+        assert_eq!(parse_str_field(&runs[1], "created_at").as_deref(), Some("2026-11-23T10:00:00Z"));
     }
 
     #[test]
