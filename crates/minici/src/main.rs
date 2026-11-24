@@ -2160,7 +2160,7 @@ fn print_subcommand_help(sub: &str) {
             "Usage: minici diff [OPTIONS]\n\n\
              Compare base vs PR workflows/branches/repos to isolate Pull Request CI cost & time deltas.\n\n\
              OPTIONS:\n\
-               --path, --repo <PATH_OR_URL>   Head repository path or GitHub slug [default: .]\n\
+               --path, --repo <PATH>          Head repository path [default: .]\n\
                --compare-to <REF_OR_PATH>     Base Git ref (e.g. main, origin/main, HEAD~1) or directory\n\
                --base-path <PATH_OR_REF>      Explicit base directory or Git ref\n\
                --head-path <PATH>             Explicit head directory\n\
@@ -2741,6 +2741,15 @@ fn main() {
             let mut pushes_per_pr = 4.0_f64;
             let mut dev_hourly_rate = 65.0_f64;
 
+            const DIFF_VALUE_FLAGS: &[&str] = &[
+                "--path", "--repo", "--head-path", "--compare-to", "--base-path", "--format", "--report",
+                "--out-file", "--tier", "--prs-per-week", "--pushes-per-pr", "--dev-hourly-rate", "--region",
+            ];
+            if let Some(last) = rest.last().filter(|f| DIFF_VALUE_FLAGS.contains(&f.as_str())) {
+                eprintln!("error: option '{}' needs a value. Run `minici diff --help` for usage.", last);
+                std::process::exit(2);
+            }
+
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
@@ -2824,9 +2833,21 @@ fn main() {
                     "--ascii" | "--no-unicode" => {
                         env::set_var("MINICI_ASCII", "1");
                     }
-                    _ => {}
+                    other => {
+                        eprintln!("error: unknown option '{}' for `minici diff`. Run `minici diff --help` for usage.", other);
+                        std::process::exit(2);
+                    }
                 }
                 i += 1;
+            }
+
+            if !matches!(format.as_str(), "table" | "markdown" | "md" | "json") {
+                eprintln!("error: invalid --format '{}' (expected table, markdown, md, or json)", format);
+                std::process::exit(2);
+            }
+            if !path.exists() {
+                eprintln!("error: --path '{}' does not exist. Pass a repository directory or workflow file (default: .)", path.display());
+                std::process::exit(2);
             }
 
             let usage_opt = if custom_usage {
