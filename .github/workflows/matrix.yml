@@ -30,15 +30,9 @@ jobs:
           ext=""
           [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
           echo "MINICI_BIN=$PWD/crates/minici/target/release/minici$ext" >> "$GITHUB_ENV"
-      - name: Version
-        run: '"$MINICI_BIN" --version'
-      - name: Help
-        run: '"$MINICI_BIN" --help'
-      - name: Offline command on sample workflow
-        run: |
-          sample="$(mktemp -d)"
-          printf '%s\n' 'name: sample' 'on: push' 'jobs:' '  test:' '    runs-on: ubuntu-latest' '    steps:' '      - run: echo hi' > "$sample/ci.yml"
-          "$MINICI_BIN" shrink --path "$sample/ci.yml"
+      # Same command list as the Docker cells (scripts/os-smoke.sh): every subcommand on a fixture repo, offline.
+      - name: Subcommands
+        run: bash scripts/os-smoke.sh cmds "$MINICI_BIN" "$RUNNER_TEMP/os-smoke.tsv" && cat "$RUNNER_TEMP/os-smoke.tsv"
       - name: Installer (unix)
         if: runner.os != 'Windows'
         env:
@@ -46,7 +40,14 @@ jobs:
         run: |
           bash scripts/install.sh
           "$MINICI_INSTALL_DIR/minici" --version
-      # Windows: install.sh rejects MINGW/MSYS and points to scripts/install.ps1; the installer step is unix-only here.
+      - name: Installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MINICI_INSTALL_DIR: ${{ runner.temp }}\minici-bin
+        run: |
+          ./scripts/install.ps1
+          & "$env:MINICI_INSTALL_DIR\minici.exe" --version
 
   self-test:
     runs-on: ubuntu-latest
