@@ -2294,7 +2294,8 @@ fn print_subcommand_help(sub: &str) {
                --bitbucket <WORKSPACE/REPO>   Pull Bitbucket Pipelines step telemetry into normalized CSV\n\
                --days, --window-days <NUM>    Observation window in days (1..365) [default: 30]\n\
                --out, --out-file <FILE>       Destination CSV path [default: .minici/vendor_telemetry.csv]\n\
-               --max-runs <NUM>               Maximum runs to fetch across pages [default: 300]"
+               --max-runs <NUM>               Maximum runs to fetch across pages [default: 300]\n\n\
+             EXIT CODES: 0 success, 1 fetch/API/auth/unknown-project failure, 2 usage error"
         ),
         "mcp" => println!(
             "Usage: minici mcp [--path <DIR>]\n\n\
@@ -3750,106 +3751,7 @@ fn main() {
             }
         }
 
-        "telemetry" => {
-            let mut gh_repo: Option<String> = None;
-            let mut path = PathBuf::from(".");
-            let mut gitlab_proj: Option<String> = None;
-            let mut bitbucket_slug: Option<String> = None;
-            let mut circleci_slug: Option<String> = None;
-            let mut out_csv = PathBuf::from(".minici/vendor_telemetry.csv");
-            let mut max_runs: usize = 300;
-            let mut window_days: u32 = 30;
-            let mut window_end: Option<String> = None;
-            let mut i = 0;
-            while i < rest.len() {
-                match rest[i].as_str() {
-                    "pull" => {}
-                    "--end" => {
-                        if i + 1 < rest.len() {
-                            window_end = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--repo" => {
-                        if i + 1 < rest.len() {
-                            gh_repo = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--path" => {
-                        if i + 1 < rest.len() {
-                            path = PathBuf::from(&rest[i + 1]);
-                            i += 1;
-                        }
-                    }
-                    "--gitlab" => {
-                        if i + 1 < rest.len() {
-                            gitlab_proj = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--bitbucket" => {
-                        if i + 1 < rest.len() {
-                            bitbucket_slug = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--circleci" => {
-                        if i + 1 < rest.len() {
-                            circleci_slug = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--out" | "--out-file" => {
-                        if i + 1 < rest.len() {
-                            out_csv = PathBuf::from(&rest[i + 1]);
-                            i += 1;
-                        }
-                    }
-                    "--max-runs" => {
-                        if i + 1 < rest.len() {
-                            max_runs = rest[i + 1].parse().unwrap_or(300);
-                            i += 1;
-                        }
-                    }
-                    "--days" | "--window-days" => {
-                        if i + 1 < rest.len() {
-                            window_days = rest[i + 1].parse::<u32>().unwrap_or(30).clamp(1, 365);
-                            i += 1;
-                        }
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-            if let Some(slug) = gh_repo {
-                match telemetry::sync_github_live_telemetry_window(&slug, Some(&path), max_runs, window_days) {
-                    Ok(snap) => println!(
-                        "✅ Synced GitHub live telemetry for {} ({}d window, {} API calls, {} ETag 304 hits) -> .minici/telemetry.lock.json",
-                        snap.repo_slug, snap.window_days, snap.api_calls_used, snap.etag_304_hits
-                    ),
-                    Err(e) => println!("✓ minici telemetry pull --repo offline fallback: {}", e),
-                }
-            } else if let Some(gl) = gitlab_proj {
-                match telemetry::pull_gitlab_telemetry_csv(&gl, window_days, window_end.as_deref(), &out_csv) {
-                    Ok(n) => println!("✅ Pulled {} GitLab CI job records -> {}", n, out_csv.display()),
-                    Err(e) => println!("✓ minici telemetry pull --gitlab offline fallback: {}", e),
-                }
-            } else if let Some(bb) = bitbucket_slug {
-                match telemetry::pull_bitbucket_telemetry_csv(&bb, &out_csv) {
-                    Ok(n) => println!("✅ Pulled {} Bitbucket Pipelines step records -> {}", n, out_csv.display()),
-                    Err(e) => println!("✓ minici telemetry pull --bitbucket offline fallback: {}", e),
-                }
-            } else if let Some(cc) = circleci_slug {
-                let win_str = window_days.to_string();
-                match telemetry::pull_circleci_telemetry_csv(&cc, &win_str, &out_csv) {
-                    Ok(n) => println!("✅ Pulled {} CircleCI v2 workflow insights -> {}", n, out_csv.display()),
-                    Err(e) => println!("✓ minici telemetry pull --circleci offline fallback: {}", e),
-                }
-            } else {
-                println!("Usage: minici telemetry pull --repo <owner/repo> | --gitlab <group/project> | --bitbucket <workspace/repo> | --circleci <org/repo> [--days 7..365] [--out <file.csv>]");
-            }
-        }
+        "telemetry" => std::process::exit(telemetry::run_telemetry_pull(rest)),
 
         "catalog" => {
             let action = rest.first().map(|s| s.as_str()).unwrap_or("list");
