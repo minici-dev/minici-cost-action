@@ -2026,20 +2026,19 @@ export default {
     // Linear Native Agent API (`actor=app`) & Issue Comment Webhook (`POST /webhooks/linear`)
     if (url.pathname === "/webhooks/linear" && request.method === "POST") {
       const rawBody = await request.text();
-      if (env && env.LINEAR_WEBHOOK_SECRET) {
-        const allowDev = Boolean(env.ALLOW_UNSIGNED_LINEAR_DEV === "true");
-        const sigOk = await verifyLinearWebhookSignature(
-          request,
-          rawBody,
-          env.LINEAR_WEBHOOK_SECRET,
-          allowDev
-        );
-        if (!sigOk) {
-          return new Response(JSON.stringify({ error: "invalid_linear_webhook_signature" }), {
-            status: 401,
-            headers: { "content-type": "application/json; charset=utf-8" }
-          });
-        }
+      // Fail closed: a missing LINEAR_WEBHOOK_SECRET rejects the request unless ALLOW_UNSIGNED_LINEAR_DEV=true
+      const allowDev = Boolean(env && env.ALLOW_UNSIGNED_LINEAR_DEV === "true");
+      const sigOk = await verifyLinearWebhookSignature(
+        request,
+        rawBody,
+        env && env.LINEAR_WEBHOOK_SECRET,
+        allowDev
+      );
+      if (!sigOk) {
+        return new Response(JSON.stringify({ error: "invalid_linear_webhook_signature" }), {
+          status: 401,
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
       }
       let ev = {};
       try {
