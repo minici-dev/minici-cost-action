@@ -235,7 +235,7 @@ impl CanonicalTelemetrySnapshot {
             repo_slug: parse_str_field(raw, "repo_slug").unwrap_or_default(),
             visibility: parse_str_field(raw, "visibility")
                 .unwrap_or_else(|| "unknown".to_string()),
-            window_days: parse_num_field(raw, "window_days").unwrap_or(30.0).max(1.0) as u32,
+            window_days: parse_num_field(raw, "window_days").unwrap_or(crate::assumptions::get("analysis_window_days")).max(1.0) as u32,
             synced_at_epoch_s: parse_num_field(raw, "synced_at_epoch_s").unwrap_or(0.0) as u64,
             api_calls_used: parse_num_field(raw, "api_calls_used").unwrap_or(0.0) as usize,
             etag_304_hits: parse_num_field(raw, "etag_304_hits").unwrap_or(0.0) as usize,
@@ -2654,7 +2654,7 @@ pub fn parse_universal_billing_csv(
     } else {
         ghcr_direct_gb
     };
-    let total_art_gb = (storage_gb_hours / 744.0) + avg_storage_direct;
+    let total_art_gb = (storage_gb_hours / crate::assumptions::get("storage_hours_per_month")) + avg_storage_direct;
     let ghcr_gb = (ghcr_gb_hours / 744.0) + avg_ghcr_direct;
     let mut wf_runs: Vec<(String, f64)> = wf_row_counts
         .into_iter()
