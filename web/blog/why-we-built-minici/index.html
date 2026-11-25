@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Why We Built MiniCI | MiniCI Engineering</title>
+  <meta name="description" content="AI agents made pull request volume explode, and nobody sees what a PR adds to the CI bill until the invoice. Why I built MiniCI, what I learned from Anthropic, Linear and Infracost, and how accurate it is." />
+  <meta name="keywords" content="CI cost per pull request, AI agents CI bottleneck, MiniCI, CI/CD FinOps" />
+  <link rel="canonical" href="https://minici.dev/blog/why-we-built-minici/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="Why We Built MiniCI" />
+  <meta property="og:description" content="AI agents made pull request volume explode, and nobody sees what a PR adds to the CI bill until the invoice. Why I built MiniCI, what I learned from Anthropic, Linear and Infracost, and how accurate it is." />
+  <meta property="og:url" content="https://minici.dev/blog/why-we-built-minici/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Why We Built MiniCI", "description": "AI agents made pull request volume explode, and nobody sees what a PR adds to the CI bill until the invoice. Why I built MiniCI, what I learned from Anthropic, Linear and Infracost, and how accurate it is.", "datePublished": "2026-11-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/why-we-built-minici/"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+    <article>
+      <div style="margin-bottom:8px;"><a href="/blog/" style="font-size:0.86rem;">← Back to Engineering Benchmarks</a></div>
+      <span class="pill">Founder Note • Draft • 2026-11-25 • 5 min read</span>
+      <h1>Why We Built MiniCI</h1>
+<!-- DRAFT for the founder to edit. Spots marked FOUNDER need your own story. -->
+<p>"Make something people want."</p>
+<p>That is the Y Combinator motto, and it is credited to Paul Graham. (<a href="https://www.ycombinator.com/">ycombinator.com</a> shows it on every page.)</p>
+<p>I keep coming back to it. So here is the plain version of why I built MiniCI.</p>
+<!-- FOUNDER: add your own story here (the moment you first saw a surprise CI bill) -->
+<h2>What changed</h2>
+<p>AI agents write pull requests now. A lot of them.</p>
+<p>Anthropic described this in "Redesigning source control at Anthropic" (Oct 13, 2026). They wrote:</p>
+<blockquote><p>"The bottleneck, now, is all of the developer infrastructure built for human scale: source control, builds, and CI. In May 2026, Anthropic averaged around 2,500 code changes merged per day; as of September, we merged over 30,000 per day."</p></blockquote>
+<p>That is 2,500 a day in May and over 30,000 a day by September. They also say they do "on the order of 25 million code checkouts per day for CI." To cope, they built their own version control system, Scion, and a code review surface, Antique. And they ask:</p>
+<blockquote><p>"What does CI even mean when hundreds or even thousands of changes can merge while tests are running?"</p></blockquote>
+<p>Source: <a href="https://www.anthropic.com/research/redesigning-source-control">anthropic.com/research/redesigning-source-control</a>.</p>
+<p>Most of us are not Anthropic. But the same pressure lands on every team, just smaller.</p>
+<p>Linear hit it too. Their post, "AI coding has made CI a bottleneck, so we reworked ours to keep up" (Mufeez Amjad, Sep 21, 2026), says:</p>
+<blockquote><p>"Every PR still has to pass through CI, so as development accelerates, CI becomes a bottleneck, driving up infrastructure costs and leaving developers and agents waiting longer for feedback."</p></blockquote>
+<p>Source: <a href="https://linear.app/now/ci-bottleneck-reworked">linear.app/now/ci-bottleneck-reworked</a>. The <a href="https://news.ycombinator.com/item?id=49792067">Hacker News thread</a> (317 points) has people describing the same bill from the other side. One commenter, TrueDuality, <a href="https://news.ycombinator.com/item?id=49807214">wrote</a>: "Internal costs are rising directly due to AI spend, we're still figuring out cost control and budgeting around this".</p>
+<p>That comment is about AI spend in general, not CI. I include it because it is the same feeling: the bill grows and nobody planned for it.</p>
+<h2>The gap I kept seeing</h2>
+<p>This part is my own experience, not a statistic.</p>
+<p>When someone changes a workflow file, nobody can tell what it will cost. Add a matrix entry. Switch a runner. Drop a cache. The PR looks fine. Tests pass. It merges.</p>
+<p>Nobody sees what that PR adds to the CI bill or to the wait time. The answer arrives weeks later, as an invoice.</p>
+<!-- FOUNDER: add your own story here (a specific PR or team where this happened) -->
+<p>Code has tests. CI config has almost nothing like that.</p>
+<h2>What I learned from others</h2>
+<p>I did not start from zero. Two tools shaped my thinking.</p>
+<p><strong>Infracost.</strong> Its homepage says "Shift FinOps Left" and "Integrate FinOps policies and best practices into the workflows engineers use everyday." What I took from it: show the cost where the engineer already is, before the merge. Infracost does this for cloud infrastructure. I wrote more in <a href="/blog/infracost-and-minici-full-stack-finops-pull-request-costs/">Infracost + MiniCI</a>. They are complementary. MiniCI covers the CI side.</p>
+<p><strong>cicdcost.com.</strong> It describes itself as "an independent comparison resource" for CI/CD pricing, with "hidden taxes (flaky tests, wait time, egress)" and a calculator. It is a good place to understand pricing. I wanted the same math to run on my own workflow files, per pull request.</p>
+<p>I am not claiming either tool lacks something. I only know what their public pages say.</p>
+<h2>What MiniCI does</h2>
+<p>MiniCI reads your workflow files and your CI run data. It shows the cost and wait-time change of a pull request in a comment, before merge. It is a single Rust binary. It also runs as a GitHub Action.</p>
+<p>Here is a real run of <code>minici breakdown</code> on this repo's own workflows. It is a static estimate, and the output says so.</p>
+<p><img src="/blog/why-we-built-minici/minici-breakdown.png" alt="Terminal output of minici breakdown on this repository, listing each workflow job with billed minutes, rate per minute, cost per run and monthly cost" style="max-width:100%;border:1px solid var(--border);border-radius:10px;" loading="lazy" /></p>
+<!-- FOUNDER: add your own story here (what it felt like the first time the number showed up in a PR) -->
+<h2>Does it match the bill?</h2>
+<p>I do not trust a cost tool I cannot check. So I checked mine against vendor data.</p>
+<ul><li><strong>GitHub Actions:</strong> 30 of 30 comparisons within 1% of billed minutes. Ten public repos, three time windows each. (<code>results/T25</code>)</li><li><strong>GitLab CI:</strong> 30 of 30 comparisons within 1%, the worst at 0.97%. Ten public projects. (<code>results/T26</code>)</li><li><strong>CircleCI:</strong> not there yet. My first comparison used the same Insights data MiniCI reads, so it proved nothing. An independent check against billed minutes found MiniCI 15% to 26% low on most repos. CircleCI bills each job rounded up to whole minutes. Insights does not carry that rounding. This work is in progress. Do not rely on MiniCI for CircleCI dollars yet.</li></ul>
+<p>GitHub and GitLab samples are the newest runs, not every run. Caveats are in the result files.</p>
+<h2>What it looks like on real repos</h2>
+<p>For one UTC day (2026-11-22), I compared MiniCI with GitHub's own job data, then scaled to a month at list price. Five repos finished before the API quota ran out. The other five are not checked yet.</p>
+<div class="table-wrap"><table><thead><tr><th>Repo</th><th>GitHub, $/mo</th><th>MiniCI, $/mo</th><th>Difference</th></tr></thead><tbody><tr><td>microsoft/vscode</td><td>9,347.94</td><td>9,357.00</td><td>+0.10%</td></tr><tr><td>pydantic/pydantic</td><td>257.82</td><td>257.82</td><td>0.00%</td></tr><tr><td>supabase/supabase</td><td>97.92</td><td>97.92</td><td>0.00%</td></tr><tr><td>langchain-ai/langchain</td><td>55.44</td><td>55.44</td><td>0.00%</td></tr><tr><td>ollama/ollama</td><td>35.88</td><td>35.88</td><td>0.00%</td></tr></tbody></table></div>
+<p>Data: <code>docs/blog/data/benchmark-2026-11-25.csv</code>. One day, times thirty. A busier or quieter day would move these.</p>
+<figure><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 250" role="img" aria-labelledby="t d" width="100%"><title id="t">GitHub Actions cost per month for five public repos</title><desc id="d">vscode 9,348 dollars, pydantic 258, supabase 98, langchain 55, ollama 36. One UTC day, 2026-11-22, times 30, list price.</desc>
+<rect width="720" height="250" fill="#0d121b" rx="10"/>
+<text x="20" y="28" fill="#f8fafc" font-family="sans-serif" font-size="15" font-weight="700">CI cost per month, five public repos (USD, list price)</text>
+<text x="20" y="46" fill="#94a3b8" font-family="sans-serif" font-size="11">One UTC day (2026-11-22) x 30. GitHub job data; MiniCI matches within 0.10%.</text>
+<text x="160" y="80" text-anchor="end" fill="#cbd5e1" font-family="monospace" font-size="12">microsoft/vscode</text>
+<rect x="170" y="64" width="460.0" height="22" fill="#10b981" rx="3"/>
+<text x="638.0" y="80" fill="#f8fafc" font-family="monospace" font-size="12">$9,347.94</text>
+<text x="160" y="114" text-anchor="end" fill="#cbd5e1" font-family="monospace" font-size="12">pydantic/pydantic</text>
+<rect x="170" y="98" width="12.7" height="22" fill="#10b981" rx="3"/>
+<text x="190.7" y="114" fill="#f8fafc" font-family="monospace" font-size="12">$257.82</text>
+<text x="160" y="148" text-anchor="end" fill="#cbd5e1" font-family="monospace" font-size="12">supabase/supabase</text>
+<rect x="170" y="132" width="4.8" height="22" fill="#10b981" rx="3"/>
+<text x="182.8" y="148" fill="#f8fafc" font-family="monospace" font-size="12">$97.92</text>
+<text x="160" y="182" text-anchor="end" fill="#cbd5e1" font-family="monospace" font-size="12">langchain-ai/langchain</text>
+<rect x="170" y="166" width="2.7" height="22" fill="#10b981" rx="3"/>
+<text x="180.7" y="182" fill="#f8fafc" font-family="monospace" font-size="12">$55.44</text>
+<text x="160" y="216" text-anchor="end" fill="#cbd5e1" font-family="monospace" font-size="12">ollama/ollama</text>
+<rect x="170" y="200" width="2.0" height="22" fill="#10b981" rx="3"/>
+<text x="180.0" y="216" fill="#f8fafc" font-family="monospace" font-size="12">$35.88</text>
+</svg></figure>
+<p>The spread is the point. One repo costs 260 times more than another, and you cannot see that from the YAML.</p>
+<p>I also have to correct myself. An earlier post of mine listed much higher figures for some of these repos. They were projections from a model, not measurements. I wrote that up in <a href="/blog/we-rechecked-our-own-benchmark/">We Rechecked Our Own Benchmark</a>.</p>
+<h2>Try it free</h2>
+<p>The free tier covers the CLI, the GitHub Action and the MCP server.</p>
+<p>Add this to a workflow:</p>
+<pre><code>- uses: minici-dev/minici-cost-action@v1</code></pre>
+<p>Or read the <a href="/install/">install page</a>. Open a pull request that touches a workflow. The cost change shows up as a comment.</p>
+<p>If it is wrong for your repo, tell me. That is how I make something people want.</p>
+      <div class="cta-box">
+        <div><strong>Try MiniCI free</strong><br /><span style="color:var(--muted);font-size:0.9rem;">CLI, GitHub Action and MCP server. Apache-2.0.</span></div>
+        <a class="btn" href="/install/">Install</a>
+      </div>
+    </article>
+
+  </main>
+
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>
