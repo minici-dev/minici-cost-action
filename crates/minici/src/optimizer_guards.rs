@@ -31,7 +31,9 @@ impl Equivalence {
 /// Equivalence class of a rule id. Shrink and migrate config edits are `EXACT` by default.
 pub fn equivalence_of(rule_id: &str) -> Equivalence {
     match rule_id {
-        "MINICI-RUST-012A" | "MINICI-RUST-012B" | "MINICI-RUST-012D" | "MINICI-RUST-012E" => {
+        // A shallow, blobless checkout drops history and tags: same intent, but not behaviour-equal for
+        // history-dependent tools (setuptools-scm, `git describe`, changelogs), so it needs `--allow-near`.
+        "MINICI-RUST-012A" | "MINICI-RUST-012B" | "MINICI-RUST-012D" | "MINICI-RUST-012E" | "MINICI-SHRINK-003" => {
             Equivalence::Near
         }
         "MINICI-RUST-012C" | "MINICI-RUST-EVERYWHERE-013" => Equivalence::NotEquivalent,

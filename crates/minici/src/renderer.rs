@@ -492,6 +492,12 @@ pub(crate) fn assumption_rows(r: &BreakdownReport) -> Vec<(String, String, Strin
     ]
 }
 
+/// Self-hosted idle waste is only meaningful when the repo runs self-hosted jobs. GitHub-hosted-only repos omit it.
+pub(crate) fn shows_self_hosted_idle(r: &BreakdownReport) -> bool {
+    r.cost_components.monthly_always_on_idle_waste_usd > 0.0
+        && r.jobs.iter().any(|j| j.provider.starts_with("self-hosted") || j.runner_label.to_ascii_lowercase().contains("self-hosted"))
+}
+
 pub(crate) fn render_assumptions_text(r: &BreakdownReport) -> String {
     let mut out = String::new();
     out.push_str(&format!(
@@ -1034,7 +1040,7 @@ pub fn render_cli_compact_summary_with_opts(
         } else {
             String::new()
         };
-        let idle_part = if cc.monthly_always_on_idle_waste_usd > 0.0 {
+        let idle_part = if shows_self_hosted_idle(r) {
             format!(
                 "{}Self-Hosted Idle: {:.0}% off-hours (${:.2}/mo waste)",
                 g.sep, cc.off_hours_idle_capacity_pct, cc.monthly_always_on_idle_waste_usd
@@ -1414,7 +1420,7 @@ fn render_breakdown_html_body(r: &BreakdownReport) -> String {
                 cc.container_images_built_count
             ));
         }
-        if cc.monthly_always_on_idle_waste_usd > 0.0 {
+        if shows_self_hosted_idle(r) {
             econ_parts.push(format!(
                 "Self-Hosted Idle: {:.0}% (<strong>${:.2}/mo</strong> waste)",
                 cc.off_hours_idle_capacity_pct, cc.monthly_always_on_idle_waste_usd
@@ -1498,6 +1504,38 @@ pub fn render_cli_compact_diff_with_opts(d: &DiffReport, ascii_mode: bool) -> St
     let cr_upper = if is_gitlab { "MERGE REQUEST" } else { "PULL REQUEST" };
     let cr_short = if is_gitlab { "MR Head" } else { "PR Head" };
     let rule: String = std::iter::repeat(g.rule_char).take(86).collect();
+    // Measured window: the base is what GitHub billed; the change is per-run YAML cost x measured runs (still `[est.]`).
+    let (window_txt, monthly_line) = match &d.measured {
+        Some(me) => {
+            let pct = if me.base_monthly_usd > 0.0 { me.delta_monthly_usd / me.base_monthly_usd * 100.0 } else { 0.0 };
+            (
+                me.window_caption.clone(),
+                format!(
+                    "[measured] ${:.2}/mo -> [est.] ${:.2}/mo ([est.] {}${:.2}/mo{})",
+                    me.base_monthly_usd,
+                    me.head_monthly_usd,
+                    if me.delta_monthly_usd >= 0.0 { "+" } else { "-" },
+                    me.delta_monthly_usd.abs(),
+                    pct_change_suffix(me.base_monthly_usd, pct)
+                ),
+            )
+        }
+        None => (
+            match &d.head_report.window_metrics {
+                Some(m) => m.window.caption(),
+                None => "not measured (static estimate)".to_string(),
+            },
+            format!(
+                "{} ${:.2}/mo -> ${:.2}/mo ({}${:.2}/mo{})",
+                tag,
+                d.base_monthly_compute_usd,
+                d.head_monthly_compute_usd,
+                sign,
+                d.delta_monthly_compute_usd.abs(),
+                pct_txt
+            ),
+        ),
+    };
 
     let changes_block = if d.job_changes.is_empty() {
         format!("   5. Key Change        : No workflow or matrix SKU changes between base and head.\n")
@@ -1531,7 +1569,7 @@ pub fn render_cli_compact_diff_with_opts(d: &DiffReport, ascii_mode: bool) -> St
            Window               : {}\n\
            1. Matrix Jobs       : {} jobs -> {} jobs ({:+} jobs)\n\
            2. Billed Mins / Run : {:.1}m -> {:.1}m ({:+.1}m / run)\n\
-           3. Monthly CI Cost   : {} ${:.2}/mo -> ${:.2}/mo ({}${:.2}/mo{})\n\
+           3. Monthly CI Cost   : {}\n\
            4. Dev Wait Cost ($) : {} ${:.2}/mo -> ${:.2}/mo ({}${:.2}/mo)\n\
         {}\
          {}\n{}",
@@ -1546,22 +1584,14 @@ pub fn render_cli_compact_diff_with_opts(d: &DiffReport, ascii_mode: bool) -> St
         normalize_ci_path(&d.base_path),
         normalize_ci_path(&d.head_path),
         cr_short,
-        match &d.head_report.window_metrics {
-            Some(m) => m.window.caption(),
-            None => "not measured (static estimate)".to_string(),
-        },
+        window_txt,
         d.base_expanded_jobs,
         d.head_expanded_jobs,
         d.delta_expanded_jobs,
         d.base_billed_mins_per_run,
         d.head_billed_mins_per_run,
         d.delta_billed_mins_per_run,
-        tag,
-        d.base_monthly_compute_usd,
-        d.head_monthly_compute_usd,
-        sign,
-        d.delta_monthly_compute_usd.abs(),
-        pct_txt,
+        monthly_line,
         DEV_WAIT_TAG,
         d.base_monthly_dev_wait_usd,
         d.head_monthly_dev_wait_usd,
@@ -1710,7 +1740,7 @@ fn render_applicable_summary_notes_markdown(r: &BreakdownReport) -> String {
             cc.monthly_registry_storage_and_pull_usd
         ));
     }
-    if cc.monthly_always_on_idle_waste_usd > 0.0 {
+    if shows_self_hosted_idle(r) {
         notes.push(format!(
             "- **Self-Hosted Idle Capacity:** `{:.0}%` off-hours idle (**`${:.2}/mo`** always-on waste; scale-to-zero recommended)",
             cc.off_hours_idle_capacity_pct,
