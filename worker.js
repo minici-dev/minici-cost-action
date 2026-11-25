@@ -1608,20 +1608,19 @@ export default {
     // threshold-gated Slack PR alerts, and L1/L2 report cache invalidation.
     if ((url.pathname === "/v1/webhook/github" || url.pathname === "/webhooks/github") && request.method === "POST") {
       const rawBody = await request.text();
-      if (env && env.GITHUB_WEBHOOK_SECRET) {
-        const allowDev = Boolean(env.ALLOW_UNSIGNED_GITHUB_DEV === "true");
-        const sigOk = await verifyGitHubWebhookSignature(
-          request,
-          rawBody,
-          env.GITHUB_WEBHOOK_SECRET,
-          allowDev
-        );
-        if (!sigOk) {
-          return new Response(JSON.stringify({ error: "invalid_github_webhook_signature" }), {
-            status: 401,
-            headers: { "content-type": "application/json; charset=utf-8" }
-          });
-        }
+      // Fail closed: a missing GITHUB_WEBHOOK_SECRET rejects the request unless ALLOW_UNSIGNED_GITHUB_DEV=true
+      const allowDev = Boolean(env && env.ALLOW_UNSIGNED_GITHUB_DEV === "true");
+      const sigOk = await verifyGitHubWebhookSignature(
+        request,
+        rawBody,
+        env && env.GITHUB_WEBHOOK_SECRET,
+        allowDev
+      );
+      if (!sigOk) {
+        return new Response(JSON.stringify({ error: "invalid_github_webhook_signature" }), {
+          status: 401,
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
       }
 
       let body = {};
