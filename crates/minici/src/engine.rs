@@ -1007,6 +1007,94 @@ impl BreakdownReport {
     }
 }
 
+/// Measured monthly view of a base -> head change. The base is what GitHub billed in the window; the delta is the
+/// static per-run cost change of each changed workflow times that workflow's measured runs per month.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeasuredDelta {
+    /// Measured base: billed minutes in the window priced at catalog rates and scaled to 30 days (`[measured]`).
+    pub base_monthly_usd: f64,
+    /// Change in monthly cost (`[est.]`: per-run cost comes from the workflow YAML).
+    pub delta_monthly_usd: f64,
+    pub head_monthly_usd: f64,
+    /// Changed workflow file, its monthly runs, and whether those runs were measured (`false` = static fallback).
+    pub workflow_runs: Vec<(String, f64, bool)>,
+    pub window_caption: String,
+}
+
+/// Measured runs per month for one workflow file: the in-window runs of its jobs (matrix legs divided out),
+/// matched by job name. `None` when none of its jobs ran in the window.
+fn measured_workflow_runs_per_month(
+    m: &crate::window::WindowMetrics,
+    legs_by_job: &[(&str, usize)],
+    factor: f64,
+) -> Option<f64> {
+    m.jobs
+        .iter()
+        .filter_map(|job| {
+            let key = job.name.split(" (").next().unwrap_or(&job.name).trim();
+            let legs = legs_by_job.iter().find(|(id, _)| *id == key)?.1.max(1) as f64;
+            (job.job_runs > 0).then(|| job.job_runs as f64 / legs)
+        })
+        .fold(None, |best: Option<f64>, runs| Some(best.map_or(runs, |b| b.max(runs))))
+        .map(|runs| runs * factor)
+}
+
+/// Measured monthly diff. Requires `m` to price a full or sampled window (`headline_is_measured`).
+pub fn measured_monthly_delta(base: &BreakdownReport, head: &BreakdownReport, m: &crate::window::WindowMetrics) -> MeasuredDelta {
+    let factor = m.monthly_factor();
+    let (rows, _) = measured_runner_jobs(m, factor);
+    let base_monthly_usd = norm_zero(
+        (rows.iter().map(|r| r.monthly_compute_cost(factor)).sum::<f64>() * 100.0).round() / 100.0,
+    );
+
+    // Per workflow file: per-run cost change and the static monthly change (used when the workflow has no measured runs).
+    let mut files: Vec<(String, f64, f64)> = Vec::new();
+    let mut touch = |file: &str, per_run: f64, monthly: f64| match files.iter_mut().find(|(f, _, _)| f == file) {
+        Some(e) => {
+            e.1 += per_run;
+            e.2 += monthly;
+        }
+        None => files.push((file.to_string(), per_run, monthly)),
+    };
+    for j in &head.jobs {
+        touch(&j.workflow_file, j.run_compute_cost_usd, j.monthly_compute_cost(head.monthly_runs));
+    }
+    for j in &base.jobs {
+        touch(&j.workflow_file, -j.run_compute_cost_usd, -j.monthly_compute_cost(base.monthly_runs));
+    }
+
+    let mut delta_monthly_usd = 0.0;
+    let mut workflow_runs = Vec::new();
+    for (file, per_run, static_monthly) in files.iter().filter(|(_, p, s)| p.abs() > 1e-9 || s.abs() > 1e-9) {
+        let legs_by_job: Vec<(&str, usize)> = base
+            .jobs
+            .iter()
+            .chain(head.jobs.iter())
+            .filter(|j| &j.workflow_file == file)
+            .map(|j| (j.job_id.as_str(), j.matrix_combination_count))
+            .collect();
+        match measured_workflow_runs_per_month(m, &legs_by_job, factor) {
+            Some(runs) => {
+                delta_monthly_usd += per_run * runs;
+                workflow_runs.push((file.clone(), runs, true));
+            }
+            None => {
+                delta_monthly_usd += static_monthly;
+                let runs = head.monthly_runs.max(base.monthly_runs);
+                workflow_runs.push((file.clone(), runs, false));
+            }
+        }
+    }
+    let delta_monthly_usd = norm_zero((delta_monthly_usd * 100.0).round() / 100.0);
+    MeasuredDelta {
+        base_monthly_usd,
+        delta_monthly_usd,
+        head_monthly_usd: norm_zero(((base_monthly_usd + delta_monthly_usd).max(0.0) * 100.0).round() / 100.0),
+        workflow_runs,
+        window_caption: m.window.caption(),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DiffReport {
     pub base_path: String,
@@ -1029,6 +1117,8 @@ pub struct DiffReport {
     pub head_free_quota_burn_pct: f64,
     pub job_changes: Vec<String>,
     pub head_report: BreakdownReport,
+    /// Measured monthly view, set when the window is measured (`--window`/`--date`/`--live` or cached metrics).
+    pub measured: Option<MeasuredDelta>,
 }
 
 impl DiffReport {
@@ -8366,6 +8456,7 @@ pub fn compute_diff(base: &BreakdownReport, head: &BreakdownReport) -> DiffRepor
         head_free_quota_burn_pct: head.free_tier_quota_burn_pct,
         job_changes: changes,
         head_report: head.clone(),
+        measured: None,
     }
 }
 
@@ -8509,5 +8600,76 @@ mod measured_headline_tests {
         println!("{}", crate::renderer::render_cli_compact_summary(&public));
         println!("MEASURED_TABLE_END");
         println!("PRIVATE_NET_USD={:.2} PUBLIC_NET_USD={:.2}", private.net_billed_monthly_compute_cost_usd, public.net_billed_monthly_compute_cost_usd);
+    }
+
+    /// GitHub-hosted only: the breakdown must not print self-hosted idle or cloud network/NAT lines.
+    #[test]
+    fn github_hosted_only_breakdown_omits_self_hosted_and_cloud_extras() {
+        let fixture = WindowMetrics::from_json_str(METRICS_JSON).expect("metrics fixture parses");
+        let metrics = metrics_from_jobs_jsonl(fixture.window.clone(), fixture.runs);
+        let dir = std::env::temp_dir().join("minici-T68-github-hosted-extras");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".github/workflows")).expect("temp workflow dir");
+        fs::write(
+            dir.join(".github/workflows/ci.yml"),
+            "name: CI\non: [push]\njobs:\n  docs-build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: make docs\n  reusable:\n    runs-on: ${{ inputs.runner }}\n    steps:\n      - run: make reusable\n  test:\n    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-latest, windows-latest]\n    steps:\n      - uses: actions/checkout@v4\n      - run: pytest\n",
+        )
+        .expect("write workflow fixture");
+        let reports = [
+            analyze_path_with_telemetry(&dir, None, Some(CanonicalTelemetrySnapshot::default())),
+            analyze_path_with_telemetry(&dir, None, Some(pydantic_snapshot(metrics.clone(), "private"))),
+        ];
+        for r in &reports {
+            let cli = crate::renderer::render_cli_compact_summary(r);
+            let md = crate::renderer::render_breakdown_markdown(r);
+            for text in [&cli, &md] {
+                assert!(!text.contains("Self-Hosted Idle"), "idle waste with no self-hosted runner:\n{}", text);
+                assert!(!text.contains("Private Subnet"), "NAT cost with no cloud runner:\n{}", text);
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// `minici diff` in measured mode: the base is the measured billed window, and the change is the static per-run
+    /// cost change of the edited workflow times its measured runs per month (docs-build ran 2x in the 1-day window).
+    #[test]
+    fn pydantic_2026_11_22_measured_diff_prices_per_run_change_by_measured_runs() {
+        let fixture = WindowMetrics::from_json_str(METRICS_JSON).expect("metrics fixture parses");
+        let metrics = metrics_from_jobs_jsonl(fixture.window.clone(), fixture.runs);
+        let base_dir = std::env::temp_dir().join("minici-T68-pydantic-diff-base");
+        let head_dir = std::env::temp_dir().join("minici-T68-pydantic-diff-head");
+        for (dir, runner) in [(&base_dir, "ubuntu-latest"), (&head_dir, "ubuntu-24.04-arm")] {
+            let _ = fs::remove_dir_all(dir);
+            fs::create_dir_all(dir.join(".github/workflows")).expect("temp workflow dir");
+            fs::write(
+                dir.join(".github/workflows/ci.yml"),
+                format!("name: CI\non: [push]\njobs:\n  docs-build:\n    runs-on: {}\n    steps:\n      - run: make docs\n", runner),
+            )
+            .expect("write workflow fixture");
+        }
+        let static_snap = || CanonicalTelemetrySnapshot::default();
+        let base = analyze_path_with_telemetry(&base_dir, None, Some(static_snap()));
+        let head = analyze_path_with_telemetry(&head_dir, None, Some(static_snap()));
+        let measured_base = analyze_path_with_telemetry(&base_dir, None, Some(pydantic_snapshot(metrics.clone(), "private")));
+
+        let md = measured_monthly_delta(&base, &head, &metrics);
+        assert!((md.base_monthly_usd - measured_base.gross_monthly_compute_cost_usd).abs() <= 0.01, "{:?}", md);
+        assert!((md.base_monthly_usd - 257.82).abs() <= 0.01, "{:?}", md);
+        assert!(md.delta_monthly_usd < 0.0, "arm64 is cheaper per minute: {:?}", md);
+        assert_eq!(md.workflow_runs.len(), 1, "{:?}", md.workflow_runs);
+        let (_, runs, measured) = &md.workflow_runs[0];
+        assert!(*measured, "docs-build ran in the window");
+        assert!((runs - 60.0).abs() < 1e-9, "2 runs x 30/1 = 60 per month, got {}", runs);
+        assert!((md.head_monthly_usd - (md.base_monthly_usd + md.delta_monthly_usd)).abs() < 0.011);
+        assert_eq!(md.window_caption, metrics.window.caption());
+
+        // The diff carries the measured view; the static view is kept alongside it.
+        let mut diff = compute_diff(&base, &head);
+        diff.measured = Some(md.clone());
+        let cli = crate::renderer::render_cli_compact_diff_with_opts(&diff, true);
+        assert!(cli.contains("[measured] $257.82/mo -> [est.] $"), "{}", cli);
+        assert!(cli.contains("Assumptions"), "{}", cli);
+        let _ = fs::remove_dir_all(&base_dir);
+        let _ = fs::remove_dir_all(&head_dir);
     }
 }

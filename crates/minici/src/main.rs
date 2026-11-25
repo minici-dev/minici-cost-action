@@ -846,6 +846,52 @@ fn now_epoch_s() -> u64 {
         .unwrap_or(0)
 }
 
+/// Live window sync shared by breakdown, shrink/migrate and diff. `None` when the repo has no GitHub slug or the sync fails
+/// (the failure is reported unless `quiet`).
+fn sync_live_window_telemetry(
+    path: &Path,
+    win: &window::ReportWindow,
+    max_runs: usize,
+    force_refresh: bool,
+    quiet: bool,
+) -> Option<telemetry::CanonicalTelemetrySnapshot> {
+    let raw_s = path.to_str().unwrap_or(".");
+    let (res_dir, _, _) = resolve_target_to_dir_ext(raw_s, force_refresh, quiet);
+    let slug = if raw_s.contains('/') && !Path::new(raw_s).exists() {
+        Some(raw_s.trim_start_matches("https://github.com/").trim_end_matches(".git").trim_end_matches('/').to_string())
+    } else {
+        infer_github_slug_from_dir(&res_dir)
+    };
+    let repo_slug = slug?;
+    match telemetry::sync_github_live_telemetry_range(&repo_slug, Some(&res_dir), max_runs, win) {
+        Ok(snap) => Some(snap),
+        Err(e) => {
+            if !quiet {
+                eprintln!("⚠️ Live telemetry not applied: {}", e);
+            }
+            None
+        }
+    }
+}
+
+/// Measured window for shrink/migrate/diff. `--window`/`--days`/`--date`/`--since` imply `--live`. Without either,
+/// `None`: callers fall back to the repo's cached lockfile.
+fn explicit_window_telemetry(
+    path: &Path,
+    win_args: &window::WindowArgs,
+    live: bool,
+    quiet: bool,
+) -> Option<telemetry::CanonicalTelemetrySnapshot> {
+    let explicit = win_args.window.is_some() || win_args.date.is_some() || win_args.since.is_some();
+    if !(live || explicit) {
+        return None;
+    }
+    let Some(win) = resolve_window_or_report(win_args) else {
+        std::process::exit(2);
+    };
+    sync_live_window_telemetry(path, &win, 300, false, quiet)
+}
+
 /// Resolves the shared `--window/--days/--date/--since/--until/--tz` flags; prints the error and returns `None` if invalid.
 fn resolve_window_or_report(args: &window::WindowArgs) -> Option<window::ReportWindow> {
     match args.resolve(now_epoch_s()) {
@@ -2488,12 +2534,21 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
     let mut apply = false;
     let mut allow_near = false;
     let mut format = "table".to_string();
+    let mut live = false;
+    let mut win_args = window::WindowArgs::default();
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
             "--path" | "--repo" => {
                 if i + 1 < rest.len() {
                     path = PathBuf::from(&rest[i + 1]);
+                    i += 1;
+                }
+            }
+            "--live" => live = true,
+            "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz" => {
+                if i + 1 < rest.len() {
+                    win_args.set(&rest[i], &rest[i + 1]);
                     i += 1;
                 }
             }
@@ -2541,6 +2596,7 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
         }
         i += 1;
     }
+    let telemetry = explicit_window_telemetry(&path, &win_args, live, format == "json");
     let plan = optimizer::run_surgical_optimizer_with_opts(
         &path,
         sub,
@@ -2554,6 +2610,7 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
             rust_tools,
             rust_everywhere,
             allow_near,
+            telemetry,
         },
     );
     let out = match format.as_str() {
@@ -2805,29 +2862,7 @@ fn main() {
             };
             let mut telem_override: Option<telemetry::CanonicalTelemetrySnapshot> = None;
             if live_sync {
-                let raw_s = path.to_str().unwrap_or(".");
-                let (res_dir, _, _) = resolve_target_to_dir_ext(raw_s, force_refresh, quiet || format == "json");
-                let slug = if raw_s.contains('/') && !Path::new(raw_s).exists() {
-                    Some(
-                        raw_s
-                            .trim_start_matches("https://github.com/")
-                            .trim_end_matches(".git")
-                            .trim_end_matches('/')
-                            .to_string(),
-                    )
-                } else {
-                    infer_github_slug_from_dir(&res_dir)
-                };
-                if let Some(repo_slug) = slug {
-                    match telemetry::sync_github_live_telemetry_range(&repo_slug, Some(&res_dir), max_runs, &win) {
-                        Ok(snap) => telem_override = Some(snap),
-                        Err(e) => {
-                            if !quiet {
-                                eprintln!("⚠️ Live telemetry not applied: {}", e);
-                            }
-                        }
-                    }
-                }
+                telem_override = sync_live_window_telemetry(&path, &win, max_runs, force_refresh, quiet || format == "json");
             }
             if let Some(ref csv_path) = billing_csv {
                 let slug_hint = infer_github_slug_from_dir(&path);
@@ -2980,10 +3015,19 @@ fn main() {
             let mut prs_per_week = assumptions::get("prs_per_week");
             let mut pushes_per_pr = assumptions::get("pushes_per_pr");
             let mut dev_hourly_rate = assumptions::get("dev_hourly_rate_usd");
+            let mut live = false;
+            let mut win_args = window::WindowArgs::default();
 
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
+                    "--live" => live = true,
+                    "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz" => {
+                        if i + 1 < rest.len() {
+                            win_args.set(&rest[i], &rest[i + 1]);
+                            i += 1;
+                        }
+                    }
                     "--path" | "--repo" | "--head-path" => {
                         if i + 1 < rest.len() {
                             path = PathBuf::from(&rest[i + 1]);
@@ -3089,7 +3133,13 @@ fn main() {
                 quiet || format == "json",
             );
             let head = load_or_analyze_in_repo(&path, None, Some(base.usage.clone()), false, true);
-            let diff = compute_diff(&base, &head);
+            let mut diff = compute_diff(&base, &head);
+            // Measured mode: `--window`/`--date`/`--live`, else the head repo's cached window metrics.
+            let telemetry = explicit_window_telemetry(&path, &win_args, live, quiet || format == "json")
+                .or_else(|| telemetry::CanonicalTelemetrySnapshot::load_lockfile(&path));
+            if let Some(m) = telemetry.as_ref().and_then(|t| t.window_metrics.as_ref()).filter(|m| m.headline_is_measured()) {
+                diff.measured = Some(engine::measured_monthly_delta(&base, &head, m));
+            }
 
             let rendered = match format.as_str() {
                 "json" => {

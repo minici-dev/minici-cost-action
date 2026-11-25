@@ -16,7 +16,7 @@
 //!                       emitting complete runnable target YAML and scoring exact Before -> After + 5-Layer TCO!
 
 use crate::catalog;
-use crate::engine::{analyze_path, compute_diff, json_escape, DiffReport};
+use crate::engine::{analyze_path, analyze_path_with_telemetry, compute_diff, json_escape, measured_monthly_delta, DiffReport};
 use crate::optimizer_guards::{self, equivalence_of, ArmGuard, Equivalence};
 use crate::providers::compute_5layer_platform_switching_tco;
 use std::fs;
@@ -43,6 +43,8 @@ pub struct MigrateOptions {
     pub rust_everywhere: bool,
     /// Write `NEAR` edits (`--allow-near`). `NOT_EQUIVALENT` edits are never written.
     pub allow_near: bool,
+    /// Live or cached window telemetry (`--window`/`--date`/`--live`). Absent: the repo's lockfile is used, if any.
+    pub telemetry: Option<crate::telemetry::CanonicalTelemetrySnapshot>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +59,8 @@ pub struct OptimizationReceipt {
     /// Candidate edits held back from disk (`NEAR` without `--allow-near`, or `NOT_EQUIVALENT`).
     pub suggestions: Vec<FilePatchEdit>,
     pub verified_diff: DiffReport,
+    /// Assumptions behind the `[est.]` figures, printed as a footer under the receipt.
+    pub assumptions_footer: String,
     pub artifact_storage_before_usd: f64,
     pub artifact_storage_after_usd: f64,
     pub missing_timeouts_before: usize,
@@ -224,16 +228,31 @@ impl OptimizationReceipt {
                 self.target_workflow_file.as_deref().unwrap_or("")
             ));
         }
-        out.push_str(&format!(
-            "  • Monthly Compute : ${:.2}/mo -> ${:.2}/mo ({:+.2}/mo • {:+.1}%)\n",
-            self.verified_diff.base_monthly_compute_usd,
-            self.verified_diff.head_monthly_compute_usd,
-            self.verified_diff.delta_monthly_compute_usd,
-            self.verified_diff.delta_monthly_compute_pct
-        ));
+        match &self.verified_diff.measured {
+            Some(me) => {
+                let pct = if me.base_monthly_usd > 0.0 { me.delta_monthly_usd / me.base_monthly_usd * 100.0 } else { 0.0 };
+                out.push_str(&format!(
+                    "  • Monthly Compute : [measured] ${:.2}/mo -> [est.] ${:.2}/mo ([est.] {:+.2}/mo • {:+.1}%)\n",
+                    me.base_monthly_usd, me.head_monthly_usd, me.delta_monthly_usd, pct
+                ));
+            }
+            None => out.push_str(&format!(
+                "  • Monthly Compute : [est.] ${:.2}/mo -> ${:.2}/mo ({:+.2}/mo • {:+.1}%)\n",
+                self.verified_diff.base_monthly_compute_usd,
+                self.verified_diff.head_monthly_compute_usd,
+                self.verified_diff.delta_monthly_compute_usd,
+                self.verified_diff.delta_monthly_compute_pct
+            )),
+        }
+        if self.operation == "migrate" && self.target_is_self_hosted() && !self.edits.is_empty() {
+            out.push_str(&format!(
+                "  • Target Runner   : none exists in this repo; `{}` must be provisioned before these savings apply [est.]\n",
+                self.target_platform
+            ));
+        }
         if self.operation == "migrate" && self.arm64_migration_monthly_savings_usd > 0.0 {
             out.push_str(&format!(
-                "  • ARM64 Migration : saves ${:.2}/mo, re-priced from the edited YAML (basis: {})\n",
+                "  • ARM64 Migration : [est.] saves ${:.2}/mo, re-priced from the edited YAML (basis: {})\n",
                 self.arm64_migration_monthly_savings_usd, self.savings_basis
             ));
         }
@@ -244,14 +263,14 @@ impl OptimizationReceipt {
             ));
         }
         out.push_str(&format!(
-            "  • Billed Mins/Run : {:.1}m -> {:.1}m ({:+.1}m/run)\n",
+            "  • Billed Mins/Run : [est.] {:.1}m -> {:.1}m ({:+.1}m/run)\n",
             self.verified_diff.base_billed_mins_per_run,
             self.verified_diff.head_billed_mins_per_run,
             self.verified_diff.delta_billed_mins_per_run
         ));
         if (self.artifact_storage_before_usd - self.artifact_storage_after_usd).abs() > 0.009 {
             out.push_str(&format!(
-                "  • Artifact Storage: ${:.2}/mo -> ${:.2}/mo ({:+.2}/mo)\n",
+                "  • Artifact Storage: [est.] ${:.2}/mo -> ${:.2}/mo ({:+.2}/mo)\n",
                 self.artifact_storage_before_usd,
                 self.artifact_storage_after_usd,
                 self.artifact_storage_after_usd - self.artifact_storage_before_usd
@@ -270,11 +289,11 @@ impl OptimizationReceipt {
                 format!("{:.1}m payback", payback)
             };
             out.push_str(&format!(
-                "  • 5-Layer Switch  : {:.1}h effort (${:.2} total switch TCO • {} • Verdict: {})\n",
+                "  • 5-Layer Switch  : [est.] {:.1}h effort (${:.2} total switch TCO • {} • Verdict: {})\n",
                 eng_h, sw_usd, payback_str, verdict
             ));
             out.push_str(&format!(
-                "  • Optimize First  : Staying & running `minici shrink` + ARM64 + cancel/cache fixes combined saves ~${:.2}/mo in < 30 mins ($0 switch risk)\n",
+                "  • Optimize First  : [est.] Staying & running `minici shrink` + ARM64 + cancel/cache fixes combined saves ~${:.2}/mo in < 30 mins ($0 switch risk)\n",
                 self.in_place_shrink_monthly_savings_usd
             ));
         }
@@ -308,7 +327,12 @@ impl OptimizationReceipt {
             out.push_str("  💡 Pass `--apply` (or `--out-file <FILE>`) to write verified output directly to disk.\n");
         }
         out.push_str("+====================================================================================+\n");
+        out.push_str(&self.assumptions_footer);
         out
+    }
+
+    fn target_is_self_hosted(&self) -> bool {
+        matches!(self.target_platform.as_str(), "self-hosted" | "aws-spot" | "gcp-spot" | "azure-spot")
     }
 
     pub fn render_pr_suggestions_markdown(&self) -> String {
@@ -526,6 +550,9 @@ fn job_uses_git_history(job_lines: &[&str]) -> bool {
         || joined.contains("git fetch")
         || joined.contains("git merge-base")
         || joined.contains("git rev-list")
+        || joined.contains("git describe")
+        || joined.contains("git tag")
+        || joined.contains("fetch-tags")
         || joined.contains("minici diff")
         || joined.contains("compare-to")
         || joined.contains("semantic-release")
@@ -534,7 +561,26 @@ fn job_uses_git_history(job_lines: &[&str]) -> bool {
         || joined.contains("turbo ")
         || joined.contains("sonar")
         || joined.contains("goreleaser")
+        || joined.contains("codecov")
+        || joined.contains("release-please")
+        || joined.contains("github-tag-action")
+        || joined.contains("semantic-version")
+        || joined.contains("gittools/actions")
         || joined.contains("fetch-depth:")
+}
+
+/// Repo-level history dependence: version-from-git tooling reads tags and commit history on every job.
+/// Checked against the build metadata files that declare it (`setuptools-scm`, `hatch-vcs`, `versioneer`, `dunamai`).
+fn repo_needs_git_history(repo_base: &Path) -> bool {
+    const VCS_VERSIONING: &[&str] = &["setuptools-scm", "setuptools_scm", "hatch-vcs", "hatch_vcs", "versioneer", "dunamai"];
+    ["pyproject.toml", "setup.cfg", "setup.py"].iter().any(|f| {
+        fs::read_to_string(repo_base.join(f))
+            .map(|c| {
+                let low = c.to_ascii_lowercase();
+                VCS_VERSIONING.iter().any(|needle| low.contains(needle))
+            })
+            .unwrap_or(false)
+    })
 }
 
 fn detect_node_cache_manager(repo_base: &Path) -> Option<&'static str> {
@@ -752,6 +798,7 @@ fn shrink_github_workflow_yaml(
     let has_cargo = repo_base.join("Cargo.toml").exists();
     let wf_already_has_rust_cache = low_all.contains("rust-cache");
     let telem_lock = crate::telemetry::CanonicalTelemetrySnapshot::load_lockfile(repo_base);
+    let repo_needs_history = repo_needs_git_history(repo_base);
     let wf_basename = Path::new(rel_name)
         .file_name()
         .and_then(|s| s.to_str())
@@ -766,7 +813,8 @@ fn shrink_github_workflow_yaml(
         if t.contains("actions/checkout@") {
             let (_s_start, _s_end, prop_ind, with_state) = inspect_step_with_block(&lines, idx);
             let (j_start, j_end) = find_job_block_bounds(&lines, idx, prop_ind.saturating_sub(4).max(4));
-            let history_needed = job_uses_git_history(&lines[j_start..j_end]);
+            // A blobless shallow clone is only near-equivalent: skip it whenever history or tags are needed.
+            let history_needed = repo_needs_history || job_uses_git_history(&lines[j_start..j_end]);
             if !history_needed {
                 match with_state {
                     StepWithState::NoWith => {
@@ -2459,10 +2507,14 @@ fn migrate_single_workflow_yaml(
                 edits.push(FilePatchEdit {
                     workflow_file: rel_name.to_string(),
                     rule_id: "MINICI-MIGRATE-001".to_string(),
-                    description: format!(
-                        "Migrate `{}` -> `{}` (passed all 6 safety & cost gates)",
-                        combined_label, target_sku
-                    ),
+                    description: if is_github_hosted_label(&target_sku) {
+                        format!("Migrate `{}` -> `{}` (passed 6 safety & cost gates)", combined_label, target_sku)
+                    } else {
+                        format!(
+                            "Migrate `{}` -> `{}` [est.] (passed 6 safety & cost gates; no runner exists for `{}` in this repo, so the saving is an estimate until one is provisioned)",
+                            combined_label, target_sku, target_sku
+                        )
+                    },
                     line_number: idx + 1,
                     original_snippet: orig_block,
                     replacement_snippet: replaced,
@@ -2540,6 +2592,11 @@ pub struct PipelineIr {
     pub source_vendor: String,
     pub source_file: String,
     pub jobs: Vec<JobIr>,
+}
+
+/// GitHub-hosted runner labels: the runner exists on GitHub, so no provisioning is needed.
+fn is_github_hosted_label(label: &str) -> bool {
+    ["ubuntu-", "windows-", "macos-"].iter().any(|p| label.starts_with(p)) || label == "ubuntu-slim"
 }
 
 pub fn is_ci_platform_target(canonical_target: &str) -> bool {
@@ -3747,7 +3804,10 @@ pub fn run_surgical_optimizer_with_opts(
     };
 
     let security_mode = opts.security_mode || target_norm_owned == "security";
-    let base_report = analyze_path(repo_dir, None);
+    // The static analysis ignores any cached telemetry: every gate and the fallback receipt compare static to static.
+    // Measured figures are layered on afterwards (`MeasuredDelta`) from `opts.telemetry` or the repo's lockfile.
+    let static_telemetry = || Some(crate::telemetry::CanonicalTelemetrySnapshot::default());
+    let base_report = analyze_path_with_telemetry(repo_dir, None, static_telemetry());
     let src_vendor_detected = base_report
         .detected_providers
         .first()
@@ -3946,7 +4006,7 @@ pub fn run_surgical_optimizer_with_opts(
     let mut head_report = if wf_files.is_empty() && !is_cross_platform {
         base_report.clone()
     } else {
-        analyze_path(&shadow_root, Some(base_report.usage.clone()))
+        analyze_path_with_telemetry(&shadow_root, Some(base_report.usage.clone()), static_telemetry())
     };
 
     // Gate 6 (Mandatory Cost-Drop Safety Gate for in-place runner migrations):
@@ -3972,7 +4032,14 @@ pub fn run_surgical_optimizer_with_opts(
         head_report = base_report.clone();
     }
 
-    let verified_diff = compute_diff(&base_report, &head_report);
+    let mut verified_diff = compute_diff(&base_report, &head_report);
+    let measured_snapshot = opts
+        .telemetry
+        .clone()
+        .or_else(|| crate::telemetry::CanonicalTelemetrySnapshot::load_lockfile(repo_dir));
+    if let Some(m) = measured_snapshot.as_ref().and_then(|t| t.window_metrics.as_ref()).filter(|m| m.headline_is_measured()) {
+        verified_diff.measured = Some(measured_monthly_delta(&base_report, &head_report, m));
+    }
     let _ = fs::remove_dir_all(&shadow_root);
 
     let should_write = (apply_to_disk || opts.out_file.is_some()) && !pending_writes.is_empty();
@@ -4100,6 +4167,7 @@ pub fn run_surgical_optimizer_with_opts(
         edits: all_edits,
         suggestions: suggested_edits,
         verified_diff,
+        assumptions_footer: crate::renderer::render_assumptions_text(&base_report),
         artifact_storage_before_usd: storage_before,
         artifact_storage_after_usd: storage_after,
         missing_timeouts_before: cc_base.jobs_missing_timeout_minutes_count,
@@ -4166,6 +4234,101 @@ jobs:
         assert!(!migrated_yaml.contains("arm-4core"));
         assert!(migrated_yaml.contains("runs-on: macos-latest"));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shrink_003_shallow_clone_is_near_and_skipped_when_history_is_needed() {
+        let dir = std::env::temp_dir().join("minici_T68_shrink003_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let plain = "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: pytest\n";
+        let (_, edits) = shrink_github_workflow_yaml("ci.yml", plain, &dir, false);
+        let e003: Vec<_> = edits.iter().filter(|e| e.rule_id == "MINICI-SHRINK-003").collect();
+        assert_eq!(e003.len(), 1, "history-free checkout is shrunk");
+        assert_eq!(equivalence_of("MINICI-SHRINK-003"), crate::optimizer_guards::Equivalence::Near);
+
+        // Each history signal skips the shallow clone.
+        let history_jobs = [
+            "      - run: git describe --tags",
+            "      - run: git log --oneline -20",
+            "      - run: git diff origin/main...HEAD",
+            "      - uses: codecov/codecov-action@v4",
+            "      - uses: actions/checkout@v4\n        with:\n          fetch-tags: true",
+        ];
+        for step in history_jobs {
+            let yaml = format!("name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n{}\n", step);
+            let (_, edits) = shrink_github_workflow_yaml("ci.yml", &yaml, &dir, false);
+            assert!(edits.iter().all(|e| e.rule_id != "MINICI-SHRINK-003"), "skipped for: {}", step);
+        }
+
+        // A checkout that already sets fetch-depth is left alone.
+        let explicit = "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n      - run: pytest\n";
+        let (_, edits) = shrink_github_workflow_yaml("ci.yml", explicit, &dir, false);
+        assert!(edits.iter().all(|e| e.rule_id != "MINICI-SHRINK-003"));
+
+        // setuptools-scm reads tags on every job, so no job in the repo gets the shallow clone.
+        fs::write(dir.join("pyproject.toml"), "[build-system]\nrequires = [\"setuptools>=64\", \"setuptools-scm\"]\n").unwrap();
+        let (_, edits) = shrink_github_workflow_yaml("ci.yml", plain, &dir, false);
+        assert!(edits.iter().all(|e| e.rule_id != "MINICI-SHRINK-003"), "setuptools-scm repo keeps full history");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn receipts_tag_static_figures_est_and_use_measured_base() {
+        use crate::telemetry::CanonicalTelemetrySnapshot;
+        use crate::window::{MeasuredJob, ReportWindow, WindowMetrics};
+        let dir = std::env::temp_dir().join("minici_T68_receipt_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        fs::write(
+            dir.join(".github/workflows/ci.yml"),
+            "name: CI\non: [push]\njobs:\n  docs-build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/upload-artifact@v4\n        with:\n          retention-days: 90\n          path: site\n      - run: make docs\n",
+        )
+        .unwrap();
+
+        // Fresh clone, no window data: every static figure is labelled and the assumptions footer follows.
+        let shrink = run_surgical_optimizer_with_opts(&dir, "shrink", "hygiene", false, MigrateOptions::default());
+        let table = shrink.render_table();
+        assert!(table.contains("Monthly Compute : [est.] $"), "{}", table);
+        assert!(table.contains("Billed Mins/Run : [est.] "), "{}", table);
+        assert!(table.contains("Assumptions (all figures marked [est.] use these inputs)"), "{}", table);
+
+        // Measured window: the base is the billed window, the change stays [est.].
+        let metrics = WindowMetrics {
+            window: ReportWindow { from: "2026-11-22".into(), to: "2026-11-22".into(), days: 1, mode: "full".into(), ..Default::default() },
+            runs: 2,
+            jobs: vec![MeasuredJob { workflow: "CI".into(), name: "docs-build".into(), runner: "ubuntu-latest".into(), job_runs: 2, billed_minutes: 10 }],
+            ..Default::default()
+        };
+        let snap = CanonicalTelemetrySnapshot { window_metrics: Some(metrics), ..Default::default() };
+        let measured = run_surgical_optimizer_with_opts(
+            &dir,
+            "shrink",
+            "hygiene",
+            false,
+            MigrateOptions { telemetry: Some(snap.clone()), ..Default::default() },
+        );
+        let table = measured.render_table();
+        assert!(table.contains("Monthly Compute : [measured] $"), "{}", table);
+        assert!(table.contains("[est.] $"), "{}", table);
+        assert!(table.contains("Assumptions ("), "{}", table);
+
+        // Migrating to self-hosted: no runner exists yet, so the saving is an estimate.
+        let mig = run_surgical_optimizer_with_opts(
+            &dir,
+            "migrate",
+            "self-hosted",
+            false,
+            MigrateOptions { telemetry: Some(snap), ..Default::default() },
+        );
+        assert!(!mig.edits.is_empty(), "ubuntu-latest moves to a self-hosted target");
+        for e in mig.edits.iter().filter(|e| e.rule_id == "MINICI-MIGRATE-001") {
+            assert!(e.description.contains("[est.]") && e.description.contains("no runner exists"), "{}", e.description);
+        }
+        let table = mig.render_table();
+        assert!(table.contains("Monthly Compute : [measured] $"), "{}", table);
+        assert!(table.contains("no runner exists") || table.contains("none exists in this repo"), "{}", table);
         let _ = fs::remove_dir_all(&dir);
     }
 
