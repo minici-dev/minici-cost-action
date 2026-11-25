@@ -11,6 +11,7 @@
 //! (`CATALOG_SIGNING_KEY`). The public key below is the only trust anchor.
 
 use crate::catalog::{self, RunnerSkuSpec};
+use crate::curl_auth::{self, Auth, Provider};
 use crate::ed25519;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -155,10 +156,7 @@ fn read_cache() -> Option<(String, u64)> {
 
 fn fetch_envelope() -> Option<String> {
     // curl has no std equivalent; `--max-time` enforces the 2s budget for the whole transfer.
-    let out = std::process::Command::new("curl")
-        .args(["-fsS", "--max-time", &FETCH_TIMEOUT_SECS.to_string(), CATALOG_URL])
-        .output()
-        .ok()?;
+    let out = crate::curl_auth::request(CATALOG_URL, &["-fsS", "--max-time", &FETCH_TIMEOUT_SECS.to_string()], None, None).ok()?;
     if !out.status.success() {
         return None;
     }
@@ -285,22 +283,9 @@ pub fn live_cloud_price(entitled: bool, fetch: impl FnOnce() -> Option<String>) 
 /// `GET {api_url}/v1/cloud/price` with a 2s budget. The key is sent to curl on stdin (a config
 /// header), never on argv, and is never printed. `None` on any failure.
 pub fn fetch_cloud_price(api_url: &str, key: &str, provider: &str, region: &str, instance_type: &str) -> Option<String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
     let url = format!("{}{}?provider={}&region={}&instance_type={}", api_url, CLOUD_PRICE_PATH, provider, region, instance_type);
-    let mut child = Command::new("curl")
-        .args(["-fsS", "--max-time", &CLOUD_PRICE_TIMEOUT_SECS.to_string(), "-K", "-", &url])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    child
-        .stdin
-        .take()?
-        .write_all(format!("header = \"Authorization: Bearer {}\"\n", key).as_bytes())
-        .ok()?;
-    let out = child.wait_with_output().ok()?;
+    let auth = Auth::bearer(Provider::MiniciCloud, key);
+    let out = curl_auth::request(&url, &["-fsS", "--max-time", &CLOUD_PRICE_TIMEOUT_SECS.to_string()], Some(&auth), None).ok()?;
     if !out.status.success() {
         return None;
     }
