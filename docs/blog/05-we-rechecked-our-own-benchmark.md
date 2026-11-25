@@ -30,9 +30,11 @@ The third source is the reference. We call it truth.
 
 ## What We Found
 
-- **Five repos could be checked against full-day GitHub data.** The posted figures were off by between −54% and +7,165%.
-- **On those five, MiniCI matched GitHub's billed minutes within 0.36%** and USD within 0.10%.
-- **Five repos are still not verified.** Our attempts at full-day pulls for `huggingface/transformers` and `vercel/next.js` did not finish cleanly, so we did not publish numbers for them.
+- **Five repos match GitHub's full-day data.** On pydantic, ollama, langchain, supabase, and flutter, the cost MiniCI displays is within 0.32% of GitHub's job data, and billed minutes are within 0.36%. The posted figures for those five were off by between −95% and +7,165%.
+- **vscode is not a match.** Its measured minutes agree with GitHub (+0.17%), but its window was partial (2 job fetches failed), so MiniCI displayed a static estimate of $2,691.60/mo against GitHub's $9,347.94.
+- **Three repos could not be verified.** `huggingface/transformers` has 12,464 job records with no runner label, so GitHub's side cannot be priced. `vercel/next.js` is missing 13 runs. `n8n-io/n8n` and `home-assistant/core` need more API quota than was available.
+
+During this re-check we found a bug in MiniCI's own headline. Before the T65 fix, the measured headline could use YAML-estimated minutes instead of the measured ones. On pydantic it showed $351.03/mo, 36% above the $257.82/mo measured from the same day, even though its measured minutes were exact. The fix, in T65, makes the headline use the measured minutes for a full window. The numbers in this post are after that fix. The partial-window case above is still open, and we report it as it stands.
 
 ---
 
