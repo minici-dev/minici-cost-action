@@ -13,6 +13,7 @@
 //!    - Tier 3: Read Token + Billing CSV (`99 / 108` = `91.7%`; `104 / 108` = `96.3%` on CircleCI `44`-col CSV)
 //!    - Tier 4: + In-Workflow `/proc` Kernel Telemetry Step (`108 / 108` = `100.0%`)
 
+use crate::curl_auth::{self, Auth, Provider};
 use crate::engine::json_escape;
 use std::env;
 use std::fs;
@@ -817,50 +818,44 @@ fn csv_has_cpu_ram_columns(billing_csv: Option<&Path>) -> bool {
 }
 
 fn probe_github_status(url: &str, token: Option<&str>) -> (u16, String, String) {
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-sS",
-        "-i",
-        "--connect-timeout",
-        "2",
-        "-m",
-        "4",
-        "-H",
-        "Accept: application/vnd.github+json",
-        "-H",
-        "User-Agent: minici-security-check/0.9.1",
-    ]);
-    if let Some(tok) = token {
-        cmd.arg("-H").arg(format!("Authorization: Bearer {}", tok));
-    }
-    cmd.arg(url);
-    if let Ok(out) = cmd.output() {
-        if out.status.success() {
-            let raw = String::from_utf8_lossy(&out.stdout);
-            let (code, headers, body) = parse_final_curl_http_response(&raw);
-            return (code, headers.to_string(), body.to_string());
-        }
-    }
-    (0, String::new(), String::new())
+    let auth = token.map(|t| Auth::bearer(Provider::GitHub, t));
+    probe_request(
+        url,
+        &[
+            "-sS",
+            "-i",
+            "--connect-timeout",
+            "2",
+            "-m",
+            "4",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: minici-security-check/0.9.1",
+        ],
+        auth.as_ref(),
+    )
 }
 
-fn probe_http_status_with_header(url: &str, auth_header: Option<&str>) -> (u16, String, String) {
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-sS",
-        "-i",
-        "--connect-timeout",
-        "2",
-        "-m",
-        "4",
-        "-H",
-        "User-Agent: minici-security-check/0.9.1",
-    ]);
-    if let Some(hdr) = auth_header {
-        cmd.arg("-H").arg(hdr);
-    }
-    cmd.arg(url);
-    if let Ok(out) = cmd.output() {
+fn probe_http_status_with_header(url: &str, auth: Option<&Auth>) -> (u16, String, String) {
+    probe_request(
+        url,
+        &[
+            "-sS",
+            "-i",
+            "--connect-timeout",
+            "2",
+            "-m",
+            "4",
+            "-H",
+            "User-Agent: minici-security-check/0.9.1",
+        ],
+        auth,
+    )
+}
+
+fn probe_request(url: &str, args: &[&str], auth: Option<&Auth>) -> (u16, String, String) {
+    if let Ok(out) = curl_auth::request(url, args, auth, None) {
         if out.status.success() {
             let raw = String::from_utf8_lossy(&out.stdout);
             let (code, headers, body) = parse_final_curl_http_response(&raw);
@@ -1082,14 +1077,14 @@ fn run_permissions_audit_with_token_source(
         }
     } else if allow_network && slug != "local/workspace" && provider == "gitlab" {
         let enc_slug = slug.replace('/', "%2F");
-        let hdr = token_opt.as_ref().map(|t| format!("PRIVATE-TOKEN: {}", t));
+        let hdr = token_opt.as_ref().map(|t| Auth::named(Provider::GitLab, "PRIVATE-TOKEN", t));
         let u_proj = format!("https://gitlab.com/api/v4/projects/{}", enc_slug);
         let u_pipes = format!("https://gitlab.com/api/v4/projects/{}/pipelines?per_page=1", enc_slug);
         let u_jobs = format!("https://gitlab.com/api/v4/projects/{}/jobs?per_page=1", enc_slug);
         let (r_proj, r_pipes, r_jobs) = std::thread::scope(|s| {
-            let h1 = s.spawn(|| probe_http_status_with_header(&u_proj, hdr.as_deref()));
-            let h2 = s.spawn(|| probe_http_status_with_header(&u_pipes, hdr.as_deref()));
-            let h3 = s.spawn(|| probe_http_status_with_header(&u_jobs, hdr.as_deref()));
+            let h1 = s.spawn(|| probe_http_status_with_header(&u_proj, hdr.as_ref()));
+            let h2 = s.spawn(|| probe_http_status_with_header(&u_pipes, hdr.as_ref()));
+            let h3 = s.spawn(|| probe_http_status_with_header(&u_jobs, hdr.as_ref()));
             (
                 h1.join().unwrap_or((0, String::new(), String::new())),
                 h2.join().unwrap_or((0, String::new(), String::new())),
@@ -1115,12 +1110,12 @@ fn run_permissions_audit_with_token_source(
             });
         }
     } else if allow_network && slug != "local/workspace" && provider == "circleci" {
-        let hdr = token_opt.as_ref().map(|t| format!("Circle-Token: {}", t));
+        let hdr = token_opt.as_ref().map(|t| Auth::named(Provider::CircleCi, "Circle-Token", t));
         let u_pipe = format!("https://circleci.com/api/v2/project/gh/{}/pipeline", slug);
         let u_ins = format!("https://circleci.com/api/v2/insights/gh/{}/workflows", slug);
         let (r_pipe, r_ins) = std::thread::scope(|s| {
-            let h1 = s.spawn(|| probe_http_status_with_header(&u_pipe, hdr.as_deref()));
-            let h2 = s.spawn(|| probe_http_status_with_header(&u_ins, hdr.as_deref()));
+            let h1 = s.spawn(|| probe_http_status_with_header(&u_pipe, hdr.as_ref()));
+            let h2 = s.spawn(|| probe_http_status_with_header(&u_ins, hdr.as_ref()));
             (
                 h1.join().unwrap_or((0, String::new(), String::new())),
                 h2.join().unwrap_or((0, String::new(), String::new())),
@@ -1139,12 +1134,12 @@ fn run_permissions_audit_with_token_source(
             });
         }
     } else if allow_network && slug != "local/workspace" && provider == "bitbucket" {
-        let hdr = token_opt.as_ref().map(|t| format!("Authorization: Bearer {}", t));
+        let hdr = token_opt.as_ref().map(|t| Auth::bearer(Provider::Bitbucket, t));
         let u_repo = format!("https://api.bitbucket.org/2.0/repositories/{}", slug);
         let u_pipes = format!("https://api.bitbucket.org/2.0/repositories/{}/pipelines/?pagelen=1", slug);
         let (r_repo, r_pipes) = std::thread::scope(|s| {
-            let h1 = s.spawn(|| probe_http_status_with_header(&u_repo, hdr.as_deref()));
-            let h2 = s.spawn(|| probe_http_status_with_header(&u_pipes, hdr.as_deref()));
+            let h1 = s.spawn(|| probe_http_status_with_header(&u_repo, hdr.as_ref()));
+            let h2 = s.spawn(|| probe_http_status_with_header(&u_pipes, hdr.as_ref()));
             (
                 h1.join().unwrap_or((0, String::new(), String::new())),
                 h2.join().unwrap_or((0, String::new(), String::new())),

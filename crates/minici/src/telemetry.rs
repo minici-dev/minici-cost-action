@@ -3,6 +3,7 @@
 //! and 3-Tier Universal Billing CSV Normalizer (`crates/minici/src/telemetry.rs` — Zero External Dependencies).
 
 use crate::catalog::resolve_runner_sku;
+use crate::curl_auth::{self, Auth, Provider};
 use crate::engine::json_escape;
 use crate::permissions::{
     discover_github_token_with_keyring, infer_repo_slug, parse_final_curl_http_response,
@@ -11,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Default)]
@@ -587,15 +587,15 @@ pub struct EtagHttpResponse {
 
 pub fn http_get_with_etag(
     url: &str,
-    auth_header: Option<&str>,
+    auth: Option<&Auth>,
     accept_header: &str,
 ) -> Option<EtagHttpResponse> {
-    http_get_with_etag_inner(url, auth_header, accept_header, true)
+    http_get_with_etag_inner(url, auth, accept_header, true)
 }
 
 fn http_get_with_etag_inner(
     url: &str,
-    auth_header: Option<&str>,
+    auth: Option<&Auth>,
     accept_header: &str,
     use_cached_etag: bool,
 ) -> Option<EtagHttpResponse> {
@@ -632,8 +632,9 @@ fn http_get_with_etag_inner(
         None
     };
 
-    let mut cmd = Command::new("curl");
-    cmd.args([
+    let accept = format!("Accept: {}", accept_header);
+    let etag = cached_etag.as_ref().map(|et| format!("If-None-Match: {}", et));
+    let mut args = vec![
         "-sS",
         "-i",
         "--connect-timeout",
@@ -641,19 +642,14 @@ fn http_get_with_etag_inner(
         "-m",
         "30",
         "-H",
-        &format!("Accept: {}", accept_header),
+        accept.as_str(),
         "-H",
         "User-Agent: minici-telemetry-sync/0.9.1",
-    ]);
-    if let Some(hdr) = auth_header {
-        cmd.arg("-H").arg(hdr);
+    ];
+    if let Some(ref h) = etag {
+        args.extend(["-H", h.as_str()]);
     }
-    if let Some(ref et) = cached_etag {
-        cmd.arg("-H").arg(format!("If-None-Match: {}", et));
-    }
-    cmd.arg(url);
-
-    let out = cmd.output().ok()?;
+    let out = curl_auth::request(url, &args, auth, None).ok()?;
     if !out.status.success() {
         return None;
     }
@@ -686,7 +682,7 @@ fn http_get_with_etag_inner(
         // Cached body file missing on disk: delete stale `.etag` and re-fetch unconditionally
         let _ = fs::remove_file(&etag_file);
         if use_cached_etag {
-            return http_get_with_etag_inner(url, auth_header, accept_header, false);
+            return http_get_with_etag_inner(url, auth, accept_header, false);
         }
     }
 
@@ -745,8 +741,8 @@ fn http_get_with_etag_inner(
 }
 
 fn github_get_with_etag(url: &str, token: Option<&str>) -> Option<EtagHttpResponse> {
-    let auth = token.map(|t| format!("Authorization: Bearer {}", t));
-    http_get_with_etag(url, auth.as_deref(), "application/vnd.github+json")
+    let auth = token.map(|t| Auth::bearer(Provider::GitHub, t));
+    http_get_with_etag(url, auth.as_ref(), "application/vnd.github+json")
 }
 
 // =====================================================================================
@@ -2156,13 +2152,15 @@ fn iso_utc(ep: u64) -> String {
 fn gitlab_http_get(project: &str, url: &str, tok: Option<&str>, hdr_file: &Path) -> Result<(String, Option<String>), String> {
     let mut last = String::new();
     for attempt in 1..=6u64 {
-        let mut cmd = Command::new("curl");
-        cmd.args(["-gs", "-m", "90", "-w", "\n%{http_code}", "-D"]).arg(hdr_file);
-        if let Some(t) = tok {
-            cmd.arg("-H").arg(format!("PRIVATE-TOKEN: {}", t));
-        }
-        cmd.arg(url);
-        let out = cmd.output().map_err(|_| format!("Failed to reach GitLab API for {}", project))?;
+        let auth = tok.map(|t| Auth::named(Provider::GitLab, "PRIVATE-TOKEN", t));
+        let hdr = hdr_file.to_string_lossy();
+        let out = curl_auth::request(
+            url,
+            &["-gs", "-m", "90", "-w", "\n%{http_code}", "-D", &*hdr],
+            auth.as_ref(),
+            None,
+        )
+        .map_err(|_| format!("Failed to reach GitLab API for {}", project))?;
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         let (body, code) = text.rsplit_once('\n').unwrap_or(("", ""));
         if code == "200" && body.trim_start().starts_with('[') {
@@ -2598,7 +2596,7 @@ struct CircleciWalk {
     pipelines: usize,
 }
 
-fn circleci_get_items(url: &str, auth: Option<&str>) -> Result<Vec<String>, String> {
+fn circleci_get_items(url: &str, auth: Option<&Auth>) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut tok: Option<String> = None;
     for _ in 0..200 {
@@ -2621,7 +2619,7 @@ fn circleci_get_items(url: &str, auth: Option<&str>) -> Result<Vec<String>, Stri
 
 /// Authenticated v2 walk: pipelines (UTC-calendar window like Insights) -> workflows -> jobs, ceil(seconds/60) per job.
 /// Any failed request aborts so the caller falls back to Insights rather than reporting a partial walk as exact.
-fn circleci_walk(slug: &str, win: &str, auth: &str) -> Result<CircleciWalk, String> {
+fn circleci_walk(slug: &str, win: &str, auth: &Auth) -> Result<CircleciWalk, String> {
     use std::collections::HashMap;
     use std::sync::Mutex;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -2752,8 +2750,8 @@ pub fn pull_circleci_telemetry_csv(
         true,
         "read-only CircleCI Insights telemetry",
     );
-    let auth = tok.map(|t| format!("Circle-Token: {}", t));
-    if let Some(a) = auth.as_deref() {
+    let auth = tok.map(|t| Auth::named(Provider::CircleCi, "Circle-Token", &t));
+    if let Some(a) = auth.as_ref() {
         match circleci_walk(&clean_slug, win, a) {
             Ok(w) => {
                 let mut rows = vec![
@@ -2792,7 +2790,7 @@ pub fn pull_circleci_telemetry_csv(
             Some(t) => format!("{}&page-token={}", base, circleci_url_encode(t)),
             None => base.clone(),
         };
-        let resp = http_get_with_etag(&url, auth.as_deref(), "application/json")
+        let resp = http_get_with_etag(&url, auth.as_ref(), "application/json")
             .ok_or_else(|| format!("Failed to reach CircleCI v2 Insights API for {}", clean_slug))?;
         workflows.extend(circleci_parse_workflows(&resp.body));
         token = parse_str_field(&resp.body, "next_page_token").filter(|t| !t.is_empty());
@@ -2823,7 +2821,7 @@ pub fn pull_circleci_telemetry_csv(
                 Some(t) => format!("{}&page-token={}", jobs_base, circleci_url_encode(t)),
                 None => jobs_base.clone(),
             };
-            let Some(resp) = http_get_with_etag(&url, auth.as_deref(), "application/json") else {
+            let Some(resp) = http_get_with_etag(&url, auth.as_ref(), "application/json") else {
                 break;
             };
             job_secs += circleci_parse_job_seconds(&resp.body);
@@ -2859,8 +2857,8 @@ pub fn pull_bitbucket_telemetry_csv(ws_repo: &str, out_csv: &Path) -> Result<usi
         true,
         "read-only Bitbucket Pipelines telemetry",
     );
-    let auth = tok.map(|t| format!("Authorization: Bearer {}", t));
-    let resp = http_get_with_etag(&url, auth.as_deref(), "application/json")
+    let auth = tok.map(|t| Auth::bearer(Provider::Bitbucket, &t));
+    let resp = http_get_with_etag(&url, auth.as_ref(), "application/json")
         .ok_or_else(|| format!("Failed to reach Bitbucket Pipelines API for {}", ws_repo))?;
 
     let now_epoch = SystemTime::now()
@@ -2900,7 +2898,7 @@ pub fn pull_bitbucket_telemetry_csv(ws_repo: &str, out_csv: &Path) -> Result<usi
                     "https://api.bitbucket.org/2.0/repositories/{}/pipelines/{}/steps/?pagelen=50",
                     clean_ws_repo, enc_uuid
                 );
-                if let Some(sr) = http_get_with_etag(&steps_url, auth.as_deref(), "application/json") {
+                if let Some(sr) = http_get_with_etag(&steps_url, auth.as_ref(), "application/json") {
                     steps_fetched += 1;
                     let mut sum_m = 0.0_f64;
                     let mut any_step = false;
@@ -3106,23 +3104,13 @@ fn tier3_jev_systemone_column_choice(raw_header: &str, sample_val: &str) -> Opti
             "{{\"prompt\":\"{}\",\"choice\":[{}],\"noul\":true,\"score\":true}}",
             prompt, choices_json
         );
-        let out = Command::new("curl")
-            .args([
-                "-fsSL",
-                "--connect-timeout",
-                "2",
-                "-m",
-                &timeout_secs,
-                "-X",
-                "POST",
-                "-H",
-                "Content-Type: application/json",
-                "-d",
-                &payload,
-                &endpoint,
-            ])
-            .output()
-            .ok()?;
+        let out = curl_auth::request(
+            &endpoint,
+            &["-fsSL", "--connect-timeout", "2", "-m", &timeout_secs, "-X", "POST", "-H", "Content-Type: application/json"],
+            None,
+            Some(&payload),
+        )
+        .ok()?;
         if !out.status.success() {
             return None;
         }
