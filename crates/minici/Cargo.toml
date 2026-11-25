@@ -16,3 +16,6 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
+
+[dev-dependencies]
+serde_yaml = "0.9.34"
