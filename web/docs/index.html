@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiniCI Docs — Install, Usage, CI Providers &amp; Cost Math</title>
+  <meta name="description" content="MiniCI documentation: product summary, install guides, per-provider CI notes, cost formulas, capabilities and limits, and the Marketplace listing." />
+  <link rel="canonical" href="https://minici.dev/docs/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <link rel="stylesheet" href="/site.css" />
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="/">MiniCI</a>
+      <nav class="links">
+        <a href="/install/">Install</a>
+        <a href="/pricing/">Pricing</a>
+        <a href="/docs/" aria-current="page">Docs</a>
+        <a href="/blog/">Blog</a>
+        <a href="/security/">Security</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <h1>MiniCI documentation</h1>
+
+    <h2>What MiniCI is</h2>
+    <p>MiniCI is a deterministic CI/CD FinOps tool. It expands your CI matrices, estimates the compute and wait-time cost of each pull request, and shows the diff before you merge. It covers GitHub Actions, GitLab CI, CircleCI, Bitbucket Pipelines, AWS CodeBuild, Google Cloud Build, and Azure Pipelines. It ships as a Rust CLI, a GitHub Action, and an MCP server for AI coding agents.</p>
+    <p>The core is Apache-2.0 and runs locally. Optional cloud features (share links, cost ledgers, digests) are covered on the <a href="/pricing/">pricing page</a>.</p>
+
+    <h2>Guides</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Install and usage</h3>
+        <p>Build the CLI, add the Action, and wire up MCP.</p>
+        <a class="btn" href="/install/">Install guide</a>
+      </div>
+      <div class="card">
+        <h3>Install and usage (full)</h3>
+        <p>Complete command reference and workflow examples.</p>
+        <a class="btn" href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/INSTALL_AND_USAGE.md">Read on GitHub</a>
+      </div>
+      <div class="card">
+        <h3>Capabilities and limits</h3>
+        <p>What MiniCI computes, how job durations are estimated, and what it does not do.</p>
+        <a class="btn" href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/CAPABILITIES_AND_LIMITATIONS.md">Read on GitHub</a>
+      </div>
+      <div class="card">
+        <h3>Cost formulas</h3>
+        <p>The math behind the per-provider cost and velocity models.</p>
+        <a class="btn" href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/MATH_FORMULAS_AND_LESSONS_LEARNED.md">Read on GitHub</a>
+      </div>
+    </div>
+
+    <h2>CI provider notes</h2>
+    <ul>
+      <li><a href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/ci/azure-pipelines.md">Azure Pipelines</a></li>
+      <li><a href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/ci/bitbucket-pipelines.md">Bitbucket Pipelines</a></li>
+      <li><a href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/ci/circleci.md">CircleCI</a></li>
+      <li><a href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/ci/cloudbuild.md">Google Cloud Build</a></li>
+    </ul>
+
+    <h2>Marketplace and source</h2>
+    <ul>
+      <li><a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">GitHub Marketplace listing (MiniCI Cost Action)</a></li>
+      <li><a href="https://github.com/minici-dev/minici-cost-action">Source code on GitHub</a></li>
+      <li><a href="https://github.com/minici-dev/minici-cost-action/blob/main/CHANGELOG.md">Changelog</a></li>
+      <li><a href="/blog/">Engineering blog</a></li>
+    </ul>
+
+    <h2>Get help</h2>
+    <p>Open an issue on the <a href="https://github.com/minici-dev/minici-cost-action/issues">issue tracker</a>. For vulnerabilities, follow the <a href="/security/">security policy</a>.</p>
+  </main>
+
+  <footer>
+    <div class="container">
+      <span>Apache-2.0 · Built by the MiniCI maintainers</span>
+      <span><a href="/install/">Install</a> · <a href="/pricing/">Pricing</a> · <a href="/privacy/">Privacy</a> · <a href="/security/">Security</a> · <a href="/sitemap.xml">Sitemap</a></span>
+    </div>
+  </footer>
+</body>
+</html>
