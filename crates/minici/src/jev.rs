@@ -11,6 +11,7 @@
 //!      and `/minici` Slack mentions) grounded 100% in live `BreakdownReport` / `OptimizationReceipt` math!
 
 use crate::engine::{analyze_path, compute_diff, json_escape};
+use crate::llm::{self, LlmConfig};
 use crate::optimizer::{run_surgical_optimizer_with_opts, MigrateOptions};
 use crate::permissions;
 use std::env;
@@ -79,6 +80,8 @@ pub struct ClassifierAskResponse {
     pub headline_answer: String,
     pub bullet_receipts: Vec<String>,
     pub recommended_command: String,
+    /// "template" (engine answer), "llm:<model>" (rephrased and grounded), or "template (LLM fallback: <reason>)".
+    pub answer_source: String,
 }
 
 impl ClassifierAskResponse {
@@ -90,7 +93,7 @@ impl ClassifierAskResponse {
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "{{\n  \"question\": \"{}\",\n  \"routed_intent\": \"{}\",\n  \"confidence_score\": {:.3},\n  \"routing_source\": \"{}\",\n  \"latency_ms\": {:.3},\n  \"headline_answer\": \"{}\",\n  \"bullet_receipts\": [{}],\n  \"recommended_command\": \"{}\"\n}}",
+            "{{\n  \"question\": \"{}\",\n  \"routed_intent\": \"{}\",\n  \"confidence_score\": {:.3},\n  \"routing_source\": \"{}\",\n  \"latency_ms\": {:.3},\n  \"headline_answer\": \"{}\",\n  \"bullet_receipts\": [{}],\n  \"recommended_command\": \"{}\",\n  \"answer_source\": \"{}\"\n}}",
             json_escape(&self.question),
             json_escape(&self.routed_intent),
             self.confidence_score,
@@ -98,7 +101,8 @@ impl ClassifierAskResponse {
             self.latency_ms,
             json_escape(&self.headline_answer),
             bullets,
-            json_escape(&self.recommended_command)
+            json_escape(&self.recommended_command),
+            json_escape(&self.answer_source)
         )
     }
 
@@ -116,6 +120,9 @@ impl ClassifierAskResponse {
         out.push_str(&format!("  A: {}\n", self.headline_answer));
         for b in &self.bullet_receipts {
             out.push_str(&format!("     • {}\n", b));
+        }
+        if self.answer_source != "template" {
+            out.push_str(&format!("  Answer source: {}\n", self.answer_source));
         }
         out.push_str(&format!("  ▶ Next Action: `{}`\n", self.recommended_command));
         out.push_str("+====================================================================================+\n");
@@ -141,6 +148,9 @@ impl ClassifierAskResponse {
             "\n**Recommended Next Step:** `{}`\n",
             self.recommended_command
         ));
+        if self.answer_source != "template" {
+            md.push_str(&format!("\n_Answer source: {}_\n", self.answer_source));
+        }
         md
     }
 }
@@ -798,7 +808,22 @@ pub fn answer_natural_language_finops_query(
         headline_answer: headline,
         bullet_receipts: bullets,
         recommended_command: next_cmd,
+        answer_source: "template".to_string(),
     }
+}
+
+/// `answer_natural_language_finops_query` plus an opt-in LLM rephrase of the headline. The engine answer is always computed first and is the fallback.
+pub fn answer_natural_language_finops_query_with_llm(
+    question: &str,
+    repo_dir: &Path,
+    compare_to: Option<&Path>,
+    llm: Option<&LlmConfig>,
+) -> ClassifierAskResponse {
+    let mut ans = answer_natural_language_finops_query(question, repo_dir, compare_to);
+    if let Some(cfg) = llm {
+        llm::rephrase_answer(&mut ans, cfg);
+    }
+    ans
 }
 
 #[cfg(test)]
