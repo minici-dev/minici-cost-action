@@ -2378,7 +2378,8 @@ fn print_subcommand_help(sub: &str) {
                --window <1d|7d|30d|90d>       Window ending today, UTC [default: 30d; --days/--window-days N alias]\n\
                --date <YYYY-MM-DD>            One UTC day; or --since <DATE> [--until <DATE>] for a range\n\
                --out, --out-file <FILE>       Destination CSV path [default: .minici/vendor_telemetry.csv]\n\
-               --max-runs <NUM>               Maximum runs to fetch across pages [default: 300]"
+               --max-runs <NUM>               Maximum runs to fetch across pages [default: 300]\n\n\
+             EXIT CODES: 0 success, 1 fetch/API/auth/unknown-project failure, 2 usage error"
         ),
         "mcp" => println!(
             "Usage: minici mcp [--path <DIR>]\n\n\
@@ -3690,16 +3691,25 @@ fn main() {
                 }
                 i += 1;
             }
+            // Fetch failures are reported on stderr and exit 1; they never print a success marker.
+            let mut failed = false;
             if let Some(ref gl) = gitlab_proj {
                 let csv_dest = path.join(".minici").join("gitlab_telemetry.csv");
                 match telemetry::pull_gitlab_telemetry_csv(gl, 30, None, false, &csv_dest) {
+                    Ok(p) if p.rows == 0 && !p.partial_reasons.is_empty() => {
+                        eprintln!("error: minici sync --gitlab failed: {}", p.partial_reasons.join("; "));
+                        failed = true;
+                    }
                     Ok(p) => {
                         if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(gl)) {
                             let _ = snap.save_lockfile(&path);
                         }
                         println!("✅ Pulled {} GitLab CI jobs -> {}", p.rows, csv_dest.display());
                     }
-                    Err(e) => println!("✓ minici sync --gitlab offline fallback: {}", e),
+                    Err(e) => {
+                        eprintln!("error: minici sync --gitlab failed: {}", e);
+                        failed = true;
+                    }
                 }
             } else if let Some(ref bb) = bitbucket_slug {
                 let csv_dest = path.join(".minici").join("bitbucket_telemetry.csv");
@@ -3710,7 +3720,10 @@ fn main() {
                         }
                         println!("✅ Pulled {} Bitbucket Pipelines steps -> {}", n, csv_dest.display());
                     }
-                    Err(e) => println!("✓ minici sync --bitbucket offline fallback: {}", e),
+                    Err(e) => {
+                        eprintln!("error: minici sync --bitbucket failed: {}", e);
+                        failed = true;
+                    }
                 }
             } else if let Some(ref cc) = circleci_slug {
                 let csv_dest = path.join(".minici").join("circleci_telemetry.csv");
@@ -3722,7 +3735,10 @@ fn main() {
                         }
                         println!("✅ Pulled {} CircleCI v2 workflow insights -> {}", n, csv_dest.display());
                     }
-                    Err(e) => println!("✓ minici sync --circleci offline fallback: {}", e),
+                    Err(e) => {
+                        eprintln!("error: minici sync --circleci failed: {}", e);
+                        failed = true;
+                    }
                 }
             } else if let Some(ref csv_file) = billing_csv {
                 match telemetry::parse_universal_billing_csv(csv_file, repo_slug.as_deref()) {
@@ -3765,6 +3781,7 @@ fn main() {
                         }
                     }
                     Err(e) => {
+                        failed = true;
                         if format == "json" {
                             println!(
                                 "{{\"status\":\"offline_fallback\",\"repo\":\"{}\",\"note\":\"{}\"}}",
@@ -3772,10 +3789,13 @@ fn main() {
                                 engine::json_escape(&e)
                             );
                         } else {
-                            println!("✓ minici sync: offline fallback active for `{}` ({})", slug, e);
+                            eprintln!("error: minici sync failed for `{}`: {}", slug, e);
                         }
                     }
                 }
+            }
+            if failed {
+                std::process::exit(1);
             }
         }
 
@@ -3886,131 +3906,7 @@ fn main() {
             }
         }
 
-        "telemetry" => {
-            let mut gh_repo: Option<String> = None;
-            let mut path = PathBuf::from(".");
-            let mut gitlab_proj: Option<String> = None;
-            let mut bitbucket_slug: Option<String> = None;
-            let mut circleci_slug: Option<String> = None;
-            let mut out_csv = PathBuf::from(".minici/vendor_telemetry.csv");
-            let mut max_runs: usize = 300;
-            let mut win_args = window::WindowArgs::default();
-            let mut window_end: Option<String> = None;
-            let mut public_oss = false;
-            let mut format = String::from("table");
-            let mut i = 0;
-            while i < rest.len() {
-                match rest[i].as_str() {
-                    "pull" => {}
-                    "--end" => {
-                        if i + 1 < rest.len() {
-                            window_end = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--public-oss" => public_oss = true,
-                    "--format" => {
-                        if i + 1 < rest.len() {
-                            format = rest[i + 1].clone();
-                            i += 1;
-                        }
-                    }
-                    "--repo" => {
-                        if i + 1 < rest.len() {
-                            gh_repo = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--path" => {
-                        if i + 1 < rest.len() {
-                            path = PathBuf::from(&rest[i + 1]);
-                            i += 1;
-                        }
-                    }
-                    "--gitlab" => {
-                        if i + 1 < rest.len() {
-                            gitlab_proj = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--bitbucket" => {
-                        if i + 1 < rest.len() {
-                            bitbucket_slug = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--circleci" => {
-                        if i + 1 < rest.len() {
-                            circleci_slug = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--out" | "--out-file" => {
-                        if i + 1 < rest.len() {
-                            out_csv = PathBuf::from(&rest[i + 1]);
-                            i += 1;
-                        }
-                    }
-                    "--max-runs" => {
-                        if i + 1 < rest.len() {
-                            max_runs = rest[i + 1].parse().unwrap_or(300);
-                            i += 1;
-                        }
-                    }
-                    "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz" => {
-                        if i + 1 < rest.len() {
-                            win_args.set(&rest[i], &rest[i + 1]);
-                            i += 1;
-                        }
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-            if let Some(slug) = gh_repo {
-                match resolve_window_or_report(&win_args)
-                    .ok_or_else(|| "invalid window".to_string())
-                    .and_then(|win| telemetry::sync_github_live_telemetry_range(&slug, Some(&path), max_runs, &win))
-                {
-                    Ok(snap) => println!(
-                        "✅ Synced GitHub live telemetry for {} ({}d window, {} API calls, {} ETag 304 hits) -> .minici/telemetry.lock.json",
-                        snap.repo_slug, snap.window_days, snap.api_calls_used, snap.etag_304_hits
-                    ),
-                    Err(e) => println!("✓ minici telemetry pull --repo offline fallback: {}", e),
-                }
-            } else if let Some(gl) = gitlab_proj {
-                let gl_days = resolve_window_or_report(&win_args).map_or(30, |w| w.days);
-                match telemetry::pull_gitlab_telemetry_csv(&gl, gl_days, window_end.as_deref(), public_oss, &out_csv) {
-                    Ok(p) if format == "json" => println!("{}", p.to_json()),
-                    Ok(p) => {
-                        println!("✅ Pulled {} GitLab CI job records via {} ({}) -> {}", p.rows, p.method, p.auth, out_csv.display());
-                        println!(
-                            "   list ${:.2}, effective ${:.2}{}",
-                            p.list_usd,
-                            p.effective_usd,
-                            if p.public_oss { format!(" (public OSS factor {} applied)", p.public_cost_factor) } else { String::new() }
-                        );
-                        for r in &p.partial_reasons {
-                            println!("   PARTIAL: {}", r);
-                        }
-                    }
-                    Err(e) => println!("✓ minici telemetry pull --gitlab offline fallback: {}", e),
-                }
-            } else if let Some(bb) = bitbucket_slug {
-                match telemetry::pull_bitbucket_telemetry_csv(&bb, &out_csv) {
-                    Ok(n) => println!("✅ Pulled {} Bitbucket Pipelines step records -> {}", n, out_csv.display()),
-                    Err(e) => println!("✓ minici telemetry pull --bitbucket offline fallback: {}", e),
-                }
-            } else if let Some(cc) = circleci_slug {
-                let win_str = resolve_window_or_report(&win_args).map_or(30, |w| w.days).to_string();
-                match telemetry::pull_circleci_telemetry_csv(&cc, &win_str, &out_csv) {
-                    Ok(n) => println!("✅ Pulled {} CircleCI v2 workflow insights -> {}", n, out_csv.display()),
-                    Err(e) => println!("✓ minici telemetry pull --circleci offline fallback: {}", e),
-                }
-            } else {
-                println!("Usage: minici telemetry pull --repo <owner/repo> | --gitlab <group/project> [--public-oss] [--format json] | --bitbucket <workspace/repo> | --circleci <org/repo> [--days 7..365] [--out <file.csv>]");
-            }
-        }
+        "telemetry" => std::process::exit(telemetry::run_telemetry_pull(rest)),
 
         "catalog" => {
             let action = rest.first().map(|s| s.as_str()).unwrap_or("list");
