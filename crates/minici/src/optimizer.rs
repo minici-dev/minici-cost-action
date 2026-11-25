@@ -68,6 +68,50 @@ pub struct OptimizationReceipt {
 }
 
 impl OptimizationReceipt {
+    /// Token-efficient digest for agents (<3KB): verified YAML-edit savings, edit counts per rule, first edits.
+    pub fn to_compact_json(&self) -> String {
+        let mut by_rule: Vec<(String, usize)> = Vec::new();
+        for e in &self.edits {
+            match by_rule.iter_mut().find(|(r, _)| *r == e.rule_id) {
+                Some((_, n)) => *n += 1,
+                None => by_rule.push((e.rule_id.clone(), 1)),
+            }
+        }
+        let rules = by_rule
+            .iter()
+            .map(|(r, n)| format!("\"{}\":{}", json_escape(r), n))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sample = self
+            .edits
+            .iter()
+            .take(8)
+            .map(|e| {
+                format!(
+                    "\"{}:{} {}\"",
+                    json_escape(&e.workflow_file),
+                    e.line_number,
+                    json_escape(&e.description)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let d = &self.verified_diff;
+        format!(
+            "{{\"schema\":\"minici.shrink.compact.v1\",\"applied_to_disk\":{},\"files_modified\":{},\"edits_count\":{},\"edits_by_rule\":{{{}}},\"sample_edits\":[{}],\"verified_monthly_compute_before_usd\":{:.2},\"verified_monthly_compute_after_usd\":{:.2},\"verified_monthly_savings_usd\":{:.2},\"missing_timeouts_before\":{},\"missing_timeouts_after\":{},\"note\":\"verified_monthly_savings_usd is the saving from exactly these edits (shadow re-price). Edits cover every workflow file listed by files_modified, not only the most expensive one. Larger savings need runner migration (minici_migrate), which shrink does not do.\"}}",
+            self.applied_to_disk,
+            self.files_modified,
+            self.edits.len(),
+            rules,
+            sample,
+            d.base_monthly_compute_usd,
+            d.head_monthly_compute_usd,
+            0.0 - d.delta_monthly_compute_usd,
+            self.missing_timeouts_before,
+            self.missing_timeouts_after
+        )
+    }
+
     pub fn to_json(&self) -> String {
         let edits_json = self
             .edits
@@ -238,6 +282,22 @@ impl OptimizationReceipt {
                 e.workflow_file,
                 e.line_number,
                 e.description
+            ));
+        }
+        if self.edits.len() > 12 {
+            let mut by_rule: Vec<(&str, usize)> = Vec::new();
+            for e in &self.edits {
+                match by_rule.iter_mut().find(|(r, _)| *r == e.rule_id) {
+                    Some((_, n)) => *n += 1,
+                    None => by_rule.push((e.rule_id.as_str(), 1)),
+                }
+            }
+            let summary = by_rule.iter().map(|(r, n)| format!("{} x{}", r, n)).collect::<Vec<_>>().join(", ");
+            out.push_str(&format!(
+                "  … +{} more edit(s) not shown. All {} edits by rule: {}\n",
+                self.edits.len() - 12,
+                self.edits.len(),
+                summary
             ));
         }
         if !self.applied_to_disk && (!self.edits.is_empty() || self.converted_github_workflow_preview.is_some()) {
