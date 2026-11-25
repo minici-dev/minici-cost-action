@@ -3474,7 +3474,7 @@ fn main() {
             }
             if let Some(ref gl) = gitlab_proj {
                 let csv_dest = path.join(".minici").join("gitlab_telemetry.csv");
-                match telemetry::pull_gitlab_telemetry_csv(gl, &csv_dest) {
+                match telemetry::pull_gitlab_telemetry_csv(gl, 30, None, &csv_dest) {
                     Ok(n) => {
                         if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(gl)) {
                             let _ = snap.save_lockfile(&path);
@@ -3759,10 +3759,17 @@ fn main() {
             let mut out_csv = PathBuf::from(".minici/vendor_telemetry.csv");
             let mut max_runs: usize = 300;
             let mut window_days: u32 = 30;
+            let mut window_end: Option<String> = None;
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
                     "pull" => {}
+                    "--end" => {
+                        if i + 1 < rest.len() {
+                            window_end = Some(rest[i + 1].clone());
+                            i += 1;
+                        }
+                    }
                     "--repo" => {
                         if i + 1 < rest.len() {
                             gh_repo = Some(rest[i + 1].clone());
@@ -3824,7 +3831,7 @@ fn main() {
                     Err(e) => println!("✓ minici telemetry pull --repo offline fallback: {}", e),
                 }
             } else if let Some(gl) = gitlab_proj {
-                match telemetry::pull_gitlab_telemetry_csv(&gl, &out_csv) {
+                match telemetry::pull_gitlab_telemetry_csv(&gl, window_days, window_end.as_deref(), &out_csv) {
                     Ok(n) => println!("✅ Pulled {} GitLab CI job records -> {}", n, out_csv.display()),
                     Err(e) => println!("✓ minici telemetry pull --gitlab offline fallback: {}", e),
                 }
