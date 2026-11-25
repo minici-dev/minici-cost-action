@@ -17,6 +17,7 @@ pub mod optimizer_guards;
 pub mod permissions;
 pub mod providers;
 pub mod renderer;
+pub mod trial;
 pub mod telemetry;
 pub mod window;
 
@@ -50,6 +51,7 @@ COMMANDS:\n  \
   shrink       Suggest or apply workflow cost optimizations, verified by a before/after diff report\n  \
   accelerate   Swap CI steps to Rust tools (uv/ruff/biome/nextest); optionally convert CI scripts to Rust\n  \
   migrate      Evaluate or apply verified runner/platform migrations, with a cost payback verdict\n  \
+  apply        Write optimizer edits to disk; --trial pushes them to a draft PR/MR and reports CI billed minutes\n  \
   ask          Ask a CI/CD cost question in plain language (see `minici ask --help` for data flow)\n  \
   catalog      Inspect, sync, or override the pricing catalog (multi-vendor and cloud VM rates)\n  \
   cloud-price  Look up AWS EC2, GCP Compute Engine, or Azure VM on-demand and spot prices\n  \
@@ -2346,6 +2348,22 @@ fn print_subcommand_help(sub: &str) {
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
                --format <table|markdown|json> Output format [default: table]"
         ),
+        "apply" => println!(
+            "Usage: minici apply [OPTIONS]\n\n\
+             Write the optimizer edits (shrink by default) to disk. With --trial, commit them to a throwaway\n\
+             branch minici/try-<sha>, open a DRAFT PR/MR, wait for its CI run and compare billed minutes.\n\
+             The default branch is never written. Without gh/glab or a write token: prints the commands and\n\
+             exits 0 with 'trial not started'.\n\n\
+               --op <shrink|accelerate|migrate>  Optimizer to apply [default: shrink]\n\
+               --to <TARGET>                  Migrate target or accelerate scope (e.g. github-arm64)\n\
+               --allow-near                   Also write NEAR edits\n\
+               --path <DIR>                   Repository [default: .]\n\
+               --trial                        Run the draft-PR trial\n\
+               --trial-timeout <45m|90s|2h>   How long to wait for the CI run [default: 45m]\n\
+               --runs <N>                     Default-branch runs for the before figure [default: 10]\n\
+               --poll-secs <N>                Seconds between CI polls [default: 30]\n\n\
+             Exit codes (--trial): 0 PASS, 1 FAIL or refused, 2 timeout."
+        ),
         "accelerate" => println!(
             "Usage: minici accelerate [OPTIONS]\n\n\
              Swap CI steps to Rust toolchains (uv, ruff, biome, nextest) and, with --apply, optionally convert CI scripts to Rust binaries.\n\
@@ -3829,6 +3847,7 @@ fn main() {
         "shrink" => run_shrink_command(rest),
         "migrate" => run_migrate_command(rest),
         "accelerate" => run_accelerate_command(rest),
+        "apply" => trial::run_apply_command(rest),
 
         "ask" => {
             let mut path = PathBuf::from(".");
@@ -5108,6 +5127,7 @@ jobs:
                 "shrink",
                 "accelerate",
                 "migrate",
+                "apply",
                 "ask",
                 "catalog",
                 "cloud-price",
