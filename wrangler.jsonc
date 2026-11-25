@@ -20,9 +20,9 @@
   "ai": {
     "binding": "AI"
   },
-  // Automated Friday 14:00 UTC FinOps Digest Cron for MiniCI Pro ($10/mo) & Team Flex (Custom) workspaces
+  // Nightly 02:00 UTC CI-vendor price catalog (pricing-pipeline.js); Friday 14:00 UTC FinOps Digest Cron for MiniCI Pro ($10/mo) & Team Flex (Custom) workspaces
   "triggers": {
-    "crons": ["0 14 * * 5"]
+    "crons": ["0 14 * * 5", "0 2 * * *"]
   },
   // REQUIRED for paid plans: without both bindings every paid route returns 503 "cloud storage not configured".
   // Created 2026-11-25 (docs/CLOUD_SETUP.md).

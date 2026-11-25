@@ -7,6 +7,8 @@
 
 pub mod assumptions;
 pub mod catalog;
+pub mod catalog_remote;
+pub mod ed25519;
 pub mod engine;
 pub mod jev;
 pub mod llm;
@@ -2686,6 +2688,8 @@ fn main() {
 
     match sub {
         "breakdown" => {
+            // Resolve the signed catalog once; `--offline` and MINICI_NO_UPDATE=1 force embedded rates.
+            let cat = catalog_remote::init(env::args().any(|a| a == "--offline"));
             let mut path = PathBuf::from(".");
             let mut format = "table".to_string();
             let mut out_file: Option<PathBuf> = None;
@@ -2977,11 +2981,12 @@ fn main() {
 
             let rendered = match format.as_str() {
                 "json" => {
-                    if compact_json {
+                    let json = if compact_json {
                         report.to_compact_json()
                     } else {
                         report.to_json()
-                    }
+                    };
+                    catalog_remote::inject_metadata(&json, cat)
                 }
                 "markdown" | "md" => render_breakdown_markdown(&report),
                 "html" | "htm" => render_breakdown_html(&report),

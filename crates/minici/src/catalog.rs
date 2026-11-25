@@ -686,6 +686,10 @@ fn get_cached_overrides() -> Option<String> {
 /// 2. Only falls back to `spec.sku_label` when `spec` has NOT been dynamically rescaled away from its
 ///    canonical `(vcpus, os, arch)` template and is not a Spot/Preemptible query on an On-Demand SKU.
 pub fn apply_live_override(spec: &mut RunnerSkuSpec, raw_label: &str) {
+    // Signed remote catalog is the base tier; explicit user overrides below still win.
+    if let Some(rate) = crate::catalog_remote::remote_rate_for(spec) {
+        spec.rate_per_min_usd = rate;
+    }
     if let Some(raw) = get_cached_overrides() {
         let raw_trim = raw_label.trim();
         let lookup_key = |k: &str| -> Option<f64> {
@@ -1102,6 +1106,44 @@ pub fn lookup_seeded_cloud_spec(lower_label: &str) -> Option<&'static SeededClou
         .iter()
         .filter(|spec| lower_label.contains(&spec.instance_type))
         .max_by_key(|spec| spec.instance_type.len())
+}
+
+/// Price route for a runner or SKU label. CI vendor SKUs come from the signed catalog (A, free).
+/// Cloud machines (self-hosted runners on EC2, GCE, Azure VMs) are priced by the worker through
+/// Infracost (B): live on paid+online, otherwise the embedded constant labelled `est. (static <date>)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriceRoute {
+    CiCatalog,
+    CloudLive,
+    CloudStatic,
+}
+
+impl PriceRoute {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PriceRoute::CiCatalog => "ci-catalog",
+            PriceRoute::CloudLive => "cloud-live",
+            PriceRoute::CloudStatic => "cloud-static",
+        }
+    }
+}
+
+pub fn is_cloud_machine_label(label: &str) -> bool {
+    if let Some(spec) = EMBEDDED_SKU_CATALOG.iter().find(|s| s.sku_label == label) {
+        return spec.provider.starts_with("self-hosted-");
+    }
+    let lower = label.trim().to_ascii_lowercase();
+    lookup_infracost_cloud_spec(&lower).is_some() || lookup_seeded_cloud_spec(&lower).is_some()
+}
+
+pub fn price_route(label: &str, paid: bool, online: bool) -> PriceRoute {
+    if !is_cloud_machine_label(label) {
+        PriceRoute::CiCatalog
+    } else if paid && online {
+        PriceRoute::CloudLive
+    } else {
+        PriceRoute::CloudStatic
+    }
 }
 
 pub fn regional_seed_multiplier(region: &str) -> f64 {
@@ -2373,5 +2415,30 @@ mod tests {
             let s = resolve_runner_sku(l);
             println!("DUMP|{}|{}|{}|{}|{}|{}|{}|{}|{:.6}", l, s.provider, s.sku_label, s.os, s.arch, s.vcpus, s.ram_gb, s.ceil_to_whole_minute, s.rate_per_min_usd);
         }
+    }
+}
+
+#[cfg(test)]
+mod price_route_tests {
+    use super::*;
+
+    #[test]
+    fn ci_vendor_skus_always_route_to_catalog() {
+        assert_eq!(price_route("ubuntu-latest", true, true), PriceRoute::CiCatalog);
+        assert_eq!(price_route("ubuntu-latest", false, false), PriceRoute::CiCatalog);
+        assert_eq!(price_route("no-such-runner-label", true, true), PriceRoute::CiCatalog);
+    }
+
+    #[test]
+    fn cloud_machines_route_live_only_when_paid_and_online() {
+        let cloud = EMBEDDED_SKU_CATALOG
+            .iter()
+            .find(|s| s.provider.starts_with("self-hosted-"))
+            .expect("embedded catalog has a cloud machine")
+            .sku_label;
+        assert_eq!(price_route(cloud, true, true), PriceRoute::CloudLive);
+        assert_eq!(price_route(cloud, true, false), PriceRoute::CloudStatic);
+        assert_eq!(price_route(cloud, false, true), PriceRoute::CloudStatic);
+        assert_eq!(price_route(cloud, false, false), PriceRoute::CloudStatic);
     }
 }
