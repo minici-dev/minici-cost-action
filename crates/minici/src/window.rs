@@ -257,6 +257,17 @@ pub struct WindowMetrics {
 }
 
 impl WindowMetrics {
+    /// True when the headline cost is priced from these measured minutes: a full or sampled window with a length.
+    /// Partial windows keep the static estimate until they are re-synced.
+    pub fn headline_is_measured(&self) -> bool {
+        matches!(self.window.mode.as_str(), "full" | "sampled") && self.window.days > 0
+    }
+
+    /// Multiplier that turns in-window totals into a 30-day month.
+    pub fn monthly_factor(&self) -> f64 {
+        30.0 / self.window.days.max(1) as f64
+    }
+
     /// Metrics JSON with the evidence field names, in the same key order.
     pub fn to_json(&self) -> String {
         let runners = self
@@ -469,7 +480,8 @@ fn parse_flat_object(raw: &str) -> Vec<(String, u64)> {
     // split('"') on `"a":1,"b":2` yields ["", "a", ":1,", "b", ":2"]
     parts.next();
     while let (Some(key), Some(val)) = (parts.next(), parts.next()) {
-        let num = val.trim_start_matches(':').trim_end_matches(',').trim();
+        // Pretty-printed JSON leaves `" 12,\n    "` here, so trim the whitespace before stripping the comma.
+        let num = val.trim_start_matches(':').trim().trim_end_matches(',').trim();
         if let Ok(n) = num.parse::<u64>() {
             out.push((key.to_string(), n));
         }
