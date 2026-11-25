@@ -5,7 +5,7 @@
 //! (see [`ReportWindow::caption`]) so a number never shows up without its period.
 //! Zero external dependencies: date math is the standard days-from-civil algorithm.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const SECS_PER_DAY: u64 = 86_400;
 pub const MAX_WINDOW_DAYS: u32 = 365;
@@ -254,6 +254,23 @@ pub struct WindowMetrics {
     pub failed_minutes: u64,
     /// Billed minutes keyed by the job's runner label (`""` when the job had no labels).
     pub minutes_by_runner: Vec<(String, u64)>,
+    /// Runs with at least one billed job. `None` for metrics cached before this field existed.
+    pub runs_with_billed: Option<usize>,
+    /// Billed minutes per job as GitHub names it (workflow, job name, runner label); matrix legs share a row.
+    pub jobs: Vec<MeasuredJob>,
+}
+
+/// One measured job row: every run's copy of the same named job, grouped by workflow, name and runner label.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MeasuredJob {
+    pub workflow: String,
+    /// Job name as the API returns it, with any `${{ matrix.* }}` expression left in place.
+    pub name: String,
+    pub runner: String,
+    /// Jobs that ran (non-skipped) in the window.
+    pub job_runs: usize,
+    /// In-window billed minutes; each job is rounded up to the whole minute before summing.
+    pub billed_minutes: u64,
 }
 
 impl WindowMetrics {
@@ -276,11 +293,28 @@ impl WindowMetrics {
             .map(|(k, v)| format!("\"{}\":{}", json_str(k), v))
             .collect::<Vec<_>>()
             .join(",");
+        let jobs = self
+            .jobs
+            .iter()
+            .map(|j| {
+                format!(
+                    "{{\"workflow\":\"{}\",\"name\":\"{}\",\"runner\":\"{}\",\"job_runs\":{},\"billed_minutes\":{}}}",
+                    json_str(&j.workflow),
+                    json_str(&j.name),
+                    json_str(&j.runner),
+                    j.job_runs,
+                    j.billed_minutes
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let runs_with_billed = self.runs_with_billed.map(|n| format!(",\"runs_with_billed\":{}", n)).unwrap_or_default();
         format!(
-            "{{\"repo\":\"{}\",\"window\":{},\"runs\":{},\"workflows_total\":{},\"workflows_active\":{},\"jobs_all\":{},\"job_runs\":{},\"billed_minutes\":{},\"avg_job_s\":{},\"avg_queue_s\":{},\"failure_rate_pct\":{},\"failed_minutes\":{},\"minutes_by_runner\":{{{}}}}}",
+            "{{\"repo\":\"{}\",\"window\":{},\"runs\":{}{},\"workflows_total\":{},\"workflows_active\":{},\"jobs_all\":{},\"job_runs\":{},\"billed_minutes\":{},\"avg_job_s\":{},\"avg_queue_s\":{},\"failure_rate_pct\":{},\"failed_minutes\":{},\"minutes_by_runner\":{{{}}},\"jobs\":[{}]}}",
             json_str(&self.repo),
             self.window.to_json(),
             self.runs,
+            runs_with_billed,
             self.workflows_total,
             self.workflows_active,
             self.jobs_all,
@@ -290,7 +324,8 @@ impl WindowMetrics {
             self.avg_queue_s,
             fmt_pct(self.failure_rate_pct),
             self.failed_minutes,
-            runners
+            runners,
+            jobs
         )
     }
 
@@ -299,8 +334,8 @@ impl WindowMetrics {
         let mut lines = vec![
             format!("Window          : {}", self.window.caption()),
             format!(
-                "Runs / jobs     : {} runs · {} job runs ({} jobs incl. skipped)",
-                self.runs, self.job_runs, self.jobs_all
+                "Runs / jobs     : {} · {} job runs ({} jobs incl. skipped)",
+                self.runs_label(), self.job_runs, self.jobs_all
             ),
             format!(
                 "Billed minutes  : {} (failed jobs: {} min, failure rate {}%)",
@@ -323,6 +358,14 @@ impl WindowMetrics {
         lines
     }
 
+    /// `12 runs (8 with billed jobs)`; the parenthesis is omitted for metrics cached without the count.
+    pub fn runs_label(&self) -> String {
+        match self.runs_with_billed {
+            Some(n) => format!("{} runs ({} with billed jobs)", self.runs, n),
+            None => format!("{} runs", self.runs),
+        }
+    }
+
     /// Parses the object written by [`WindowMetrics::to_json`]. Returns `None` if `raw` has no `repo`.
     pub fn from_json_str(raw: &str) -> Option<Self> {
         let repo = crate::telemetry::parse_str_field(raw, "repo")?;
@@ -340,6 +383,18 @@ impl WindowMetrics {
         let num = |k: &str| crate::telemetry::parse_num_field(raw, k).unwrap_or(0.0);
         let runners_raw = json_object_slice(raw, "minutes_by_runner").unwrap_or("{}");
         let minutes_by_runner = parse_flat_object(runners_raw);
+        let jobs = crate::telemetry::iter_json_array_objects(raw, "jobs")
+            .into_iter()
+            .filter_map(|obj| {
+                Some(MeasuredJob {
+                    workflow: crate::telemetry::parse_str_field(obj, "workflow")?,
+                    name: crate::telemetry::parse_str_field(obj, "name")?,
+                    runner: crate::telemetry::parse_str_field(obj, "runner").unwrap_or_default(),
+                    job_runs: crate::telemetry::parse_num_field(obj, "job_runs").unwrap_or(0.0) as usize,
+                    billed_minutes: crate::telemetry::parse_num_field(obj, "billed_minutes").unwrap_or(0.0) as u64,
+                })
+            })
+            .collect();
         Some(Self {
             repo,
             window,
@@ -354,6 +409,8 @@ impl WindowMetrics {
             failure_rate_pct: num("failure_rate_pct"),
             failed_minutes: num("failed_minutes") as u64,
             minutes_by_runner,
+            runs_with_billed: crate::telemetry::parse_num_field(raw, "runs_with_billed").map(|n| n as usize),
+            jobs,
         })
     }
 }
@@ -371,15 +428,48 @@ pub struct WindowAcc {
     queue_sum_s: u64,
     queue_n: u64,
     by_runner: BTreeMap<String, u64>,
+    /// Runs (`run_id`) with at least one billed job, from [`WindowAcc::add_run_job`].
+    runs_billed: BTreeSet<String>,
+    /// (workflow, job name, runner label) -> (job runs, billed minutes).
+    by_job: BTreeMap<(String, String, String), (usize, u64)>,
 }
 
 impl WindowAcc {
+    /// Records one job of `run` and keeps its billed minutes under the job's name, so the per-job table can be
+    /// rebuilt from the cache. `workflow` and `job` are the names GitHub returned.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_run_job(
+        &mut self,
+        run: &str,
+        workflow: &str,
+        job: &str,
+        conclusion: &str,
+        created: Option<u64>,
+        started: Option<u64>,
+        completed: Option<u64>,
+        runner: &str,
+    ) {
+        let Some(billed) = self.add_job(conclusion, created, started, completed, runner) else {
+            return;
+        };
+        let entry = self
+            .by_job
+            .entry((workflow.to_string(), job.to_string(), runner.to_string()))
+            .or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 += billed;
+        if billed > 0 {
+            self.runs_billed.insert(run.to_string());
+        }
+    }
+
     /// Records one non-skipped job. `created`/`started`/`completed` are UTC epoch seconds.
-    pub fn add_job(&mut self, conclusion: &str, created: Option<u64>, started: Option<u64>, completed: Option<u64>, runner: &str) {
+    /// Returns the job's billed minutes, or `None` when the job is not counted as a job run.
+    pub fn add_job(&mut self, conclusion: &str, created: Option<u64>, started: Option<u64>, completed: Option<u64>, runner: &str) -> Option<u64> {
         // A cancelled job that ended within 1s of starting never ran a step. The Actions usage page does not
         // list it (supabase 2026-11-22: 27 of the 29 extra job runs), so it is neither a job run nor billed.
         if conclusion == "cancelled" && matches!((started, completed), (Some(st), Some(co)) if co <= st + 1) {
-            return;
+            return None;
         }
         self.job_runs += 1;
         let failed = matches!(conclusion, "failure" | "timed_out");
@@ -393,6 +483,7 @@ impl WindowAcc {
                 self.queue_n += 1;
             }
         }
+        let mut billed_here = 0;
         if let (Some(st), Some(co)) = (started, completed) {
             if co > st {
                 let secs = co - st;
@@ -401,11 +492,13 @@ impl WindowAcc {
                 self.dur_sum_s += secs;
                 self.dur_n += 1;
                 *entry += billed;
+                billed_here = billed;
                 if failed {
                     self.failed_mins += billed;
                 }
             }
         }
+        Some(billed_here)
     }
 
     pub fn into_metrics(self, repo: &str, window: ReportWindow, runs: usize, workflows_total: usize, workflows_active: usize) -> WindowMetrics {
@@ -429,6 +522,18 @@ impl WindowAcc {
             failure_rate_pct,
             failed_minutes: self.failed_mins,
             minutes_by_runner: self.by_runner.into_iter().collect(),
+            runs_with_billed: Some(self.runs_billed.len()),
+            jobs: self
+                .by_job
+                .into_iter()
+                .map(|((workflow, name, runner), (job_runs, billed_minutes))| MeasuredJob {
+                    workflow,
+                    name,
+                    runner,
+                    job_runs,
+                    billed_minutes,
+                })
+                .collect(),
         }
     }
 }
@@ -683,6 +788,36 @@ mod tests {
         assert_eq!(back.job_runs, 2);
         assert_eq!(back.window.days, 1);
         assert_eq!(back.minutes_by_runner, vec![("ubuntu-x".to_string(), 3)]);
+    }
+
+    #[test]
+    fn per_job_rows_and_runs_with_billed_round_trip_through_cache() {
+        let mut acc = WindowAcc::default();
+        acc.add_run_job("1", "ci", "test", "success", Some(100), Some(105), Some(166), "ubuntu-latest");
+        // Ran for zero seconds: counted as a job run, but billed nothing and it does not make its run "billed".
+        acc.add_run_job("2", "ci", "test", "success", Some(200), Some(200), Some(200), "ubuntu-latest");
+        let m = acc.into_metrics("o/r", ReportWindow::default(), 3, 0, 0);
+        assert_eq!(m.runs_with_billed, Some(1));
+        assert_eq!(m.runs_label(), "3 runs (1 with billed jobs)");
+        assert_eq!(
+            m.jobs,
+            vec![MeasuredJob {
+                workflow: "ci".into(),
+                name: "test".into(),
+                runner: "ubuntu-latest".into(),
+                job_runs: 2,
+                billed_minutes: 2,
+            }]
+        );
+        let cached = WindowMetrics::from_json_str(&m.to_json()).expect("cached metrics parse");
+        assert_eq!(cached.jobs, m.jobs);
+        assert_eq!(cached.runs_with_billed, Some(1));
+        // Metrics cached before the field existed: no count is shown, and no job rows.
+        let legacy = WindowMetrics::from_json_str(r#"{"repo":"o/r","runs":3,"minutes_by_runner":{"ubuntu-latest":2}}"#)
+            .expect("legacy metrics parse");
+        assert_eq!(legacy.runs_with_billed, None);
+        assert_eq!(legacy.runs_label(), "3 runs");
+        assert!(legacy.jobs.is_empty());
     }
 
     #[test]
