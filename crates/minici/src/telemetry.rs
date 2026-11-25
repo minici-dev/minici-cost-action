@@ -2485,6 +2485,257 @@ fn circleci_parse_job_seconds(body: &str) -> f64 {
     secs
 }
 
+/// Top-level objects of a v2 list payload's `"items":[...]` array (string- and nesting-aware).
+fn circleci_items(body: &str) -> Vec<&str> {
+    let Some(i) = body.find("\"items\":") else { return Vec::new() };
+    let b = body.as_bytes();
+    let mut p = i + 8;
+    while p < b.len() && b[p] != b'[' {
+        p += 1;
+    }
+    let (mut out, mut depth, mut start, mut in_str, mut esc) = (Vec::new(), 0i32, 0usize, false, false);
+    for (k, &c) in b.iter().enumerate().skip(p + 1) {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == b'\\' {
+                esc = true;
+            } else if c == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            b'"' => in_str = true,
+            b'{' => {
+                if depth == 0 {
+                    start = k;
+                }
+                depth += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push(&body[start..=k]);
+                }
+            }
+            b']' if depth == 0 => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// (year, month, day) of a unix day number (UTC, proleptic Gregorian).
+fn circleci_civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+fn circleci_days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+/// Insights' `last-N-days` window start: UTC midnight N calendar days before today, as `YYYY-MM-DDT00:00:00`.
+fn circleci_window_start(now_unix: i64, days: i64) -> String {
+    let (y, m, d) = circleci_civil_from_days(now_unix.div_euclid(86400) - days);
+    format!("{:04}-{:02}-{:02}T00:00:00", y, m, d)
+}
+
+fn circleci_window_days(win: &str) -> i64 {
+    match win {
+        "last-24-hours" => 1,
+        "last-7-days" => 7,
+        "last-30-days" => 30,
+        "last-60-days" => 60,
+        _ => 90,
+    }
+}
+
+/// Unix seconds of an RFC3339 UTC timestamp (`2026-01-02T03:04:05.678Z`).
+fn circleci_ts(s: &str) -> Option<i64> {
+    let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
+    Some(
+        circleci_days_from_civil(n(0, 4)?, n(5, 7)?, n(8, 10)?) * 86400 + n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?,
+    )
+}
+
+/// Per-job billed minutes: CircleCI rounds each job up to a whole minute.
+fn circleci_billed_minutes(started: &str, stopped: &str) -> Option<i64> {
+    let secs = (circleci_ts(stopped)? - circleci_ts(started)?).max(0);
+    Some((secs + 59) / 60)
+}
+
+/// Self-hosted runner classes (`namespace/class`, executor type `runner`) are not billed per minute
+/// (docs/pricing-sources/circleci-pricing.txt:1084).
+fn circleci_is_self_hosted(resource_class: &str, executor_type: &str) -> bool {
+    executor_type == "runner" || resource_class.contains('/')
+}
+
+/// Credits per minute, only where docs/pricing-sources/circleci-pricing.txt states one:
+/// line 1056 "10 credits per min (using Linux Medium)". Every other class returns None (rate missing).
+fn circleci_documented_credits_per_min(resource_class: &str, executor_type: &str) -> Option<f64> {
+    let base = resource_class.split("-gen").next().unwrap_or("");
+    (base == "medium" && matches!(executor_type, "docker" | "")).then_some(10.0)
+}
+
+/// Fully-walked billed totals per workflow: (workflow, billed_minutes, credits_at_documented_rates).
+struct CircleciWalk {
+    rows: Vec<(String, i64, f64)>,
+    excluded_runner_min: i64,
+    unpriced: Vec<String>,
+    pipelines: usize,
+}
+
+fn circleci_get_items(url: &str, auth: Option<&str>) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut tok: Option<String> = None;
+    for _ in 0..200 {
+        let u = match &tok {
+            Some(t) => format!("{}{}page-token={}", url, if url.contains('?') { '&' } else { '?' }, circleci_url_encode(t)),
+            None => url.to_string(),
+        };
+        let r = http_get_with_etag(&u, auth, "application/json").ok_or_else(|| "CircleCI v2 request failed".to_string())?;
+        if !r.body.contains("\"items\":") {
+            return Err("CircleCI v2 returned a non-list payload (auth/rate limit?)".into());
+        }
+        out.extend(circleci_items(&r.body).into_iter().map(String::from));
+        tok = parse_str_field(&r.body, "next_page_token").filter(|t| !t.is_empty());
+        if tok.is_none() {
+            return Ok(out);
+        }
+    }
+    Err("CircleCI v2 pagination did not terminate".into())
+}
+
+/// Authenticated v2 walk: pipelines (UTC-calendar window like Insights) -> workflows -> jobs, ceil(seconds/60) per job.
+/// Any failed request aborts so the caller falls back to Insights rather than reporting a partial walk as exact.
+fn circleci_walk(slug: &str, win: &str, auth: &str) -> Result<CircleciWalk, String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let from = circleci_window_start(now, circleci_window_days(win));
+    let api = "https://circleci.com/api/v2";
+
+    // 1) pipelines newest-first until one is older than the window
+    let mut pipes: Vec<String> = Vec::new();
+    let mut tok: Option<String> = None;
+    'pg: for _ in 0..2000 {
+        let url = match &tok {
+            Some(t) => format!("{}/project/{}/pipeline?page-token={}", api, slug, circleci_url_encode(t)),
+            None => format!("{}/project/{}/pipeline", api, slug),
+        };
+        let r = http_get_with_etag(&url, Some(auth), "application/json").ok_or("pipeline list request failed")?;
+        if !r.body.contains("\"items\":") {
+            return Err("pipeline list returned a non-list payload".into());
+        }
+        let items = circleci_items(&r.body);
+        for it in &items {
+            let created = parse_str_field(it, "created_at").unwrap_or_default();
+            if created.get(..19).map_or(true, |c| c < from.as_str()) {
+                break 'pg;
+            }
+            pipes.push(parse_str_field(it, "id").ok_or("pipeline without id")?);
+        }
+        tok = parse_str_field(&r.body, "next_page_token").filter(|t| !t.is_empty());
+        if items.is_empty() || tok.is_none() {
+            break;
+        }
+    }
+
+    // 2) workflows + jobs, 8 workers; resource class fetched once per (workflow, job name)
+    type Key = (String, String);
+    let classes: Mutex<HashMap<Key, (String, String)>> = Mutex::new(HashMap::new());
+    let per_wf: Mutex<HashMap<String, (i64, f64)>> = Mutex::new(HashMap::new());
+    let runner_min = Mutex::new(0i64);
+    let unpriced: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let failed: Mutex<Option<String>> = Mutex::new(None);
+    let chunk = ((pipes.len() + 7) / 8).max(1);
+    std::thread::scope(|s| {
+        for part in pipes.chunks(chunk) {
+            let (classes, per_wf, runner_min, unpriced, failed) = (&classes, &per_wf, &runner_min, &unpriced, &failed);
+            s.spawn(move || {
+                let res: Result<(), String> = (|| {
+                    for pid in part {
+                        for wf in circleci_get_items(&format!("{}/pipeline/{}/workflow", api, pid), Some(auth))? {
+                            let wid = parse_str_field(&wf, "id").unwrap_or_default();
+                            let wname = parse_str_field(&wf, "name").unwrap_or_else(|| "ci".into());
+                            for job in circleci_get_items(&format!("{}/workflow/{}/job", api, wid), Some(auth))? {
+                                if parse_str_field(&job, "type").as_deref() == Some("approval") {
+                                    continue;
+                                }
+                                let (Some(a), Some(b)) = (parse_str_field(&job, "started_at"), parse_str_field(&job, "stopped_at")) else {
+                                    continue;
+                                };
+                                let Some(min) = circleci_billed_minutes(&a, &b) else { continue };
+                                let jname = parse_str_field(&job, "name").unwrap_or_default();
+                                let key = (wname.clone(), jname);
+                                let known = classes.lock().unwrap().get(&key).cloned();
+                                let (rc, et) = match known {
+                                    Some(v) => v,
+                                    None => {
+                                        let jn = parse_num_field(&job, "job_number").ok_or("job without job_number")? as i64;
+                                        // A job whose detail is unavailable is still billed by its seconds; its class is reported as unknown.
+                                        let v = match http_get_with_etag(&format!("{}/project/{}/job/{}", api, slug, jn), Some(auth), "application/json") {
+                                            Some(r) => {
+                                                let ex = r.body.find("\"executor\":").map(|i| &r.body[i..]).unwrap_or("");
+                                                let v = (
+                                                    parse_str_field(ex, "resource_class").unwrap_or_default(),
+                                                    parse_str_field(ex, "type").unwrap_or_default(),
+                                                );
+                                                classes.lock().unwrap().insert(key, v.clone());
+                                                v
+                                            }
+                                            None => ("unknown".to_string(), "unknown".to_string()),
+                                        };
+                                        v
+                                    }
+                                };
+                                if circleci_is_self_hosted(&rc, &et) {
+                                    *runner_min.lock().unwrap() += min;
+                                    continue;
+                                }
+                                let rate = circleci_documented_credits_per_min(&rc, &et);
+                                if rate.is_none() {
+                                    unpriced.lock().unwrap().push(format!("{}:{}", et, rc));
+                                }
+                                let mut m = per_wf.lock().unwrap();
+                                let e = m.entry(wname.clone()).or_insert((0, 0.0));
+                                e.0 += min;
+                                e.1 += rate.unwrap_or(0.0) * min as f64;
+                            }
+                        }
+                    }
+                    Ok(())
+                })();
+                if let Err(e) = res {
+                    *failed.lock().unwrap() = Some(e);
+                }
+            });
+        }
+    });
+    if let Some(e) = failed.into_inner().unwrap() {
+        return Err(e);
+    }
+    let mut rows: Vec<(String, i64, f64)> = per_wf.into_inner().unwrap().into_iter().map(|(k, v)| (k, v.0, v.1)).collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut unpriced = unpriced.into_inner().unwrap();
+    unpriced.sort();
+    unpriced.dedup();
+    Ok(CircleciWalk { rows, excluded_runner_min: runner_min.into_inner().unwrap(), unpriced, pipelines: pipes.len() })
+}
+
 pub fn pull_circleci_telemetry_csv(
     project_slug: &str,
     reporting_window: &str,
@@ -2502,6 +2753,33 @@ pub fn pull_circleci_telemetry_csv(
         "read-only CircleCI Insights telemetry",
     );
     let auth = tok.map(|t| format!("Circle-Token: {}", t));
+    if let Some(a) = auth.as_deref() {
+        match circleci_walk(&clean_slug, win, a) {
+            Ok(w) => {
+                let mut rows = vec![
+                    "PROJECT_NAME,WORKFLOW_NAME,TOTAL_CREDITS,JOB_RUN_SECONDS,JOB_BUILD_STATUS,METHOD".to_string(),
+                ];
+                for (wf, min, credits) in &w.rows {
+                    rows.push(format!("{},{},{:.0},{},success,v2 walk (ceil per job)", clean_slug, wf.replace(',', " "), credits, min * 60));
+                }
+                if let Some(p) = out_csv.parent() {
+                    let _ = fs::create_dir_all(p);
+                }
+                fs::write(out_csv, rows.join("\n") + "\n").map_err(|e| e.to_string())?;
+                eprintln!(
+                    "CircleCI v2 walk: {} pipelines, billed per job ceil(seconds/60); {} self-hosted runner minutes excluded (not billed per minute)",
+                    w.pipelines, w.excluded_runner_min
+                );
+                if !w.unpriced.is_empty() {
+                    eprintln!("CircleCI credits/min missing in docs/pricing-sources for: {} (credits left at 0, minutes still counted)", w.unpriced.join(", "));
+                }
+                return Ok(w.rows.len());
+            }
+            Err(e) => eprintln!("CircleCI v2 walk failed ({}); falling back to Insights (unceiled, est.)", e),
+        }
+    } else {
+        eprintln!("No CircleCI token; using Insights (unceiled, est.)");
+    }
     // Insights scopes to the default branch unless `all-branches=true`; PR/feature branches are most of the spend.
     let base = format!(
         "https://circleci.com/api/v2/insights/{}/workflows?reporting-window={}&all-branches=true",
@@ -2525,7 +2803,7 @@ pub fn pull_circleci_telemetry_csv(
 
     // JOB_RUN_SECONDS is the workflow's total job-seconds (runs x mean per job), not a per-run mean.
     let mut rows = vec![
-        "PROJECT_NAME,WORKFLOW_NAME,TOTAL_CREDITS,JOB_RUN_SECONDS,JOB_BUILD_STATUS".to_string(),
+        "PROJECT_NAME,WORKFLOW_NAME,TOTAL_CREDITS,JOB_RUN_SECONDS,JOB_BUILD_STATUS,METHOD".to_string(),
     ];
     let mut count = 0usize;
     for (wf_name, runs, credits) in workflows {
@@ -2555,7 +2833,7 @@ pub fn pull_circleci_telemetry_csv(
             }
         }
         rows.push(format!(
-            "{},{},{:.0},{:.0},success",
+            "{},{},{:.0},{:.0},success,Insights (unceiled, est.)",
             clean_slug,
             wf_name.replace(',', " "),
             credits,
@@ -4026,5 +4304,34 @@ mod tests {
     fn circleci_workflow_names_are_url_encoded() {
         assert_eq!(circleci_url_encode("build and test"), "build%20and%20test");
         assert_eq!(circleci_url_encode("test-react-18"), "test-react-18");
+    }
+
+    #[test]
+    fn circleci_walk_bills_ceil_per_job_and_uses_utc_calendar_window() {
+        assert_eq!(circleci_billed_minutes("2026-01-01T00:00:00.000Z", "2026-01-01T00:01:01.500Z"), Some(2));
+        assert_eq!(circleci_billed_minutes("2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z"), Some(1));
+        assert_eq!(circleci_billed_minutes("2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z"), Some(1));
+        // 2026-11-25 15:00 UTC, 7 days -> midnight 2026-11-18
+        let now = circleci_days_from_civil(2026, 11, 25) * 86400 + 15 * 3600;
+        assert_eq!(circleci_window_start(now, 7), "2026-11-18T00:00:00");
+        assert_eq!(circleci_window_start(circleci_days_from_civil(2026, 3, 2) * 86400, 7), "2026-02-23T00:00:00");
+    }
+
+    #[test]
+    fn circleci_self_hosted_excluded_and_only_documented_rates() {
+        assert!(circleci_is_self_hosted("cypress-io/intel-macstadium", "runner"));
+        assert!(circleci_is_self_hosted("ns/class", ""));
+        assert!(!circleci_is_self_hosted("medium", "docker"));
+        assert_eq!(circleci_documented_credits_per_min("medium", "docker"), Some(10.0));
+        assert_eq!(circleci_documented_credits_per_min("large", "docker"), None);
+        assert_eq!(circleci_documented_credits_per_min("macos.m2pro.medium", "macos"), None);
+    }
+
+    #[test]
+    fn circleci_items_splits_nested_objects() {
+        let b = r#"{"items":[{"id":"a","vcs":{"x":"}"},"created_at":"2026-01-01T00:00:00Z"},{"id":"b"}],"next_page_token":null}"#;
+        let v = circleci_items(b);
+        assert_eq!(v.len(), 2);
+        assert_eq!(parse_str_field(v[0], "id").as_deref(), Some("a"));
     }
 }
