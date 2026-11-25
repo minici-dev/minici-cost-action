@@ -172,6 +172,16 @@ fn mcp_cache_key(tool: &str, target: &Path, extra: &str) -> String {
 const MCP_SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
 const MCP_LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
 
+// Window and cost-assumption params every tool accepts. Only breakdown and sync_live read the window; the rest accept and ignore it.
+const MCP_WINDOW_PROPS: &str = r##""window":{"type":"string","description":"Rolling window ending today (UTC), 1d..365d, e.g. 1d, 7d, 30d, 90d. Used by breakdown and sync_live; other tools ignore it"},"days":{"type":"integer","description":"Alias of window: rolling length in days"},"date":{"type":"string","description":"One UTC day, YYYY-MM-DD. Used by breakdown and sync_live; other tools ignore it"},"since":{"type":"string","description":"Inclusive window start, YYYY-MM-DD"},"until":{"type":"string","description":"Inclusive window end, YYYY-MM-DD (default today)"},"tz":{"type":"string","description":"UTC (default) or a fixed offset such as +05:30"},"assumptions":{"type":"object","description":"Per-call cost assumption overrides (keys from list_assumptions)"}"##;
+
+// Tool list as one raw JSON line (NDJSON stdio needs one response per line); `__WINDOW__` is replaced with MCP_WINDOW_PROPS so no tool can drop the shared params.
+const MCP_TOOLS_TEMPLATE: &str = r##"[{"name":"minici_breakdown","description":"Answers 'what costs the most in this repo CI'. Returns monthly CI cost, the top cost jobs (workflow file, job id, runner, monthly USD, missing guardrails) and $/merged PR. Call this first; to fix costs, follow up with minici_shrink. Returns a short digest by default; pass compact=false only if you need the full 117KB ledger. Quote dollar figures exactly as returned.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Local repo directory (must exist) or public GitHub owner/repo. Omit to use the server default repo."},"compact":{"type":"boolean","description":"Return token-efficient agent digest (<2KB) instead of full 24-model ledger"},__WINDOW__}}},{"name":"minici_diff","description":"Answers 'what will this PR add'. Compares the working tree workflows against a base git ref and returns the monthly USD delta, job-count delta and which jobs changed. Needs a local git repo; compare_to defaults to main (use master or origin/main if that is the base branch). Quote numbers exactly as returned.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"compare_to":{"type":"string","description":"Base git ref, e.g. main, master, origin/main, HEAD~1. Default main."},"compact":{"type":"boolean","description":"Default true (short digest). false returns the full report."},__WINDOW__}}},{"name":"minici_sync_live","description":"Sync live GitHub Actions telemetry (ETag 304 conditional cache) or FOCUS v1.1 billing CSV into .minici/telemetry.lock.json","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"repo":{"type":"string"},"billing_csv":{"type":"string"},__WINDOW__}}},{"name":"minici_permissions","description":"Audit CI token least-privilege scopes (Actions: Read, Metadata: Read, Contents: Read for private YAML only) and report 108-attribute telemetry coverage","inputSchema":{"type":"object","properties":{"repo":{"type":"string"},"vendor":{"type":"string"},"billing_csv":{"type":"string"},"live":{"type":"boolean"},__WINDOW__}}},{"name":"minici_anomalies","description":"Inspect 7d/23d CI spend burn velocity, projected EOM bill, quota exhaustion day, and missing timeout-minutes exposure","inputSchema":{"type":"object","properties":{"path":{"type":"string"},__WINDOW__}}},{"name":"minici_shrink","description":"Answers 'how do I fix/reduce the cost'. Previews comment-preserving YAML edits (concurrency cancel, timeout-minutes, shallow clone, cache, retention-days) with a re-priced verified saving. Dry-run by default, writes nothing. Never set apply or confirm_write for a question; only when the user explicitly asks you to change files. To write files set BOTH apply=true and confirm_write=true. Returns a digest; pass full=true for every edit. Applies to the whole repo, not one workflow. Quote verified_monthly_savings_usd as the saving.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"security":{"type":"boolean"},"rust_tools":{"type":"boolean"},"rust_everywhere":{"type":"boolean"},"apply":{"type":"boolean","description":"Write the edits to disk. Only takes effect with confirm_write=true."},"confirm_write":{"type":"boolean","description":"Must be true together with apply to write files."},"full":{"type":"boolean","description":"Return every edit (large, ~90KB)."},__WINDOW__}}},{"name":"minici_migrate","description":"Evaluate safe runner migration (arm64 / high-speed / spot) or 7x7 cross-platform CI translation with 5-Layer Switching TCO payback verdict. Dry-run by default. Never set apply or confirm_write unless the user explicitly asks to change files","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"from":{"type":"string","description":"Source CI vendor when translating, e.g. github-actions, gitlab-ci, circleci. Usually omit."},"target":{"type":"string","description":"Migration target: github-arm64 (default), ubuntu-slim, self-hosted, aws-spot, gitlab-ci, circleci or bitbucket. The CLI flag --to is accepted here as to."},"to":{"type":"string","description":"Alias of target."},"apply":{"type":"boolean"},"confirm_write":{"type":"boolean"},__WINDOW__}}},{"name":"minici_ask","description":"Answer any free-form natural-language CI/CD FinOps question by routing intent via classifier /v1/systemone and grounding 100% of dollar figures in the 24-model engine","inputSchema":{"type":"object","properties":{"question":{"type":"string"},"path":{"type":"string"},"compare_to":{"type":"string"},__WINDOW__},"required":["question"]}},{"name":"list_assumptions","description":"List every cost assumption with its effective value, default, unit, and origin (flag, env, file, or default)","inputSchema":{"type":"object","properties":{__WINDOW__}}}]"##;
+
+fn mcp_tools_json() -> String {
+    MCP_TOOLS_TEMPLATE.replace("__WINDOW__", MCP_WINDOW_PROPS)
+}
+
 pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
@@ -199,18 +209,9 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
         "notifications/initialized" | "initialized" => None,
         "ping" => Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{}}}}", id)),
         "tools/list" => Some(format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[\
-{{\"name\":\"minici_breakdown\",\"description\":\"Calculate 24-model CI/CD workflow cost, unit economics ($/PR), free-tier quota burn %, developer wait-time breakdown, and per-job YAML line spans\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\",\"description\":\"Repository path or GitHub owner/repo\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient agent digest (<2KB) instead of full 24-model ledger\"}},\"window\":{{\"type\":\"string\",\"description\":\"Rolling window ending today (UTC), 1d..365d, e.g. 1d, 7d, 30d, 90d. Implies live GitHub sync\"}},\"days\":{{\"type\":\"integer\",\"description\":\"Alias of window: rolling length in days\"}},\"date\":{{\"type\":\"string\",\"description\":\"One UTC day, YYYY-MM-DD. Implies live GitHub sync\"}},\"since\":{{\"type\":\"string\",\"description\":\"Inclusive window start, YYYY-MM-DD\"}},\"until\":{{\"type\":\"string\",\"description\":\"Inclusive window end, YYYY-MM-DD (default today)\"}},\"tz\":{{\"type\":\"string\",\"description\":\"UTC (default) or a fixed offset such as +05:30\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
-{{\"name\":\"minici_diff\",\"description\":\"Compare Pull Request / Merge Request CI workflow cost delta against a base branch. The window param is accepted and ignored\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient diff digest (<2KB)\"}},\"window\":{{\"type\":\"string\",\"description\":\"Ignored by this tool; accepted so every tool takes the same window params\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
-{{\"name\":\"minici_sync_live\",\"description\":\"Sync live GitHub Actions telemetry (ETag 304 conditional cache) or FOCUS v1.1 billing CSV into .minici/telemetry.lock.json. The window params apply to the GitHub sync; billing_csv ignores them\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"repo\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}},\"window\":{{\"type\":\"string\",\"description\":\"Rolling window ending today (UTC), 1d..365d, e.g. 1d, 7d, 30d, 90d. Implies live GitHub sync\"}},\"days\":{{\"type\":\"integer\",\"description\":\"Alias of window: rolling length in days\"}},\"date\":{{\"type\":\"string\",\"description\":\"One UTC day, YYYY-MM-DD\"}},\"since\":{{\"type\":\"string\",\"description\":\"Inclusive window start, YYYY-MM-DD\"}},\"until\":{{\"type\":\"string\",\"description\":\"Inclusive window end, YYYY-MM-DD (default today)\"}},\"tz\":{{\"type\":\"string\",\"description\":\"UTC (default) or a fixed offset such as +05:30\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
-{{\"name\":\"minici_permissions\",\"description\":\"Audit CI token least-privilege scopes (Actions: Read, Metadata: Read, Contents: Read for private YAML only) and report 108-attribute telemetry coverage. The window param is accepted and ignored\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"repo\":{{\"type\":\"string\"}},\"vendor\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}},\"live\":{{\"type\":\"boolean\"}},\"window\":{{\"type\":\"string\",\"description\":\"Ignored by this tool; accepted so every tool takes the same window params\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
-{{\"name\":\"minici_anomalies\",\"description\":\"Inspect 7d/23d CI spend burn velocity, projected EOM bill, quota exhaustion day, and missing timeout-minutes exposure. The window param is accepted and ignored\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"window\":{{\"type\":\"string\",\"description\":\"Ignored by this tool; accepted so every tool takes the same window params\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
-{{\"name\":\"minici_shrink\",\"description\":\"Generate surgical comment-preserving YAML optimizations (concurrency, timeout-minutes, shallow clone, cache, retention-days, plus optional Rust CI toolchain swapper & scoped rust-everywhere CI converter) verified by shadow DiffReport. The window param is accepted and ignored\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"security\":{{\"type\":\"boolean\"}},\"rust_tools\":{{\"type\":\"boolean\"}},\"rust_everywhere\":{{\"type\":\"boolean\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}},\"window\":{{\"type\":\"string\",\"description\":\"Ignored by this tool; accepted so every tool takes the same window params\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
-{{\"name\":\"minici_migrate\",\"description\":\"Evaluate safe runner migration (arm64 / high-speed / spot) or 7x7 cross-platform CI translation with 5-Layer Switching TCO payback verdict. The window param is accepted and ignored\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"from\":{{\"type\":\"string\"}},\"target\":{{\"type\":\"string\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}},\"window\":{{\"type\":\"string\",\"description\":\"Ignored by this tool; accepted so every tool takes the same window params\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}},\
-{{\"name\":\"minici_ask\",\"description\":\"Answer any free-form natural-language CI/CD FinOps question by routing intent via classifier /v1/systemone and grounding 100% of dollar figures in the 24-model engine. The window param is accepted and ignored\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"question\":{{\"type\":\"string\"}},\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}},\"window\":{{\"type\":\"string\",\"description\":\"Ignored by this tool; accepted so every tool takes the same window params\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}},\"required\":[\"question\"]}}}},\
-{{\"name\":\"list_assumptions\",\"description\":\"List every cost assumption with its effective value, default, unit, and origin (flag, env, file, or default). The window param is accepted and ignored\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"window\":{{\"type\":\"string\",\"description\":\"Ignored by this tool; accepted so every tool takes the same window params\"}},\"assumptions\":{{\"type\":\"object\",\"description\":\"Per-call cost assumption overrides (keys from list_assumptions)\"}}}}}}}}\
-]}}}}",
-            id
+            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":{}}}}}",
+            id,
+            mcp_tools_json()
         )),
         "tools/call" => {
             let tool_name = extract_json_str(trimmed, "name").unwrap_or_else(|| "minici_breakdown".to_string());
@@ -219,7 +220,7 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
             let target_arg = extract_json_str(trimmed, "path")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| default_path.to_path_buf());
-            let want_compact = trimmed.contains("\"compact\":true") || trimmed.contains("\"compact\": true");
+            let want_compact = !(trimmed.contains("\"compact\":false") || trimmed.contains("\"compact\": false"));
             let mut is_error = false;
             let payload_json = match tool_name.as_str() {
                 "minici_diff" => {
@@ -346,7 +347,8 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                     let with_fixer = trimmed.contains("\"with_fixer\":true") || trimmed.contains("\"with_fixer\": true");
                     let rust_tools = trimmed.contains("\"rust_tools\":true") || trimmed.contains("\"rust_tools\": true");
                     let rust_everywhere = trimmed.contains("\"rust_everywhere\":true") || trimmed.contains("\"rust_everywhere\": true");
-                    optimizer::run_surgical_optimizer_with_opts(
+                    let want_full = trimmed.contains("\"full\":true") || trimmed.contains("\"full\": true");
+                    let receipt = optimizer::run_surgical_optimizer_with_opts(
                         &target_arg,
                         "shrink",
                         "arm64",
@@ -358,8 +360,12 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                             rust_everywhere,
                             ..Default::default()
                         },
-                    )
-                    .to_json()
+                    );
+                    if want_full {
+                        receipt.to_json()
+                    } else {
+                        receipt.to_compact_json()
+                    }
                 }
                 "minici_migrate" => {
                     let want_apply = trimmed.contains("\"apply\":true") || trimmed.contains("\"apply\": true");
@@ -370,7 +376,9 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                     if apply {
                         mcp_invalidate_cache();
                     }
-                    let target_mode = extract_json_str(trimmed, "target").unwrap_or_else(|| "arm64".to_string());
+                    let target_mode = extract_json_str(trimmed, "target")
+                        .or_else(|| extract_json_str(trimmed, "to"))
+                        .unwrap_or_else(|| "arm64".to_string());
                     let from_vendor = extract_json_str(trimmed, "from");
                     optimizer::run_surgical_optimizer_with_opts(
                         &target_arg,
@@ -4993,6 +5001,35 @@ jobs:
     }
 
     #[test]
+    fn test_mcp_defaults_return_digests_and_accept_to_alias() {
+        let tmp = std::env::temp_dir().join("minici_mcp_digest_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".github/workflows")).unwrap();
+        fs::write(
+            tmp.join(".github/workflows/ci.yml"),
+            "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: cargo test\n",
+        )
+        .unwrap();
+        let call = |name: &str, args: &str| {
+            handle_mcp_jsonrpc_line(
+                &format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"{}","arguments":{}}}}}"#, name, args),
+                &tmp,
+            )
+            .unwrap()
+        };
+        assert!(call("minici_breakdown", "{}").contains("minici.compact.v1"));
+        assert!(!call("minici_breakdown", r#"{"compact":false}"#).contains("minici.compact.v1"));
+        let shrink = call("minici_shrink", "{}");
+        assert!(shrink.contains("minici.shrink.compact.v1") && shrink.contains("verified_monthly_savings_usd"));
+        assert!(!shrink.contains("modeled_upper_bound"));
+        assert!(call("minici_shrink", r#"{"full":true}"#).contains("verified_diff"));
+        assert!(call("minici_migrate", r#"{"to":"ubuntu-slim"}"#).contains("ubuntu-slim"));
+        assert!(handle_mcp_jsonrpc_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#, &tmp)
+            .unwrap()
+            .contains(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
     fn test_mcp_jsonrpc_handshake_and_tool_execution() {
         let tmp = std::env::temp_dir().join("minici_mcp_test");
         let _ = fs::remove_dir_all(&tmp);
@@ -7357,6 +7394,153 @@ jobs:
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Strict RFC 8259 syntax check; the crate has no JSON parser and no serde_json dependency.
+    fn json_is_valid(s: &str) -> bool {
+        fn ws(b: &[u8], i: &mut usize) {
+            while matches!(b.get(*i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+                *i += 1;
+            }
+        }
+        fn string(b: &[u8], i: &mut usize) -> bool {
+            if b.get(*i) != Some(&b'"') {
+                return false;
+            }
+            *i += 1;
+            while let Some(&c) = b.get(*i) {
+                *i += 1;
+                match c {
+                    b'"' => return true,
+                    b'\\' => match b.get(*i) {
+                        Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => *i += 1,
+                        Some(b'u') => {
+                            let hex = b.get(*i + 1..*i + 5).unwrap_or(&[]);
+                            if hex.len() != 4 || !hex.iter().all(|h| h.is_ascii_hexdigit()) {
+                                return false;
+                            }
+                            *i += 5;
+                        }
+                        _ => return false,
+                    },
+                    c if c < 0x20 => return false,
+                    _ => {}
+                }
+            }
+            false
+        }
+        fn number(b: &[u8], i: &mut usize) -> bool {
+            let digits = |i: &mut usize| {
+                let start = *i;
+                while b.get(*i).is_some_and(|c| c.is_ascii_digit()) {
+                    *i += 1;
+                }
+                *i > start
+            };
+            if b.get(*i) == Some(&b'-') {
+                *i += 1;
+            }
+            if b.get(*i) == Some(&b'0') {
+                *i += 1;
+            } else if !digits(i) {
+                return false;
+            }
+            if b.get(*i) == Some(&b'.') {
+                *i += 1;
+                if !digits(i) {
+                    return false;
+                }
+            }
+            if matches!(b.get(*i), Some(b'e' | b'E')) {
+                *i += 1;
+                if matches!(b.get(*i), Some(b'+' | b'-')) {
+                    *i += 1;
+                }
+                if !digits(i) {
+                    return false;
+                }
+            }
+            true
+        }
+        fn value(b: &[u8], i: &mut usize) -> bool {
+            ws(b, i);
+            let ok = match b.get(*i) {
+                Some(b'{') | Some(b'[') => {
+                    let close = if b[*i] == b'{' { b'}' } else { b']' };
+                    *i += 1;
+                    ws(b, i);
+                    if b.get(*i) == Some(&close) {
+                        *i += 1;
+                        return true;
+                    }
+                    loop {
+                        if close == b'}' {
+                            if !string(b, i) {
+                                return false;
+                            }
+                            ws(b, i);
+                            if b.get(*i) != Some(&b':') {
+                                return false;
+                            }
+                            *i += 1;
+                        }
+                        if !value(b, i) {
+                            return false;
+                        }
+                        ws(b, i);
+                        match b.get(*i) {
+                            Some(&c) if c == b',' => *i += 1,
+                            Some(&c) if c == close => {
+                                *i += 1;
+                                return true;
+                            }
+                            _ => return false,
+                        }
+                    }
+                }
+                Some(b'"') => string(b, i),
+                Some(b't') => b.get(*i..*i + 4) == Some(b"true") && { *i += 4; true },
+                Some(b'f') => b.get(*i..*i + 5) == Some(b"false") && { *i += 5; true },
+                Some(b'n') => b.get(*i..*i + 4) == Some(b"null") && { *i += 4; true },
+                Some(_) => number(b, i),
+                None => false,
+            };
+            ok
+        }
+        let b = s.as_bytes();
+        let mut i = 0;
+        value(b, &mut i) && {
+            ws(b, &mut i);
+            i == b.len()
+        }
+    }
+
+    #[test]
+    fn test_mcp_tools_list_is_valid_json_with_window_and_t42_wording() {
+        let out = handle_mcp_jsonrpc_line(r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#, Path::new(".")).unwrap();
+        assert!(json_is_valid(&out), "tools/list is not valid JSON: {out}");
+        assert!(!out.contains('\n'), "NDJSON stdio needs tools/list on one line");
+        let tools: Vec<&str> = out.split("{\"name\":\"").skip(1).collect();
+        assert_eq!(tools.len(), 9, "expected 9 tools");
+        for tool in &tools {
+            let name = &tool[..tool.find('"').unwrap()];
+            for prop in ["\"window\":{", "\"days\":{", "\"date\":{", "\"since\":{", "\"until\":{", "\"tz\":{", "\"assumptions\":{"] {
+                assert!(tool.contains(prop), "{name} is missing {prop}");
+            }
+        }
+        for wording in [
+            "Answers 'what costs the most in this repo CI'",
+            "Answers 'what will this PR add'",
+            "compare_to defaults to main",
+            "Quote numbers exactly as returned",
+            "Never set apply or confirm_write for a question",
+            "To write files set BOTH apply=true and confirm_write=true",
+            "pass full=true for every edit",
+            "github-arm64 (default), ubuntu-slim",
+            "Quote verified_monthly_savings_usd",
+        ] {
+            assert!(out.contains(wording), "tools/list is missing T42 wording: {wording}");
+        }
     }
 
     #[test]

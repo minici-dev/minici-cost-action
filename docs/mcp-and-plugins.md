@@ -42,6 +42,10 @@ claude mcp add --transport stdio --scope project minici -- minici mcp --path .
 
 Check the connection with `claude mcp list`.
 
+### Reply size
+
+`minici_breakdown` and `minici_diff` return a short digest by default (`compact: false` for the full report). `minici_shrink` returns a digest with `verified_monthly_savings_usd`, and `full: true` returns every edit. `minici_migrate` accepts `to` as an alias for `target`. See [ai-agents.md](ai-agents.md) for per-agent setup and measured results.
+
 ### Known limits
 
 - Arguments are checked loosely. An unknown `path`, `ref`, `vendor`, or `target` can return an empty result rather than an error. Only `minici_sync_live` rejects a bad argument. Check the output before you act on it.
