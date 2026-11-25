@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 250" role="img" aria-labelledby="t d" width="100%"><title id="t">GitHub Actions cost per month for five public repos</title><desc id="d">vscode 9,348 dollars, pydantic 258, supabase 98, langchain 55, ollama 36. One UTC day, 2026-11-22, times 30, list price.</desc>
+<rect width="720" height="250" fill="#0d121b" rx="10"/>
+<text x="20" y="28" fill="#f8fafc" font-family="sans-serif" font-size="15" font-weight="700">CI cost per month, five public repos (USD, list price)</text>
+<text x="20" y="46" fill="#94a3b8" font-family="sans-serif" font-size="11">One UTC day (2026-11-22) x 30. GitHub job data; MiniCI matches within 0.10%.</text>
+<text x="160" y="80" text-anchor="end" fill="#cbd5e1" font-family="monospace" font-size="12">microsoft/vscode</text>
+<rect x="170" y="64" width="460.0" height="22" fill="#10b981" rx="3"/>
+<text x="638.0" y="80" fill="#f8fafc" font-family="monospace" font-size="12">$9,347.94</text>
+<text x="160" y="114" text-anchor="end" fill="#cbd5e1" font-family="monospace" font-size="12">pydantic/pydantic</text>
+<rect x="170" y="98" width="12.7" height="22" fill="#10b981" rx="3"/>
+<text x="190.7" y="114" fill="#f8fafc" font-family="monospace" font-size="12">$257.82</text>
+<text x="160" y="148" text-anchor="end" fill="#cbd5e1" font-family="monospace" font-size="12">supabase/supabase</text>
+<rect x="170" y="132" width="4.8" height="22" fill="#10b981" rx="3"/>
+<text x="182.8" y="148" fill="#f8fafc" font-family="monospace" font-size="12">$97.92</text>
+<text x="160" y="182" text-anchor="end" fill="#cbd5e1" font-family="monospace" font-size="12">langchain-ai/langchain</text>
+<rect x="170" y="166" width="2.7" height="22" fill="#10b981" rx="3"/>
+<text x="180.7" y="182" fill="#f8fafc" font-family="monospace" font-size="12">$55.44</text>
+<text x="160" y="216" text-anchor="end" fill="#cbd5e1" font-family="monospace" font-size="12">ollama/ollama</text>
+<rect x="170" y="200" width="2.0" height="22" fill="#10b981" rx="3"/>
+<text x="180.0" y="216" fill="#f8fafc" font-family="monospace" font-size="12">$35.88</text>
+</svg>
