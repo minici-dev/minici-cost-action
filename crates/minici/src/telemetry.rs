@@ -482,6 +482,34 @@ pub(crate) fn iter_json_array_objects<'a>(raw: &'a str, key: &str) -> Vec<&'a st
     out
 }
 
+/// The job's runner labels joined the way the YAML overlay keys them. `self-hosted` stays a prefix, so a self-hosted job
+/// never resolves as a GitHub-hosted label. Empty when the record has no labels.
+pub(crate) fn job_joined_labels(jchunk: &str) -> String {
+    let Some(l_idx) = jchunk.find("\"labels\":[") else {
+        return String::new();
+    };
+    let l_sub = &jchunk[l_idx + 10..];
+    let Some(end_b) = l_sub.find(']') else {
+        return String::new();
+    };
+    let raw_toks: Vec<&str> = l_sub[..end_b]
+        .split(',')
+        .map(|t| t.trim().trim_matches('"'))
+        .filter(|t| !t.is_empty())
+        .collect();
+    let has_sh = raw_toks.iter().any(|t| t.eq_ignore_ascii_case("self-hosted"));
+    let rest_toks: Vec<&str> = raw_toks.into_iter().filter(|t| !t.eq_ignore_ascii_case("self-hosted")).collect();
+    if has_sh {
+        if rest_toks.is_empty() {
+            "self-hosted".to_string()
+        } else {
+            format!("self-hosted-{}", rest_toks.join("-"))
+        }
+    } else {
+        rest_toks.join("-")
+    }
+}
+
 pub(crate) fn parse_str_field(raw: &str, key: &str) -> Option<String> {
     let needle = format!("\"{}\":", key);
     let idx = raw.find(&needle)?;
@@ -1609,43 +1637,15 @@ pub fn sync_github_live_telemetry_range(
 
                     // Fixes C4: Preserve `"self-hosted"` prefix so `["self-hosted","linux","x64"]` NEVER resolves as paid GitHub `ubuntu-latest`,
                     // and scope all keys strictly to `wf_base#...` (zero bare cross-workflow collisions!).
-                    let mut joined_lbl = String::new();
-                    if !jname.is_empty() {
-                        if let Some(l_idx) = jchunk.find("\"labels\":[") {
-                            let l_sub = &jchunk[l_idx + 10..];
-                            if let Some(end_b) = l_sub.find(']') {
-                                let raw_toks: Vec<&str> = l_sub[..end_b]
-                                    .split(',')
-                                    .map(|t| t.trim().trim_matches('"'))
-                                    .filter(|t| !t.is_empty())
-                                    .collect();
-                                let has_sh = raw_toks
-                                    .iter()
-                                    .any(|t| t.eq_ignore_ascii_case("self-hosted"));
-                                let rest_toks: Vec<&str> = raw_toks
-                                    .into_iter()
-                                    .filter(|t| !t.eq_ignore_ascii_case("self-hosted"))
-                                    .collect();
-                                joined_lbl = if has_sh {
-                                    if rest_toks.is_empty() {
-                                        "self-hosted".to_string()
-                                    } else {
-                                        format!("self-hosted-{}", rest_toks.join("-"))
-                                    }
-                                } else {
-                                    rest_toks.join("-")
-                                };
-                                if !joined_lbl.is_empty() {
-                                    job_label_map
-                                        .entry(format!("{}#{}", wf_base, jname))
-                                        .or_insert_with(|| joined_lbl.clone());
-                                    if !is_matrix_leg {
-                                        job_label_map
-                                            .entry(format!("{}#{}", wf_base, base_jname))
-                                            .or_insert_with(|| joined_lbl.clone());
-                                    }
-                                }
-                            }
+                    let joined_lbl = if jname.is_empty() { String::new() } else { job_joined_labels(jchunk) };
+                    if !joined_lbl.is_empty() {
+                        job_label_map
+                            .entry(format!("{}#{}", wf_base, jname))
+                            .or_insert_with(|| joined_lbl.clone());
+                        if !is_matrix_leg {
+                            job_label_map
+                                .entry(format!("{}#{}", wf_base, base_jname))
+                                .or_insert_with(|| joined_lbl.clone());
                         }
                     }
 
@@ -1667,7 +1667,8 @@ pub fn sync_github_live_telemetry_range(
                     let completed = parse_str_field(jchunk, "completed_at")
                         .and_then(|s| parse_iso8601_utc_epoch(&s))
                         .map(|x| x.0);
-                    win_acc.add_run_job(&rid, &wf_base, &jname, &conclusion, created, started, completed, &joined_lbl);
+                    let runner_key = crate::window::job_runner_key(jchunk);
+                    win_acc.add_run_job(&rid, &wf_base, &jname, &conclusion, created, started, completed, &runner_key);
                     if let (Some(c), Some(st)) = (created, started) {
                         if st >= c && (st - c) < 7200 {
                             queue_waits_sec.push((st - c) as f64);
@@ -1914,13 +1915,15 @@ pub fn sync_github_live_telemetry_range(
         window.mode = "partial".to_string();
         window.partial_reason = partial_reasons.join("; ");
     }
-    let window_metrics = win_acc.into_metrics(
+    let mut window_metrics = win_acc.into_metrics(
         &slug,
         window,
         runs_in_window_opt.unwrap_or(0),
         workflows_total,
         workflows_active,
     );
+    // Runs whose job list came back. A partial window's measured minutes cover only these runs.
+    window_metrics.runs_measured = Some(stratified_run_ids.len().saturating_sub(job_fetch_failures));
 
     if let Some(dir) = save_dir {
         let ids: Vec<&str> = stratified_run_ids.iter().map(|(r, _)| r.as_str()).collect();
