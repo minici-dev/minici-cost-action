@@ -95,6 +95,18 @@
       padding: 10px 6px 2px; font-size: 0.82rem; color: var(--muted);
     }
     .video-caption a { color: var(--sky); text-decoration: none; font-family: var(--mono); }
+    .video-chapters {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px;
+      list-style: none; counter-reset: ch; margin: 12px 0 2px; padding: 0;
+      font-size: 0.82rem; color: var(--muted); text-align: left;
+    }
+    .video-chapters li {
+      counter-increment: ch; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    }
+    .video-chapters li::before { content: counter(ch); color: var(--sky); font-weight: 700; margin-right: 8px; }
+    .video-chapters strong { color: var(--text, #e5e7eb); }
+    .install-note { font-size: 0.82rem; color: var(--muted); margin-top: 8px; }
+    .install-note a { color: var(--sky); }
 
     /* Sections */
     .section { padding: 56px 0; border-bottom: 1px solid var(--border); }
@@ -163,7 +175,7 @@
     <div class="container nav">
       <div class="brand">
         <span>MiniCI</span>
-        <span class="pill">&lt; 2 ms Pure Rust • 227+ SKUs • 1-Click PR YAML Fixes</span>
+        <span class="pill">Measured from real runs • Checked against GitHub • Fixes you review first</span>
       </div>
       <nav class="links">
         <a href="#demo">Demo</a>
@@ -182,30 +194,33 @@
   <main class="container">
     <!-- 1. CLEAN HERO + REAL PLAYABLE MP4 VIDEO -->
     <section class="hero" id="demo">
-      <span class="pill">0 Crates • 0 API Keys • 0 External Code Egress • 7 CI Vendors + 150 Cloud VMs</span>
+      <span class="pill">Free &amp; open source • GitHub • GitLab • CircleCI • Bitbucket • Azure Pipelines</span>
       <h1>See What Every Pull Request Costs Before You Merge.</h1>
       <p>
-        AI coding and rapid pushes create a 10&times; PR storm while CI/CD bills hide until month-end. MiniCI expands your matrices in <code>&lt; 2 ms</code>, posts estimated PR compute &amp; wait-time deltas across <code>227+</code> SKUs, and offers 1-click YAML fixes — without blocking PRs.
+        AI agents are multiplying pull requests, and CI bills only show up at month-end. MiniCI measures your CI cost from real runs, per workflow and per job, and shows what a PR changes before it merges. In the demo below, its figure for <code>pydantic/pydantic</code> matches GitHub's own job records to the cent.
       </p>
 
       <div class="cmd-box">
-        <code id="installCmd">cargo install --locked --git https://github.com/minici-dev/minici-cost-action.git --rev 5c2152f912efcfaf89f82d6cbee3b0dd455a2bba minici</code>
+        <code id="installCmd">curl -fsSL https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/scripts/install.sh | bash</code>
         <button class="btn" onclick="copyCmd('installCmd', this)">Copy install command</button>
       </div>
+      <p class="install-note">Checksum-verified install for Linux and macOS (<a href="/install/">Windows and other options</a>). Or add the GitHub Action: <code>uses: minici-dev/minici-cost-action@v1</code></p>
 
       <div class="video-wrap">
-        <video id="demoVideo" controls autoplay muted loop playsinline preload="metadata" poster="how-to-install-and-use.png">
-          <source src="how-to-install-and-use.mp4" type="video/mp4" />
+        <video id="demoVideo" controls autoplay muted loop playsinline preload="metadata" poster="minici-demo-poster.png" aria-label="MiniCI demo: measured CI cost of pydantic/pydantic, checked against GitHub's job records">
+          <source src="minici-demo.mp4" type="video/mp4" />
           Your browser does not support HTML5 MP4 video.
         </video>
         <div class="video-caption">
-          <span>▶ Customer Walkthrough: Build from source, local repo breakdown &amp; PR branch cost diff</span>
-          <span>
-            <a href="how-to-install-and-use.mp4" download>⬇ Walkthrough MP4</a>
-            &nbsp;•&nbsp;
-            <a href="minici-cost-demo.mp4" download>⬇ Product Reel (1.4 MB)</a>
-          </span>
+          <span>▶ 90-second demo, recorded on a fresh clone of <code>pydantic/pydantic</code> (one UTC day, 2026-11-22)</span>
+          <span><a href="minici-demo.mp4" download>⬇ MP4 (1.1 MB)</a></span>
         </div>
+        <ol class="video-chapters">
+          <li><strong>Measure</strong> the real monthly cost, per job: $257.82/mo list price, $0 billed (public repo)</li>
+          <li><strong>Check</strong> it against GitHub's own job records: $257.82/mo, difference +0.00%</li>
+          <li><strong>See a PR's cost</strong> before merge: one runner change, $0.060 → $0.620 per run</li>
+          <li><strong>Fix</strong> line by line: concurrency, timeouts, artifact retention (dry run first)</li>
+        </ol>
       </div>
     </section>
 
@@ -320,7 +335,7 @@ minici diff --compare-to main</pre>
             <ul class="price-list">
               <li>✓ 100% of local CLI, 8 MCP tools &amp; Action</li>
               <li>✓ Sticky PR cost diffs &amp; 1-click YAML fixes</li>
-              <li>✓ All 7 CI providers, 227+ SKUs &amp; local CSV</li>
+              <li>✓ All 7 CI providers &amp; local billing CSV</li>
             </ul>
           </div>
           <a href="#quickstart" class="btn" style="text-align:center;text-decoration:none;">Install Free CLI</a>
