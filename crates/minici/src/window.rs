@@ -365,6 +365,11 @@ pub struct WindowAcc {
 impl WindowAcc {
     /// Records one non-skipped job. `created`/`started`/`completed` are UTC epoch seconds.
     pub fn add_job(&mut self, conclusion: &str, created: Option<u64>, started: Option<u64>, completed: Option<u64>, runner: &str) {
+        // A cancelled job that ended within 1s of starting never ran a step. The Actions usage page does not
+        // list it (supabase 2026-11-22: 27 of the 29 extra job runs), so it is neither a job run nor billed.
+        if conclusion == "cancelled" && matches!((started, completed), (Some(st), Some(co)) if co <= st + 1) {
+            return;
+        }
         self.job_runs += 1;
         let failed = matches!(conclusion, "failure" | "timed_out");
         if failed {
@@ -619,6 +624,21 @@ mod tests {
         let r = rolling.resolve(NOW).unwrap();
         assert_eq!((r.days, r.timezone.as_str()), (7, "-08:00"));
         assert_eq!(r.to, civil_from_epoch(NOW - 28_800));
+    }
+
+    #[test]
+    fn cancelled_jobs_that_never_ran_are_not_job_runs() {
+        let mut acc = WindowAcc::default();
+        let t = 1_000_000u64;
+        acc.add_job("success", Some(t), Some(t + 2), Some(t + 62), "r");
+        acc.add_job("cancelled", Some(t), Some(t + 5), Some(t + 5), "r"); // zero duration
+        acc.add_job("cancelled", Some(t), Some(t + 5), Some(t + 4), "r"); // clock skew, negative
+        acc.add_job("cancelled", Some(t), Some(t + 5), Some(t + 6), "r"); // 1s
+        acc.add_job("cancelled", Some(t), Some(t + 5), Some(t + 7), "r"); // ran 2s, kept
+        acc.add_job("success", Some(t), Some(t + 5), Some(t + 6), "r"); // short success, kept
+        let m = acc.into_metrics("o/r", ReportWindow::default(), 1, 0, 0);
+        assert_eq!(m.job_runs, 3);
+        assert_eq!(m.billed_minutes, 3);
     }
 
     #[test]
