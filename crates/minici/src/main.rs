@@ -9,6 +9,7 @@ pub mod assumptions;
 pub mod catalog;
 pub mod engine;
 pub mod jev;
+pub mod llm;
 pub mod optimizer;
 pub mod permissions;
 pub mod providers;
@@ -388,7 +389,8 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                         .or_else(|| extract_json_str(trimmed, "query"))
                         .unwrap_or_else(|| "What is our CI/CD monthly cost and top optimization?".to_string());
                     let cmp_opt = extract_json_str(trimmed, "compare_to").map(PathBuf::from);
-                    jev::answer_natural_language_finops_query(&q, &target_arg, cmp_opt.as_deref()).to_json()
+                    let llm_cfg = llm::LlmConfig::from_env();
+                    jev::answer_natural_language_finops_query_with_llm(&q, &target_arg, cmp_opt.as_deref(), llm_cfg.as_ref()).to_json()
                 }
                 "minici_breakdown" => {
                     let win_args = mcp_window_args(trimmed);
@@ -1571,7 +1573,8 @@ pub fn route_at_minici_comment_command_with_base(
         }
         "ask" => {
             let q = after["ask".len()..].trim();
-            jev::answer_natural_language_finops_query(q, repo_dir, compare_to).render_markdown()
+            let llm_cfg = llm::LlmConfig::from_env();
+            jev::answer_natural_language_finops_query_with_llm(q, repo_dir, compare_to, llm_cfg.as_ref()).render_markdown()
         }
         "breakdown" | "" => {
             let rep = analyze_path(repo_dir, None);
@@ -1579,7 +1582,8 @@ pub fn route_at_minici_comment_command_with_base(
         }
         _ => {
             // Free-form natural language `@minici <question>` inside GitHub PR comments!
-            jev::answer_natural_language_finops_query(after, repo_dir, compare_to).render_markdown()
+            let llm_cfg = llm::LlmConfig::from_env();
+            jev::answer_natural_language_finops_query_with_llm(after, repo_dir, compare_to, llm_cfg.as_ref()).render_markdown()
         }
     };
     Some(reply)
@@ -2390,11 +2394,16 @@ fn print_subcommand_help(sub: &str) {
             "Usage: minici ask \"<QUESTION>\" [OPTIONS]\n\n\
              Answer a CI/CD cost question in plain language, using live cost math.\n\
              Data flow: the question text is sent to the Jev routing endpoint only when MINICI_JEV_URL (or JEV_SYSTEMONE_URL)\n\
-             is set; otherwise a local deterministic router is used. Set neither to keep questions on this machine.\n\n\
+             is set; otherwise a local deterministic router is used. Set neither to keep questions on this machine.\n\
+             Opt-in LLM rephrase: set MINICI_LLM_URL (or --llm-url) to an OpenAI-compatible base such as http://localhost:11434/v1.\n\
+             The model receives only the question and the computed answer JSON; a reply with a $ figure not in that JSON falls back to the template.\n\
+             MINICI_LLM_MODEL / --llm-model names the model; MINICI_LLM_KEY is sent as a Bearer token and never printed.\n\n\
              OPTIONS:\n\
                --path, --repo <PATH_OR_URL>   Repository directory or GitHub slug [default: .]\n\
                --compare-to <REF_OR_PATH>     Optional base Git ref for PR diff questions\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json> Output format [default: table]\n\
+               --llm-url <BASE_URL>           OpenAI-compatible base URL (opt-in; env MINICI_LLM_URL)\n\
+               --llm-model <MODEL>            Model name for the LLM endpoint (env MINICI_LLM_MODEL)"
         ),
         "self-update" | "upgrade" => println!(
             "Usage: minici self-update [--install-dir <DIR>] [--quiet]\n\n\
@@ -3787,6 +3796,8 @@ fn main() {
             let mut path = PathBuf::from(".");
             let mut compare_to: Option<PathBuf> = None;
             let mut format = "table".to_string();
+            let mut llm_url: Option<String> = None;
+            let mut llm_model: Option<String> = None;
             let mut q_words: Vec<String> = Vec::new();
             let mut i = 0;
             while i < rest.len() {
@@ -3809,6 +3820,18 @@ fn main() {
                             i += 1;
                         }
                     }
+                    "--llm-url" => {
+                        if i + 1 < rest.len() {
+                            llm_url = Some(rest[i + 1].clone());
+                            i += 1;
+                        }
+                    }
+                    "--llm-model" => {
+                        if i + 1 < rest.len() {
+                            llm_model = Some(rest[i + 1].clone());
+                            i += 1;
+                        }
+                    }
                     other if !other.starts_with('-') => {
                         q_words.push(other.to_string());
                     }
@@ -3819,10 +3842,12 @@ fn main() {
             let raw_s = path.to_str().unwrap_or(".");
             let (res_dir, cleanup, _) = resolve_target_to_dir_ext(raw_s, false, true);
             let question = q_words.join(" ");
-            let ans = jev::answer_natural_language_finops_query(
+            let llm_cfg = llm::LlmConfig::resolve(llm_url.as_deref(), llm_model.as_deref());
+            let ans = jev::answer_natural_language_finops_query_with_llm(
                 &question,
                 &res_dir,
                 compare_to.as_deref(),
+                llm_cfg.as_ref(),
             );
             if let Some(tmp) = cleanup {
                 let _ = fs::remove_dir_all(tmp);
