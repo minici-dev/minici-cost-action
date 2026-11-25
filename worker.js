@@ -1,3 +1,11 @@
+import { getInstallationToken, handleGitHubInstallationEvent } from "./lib/github-app.mjs";
+import {
+  getSlackBotToken,
+  handleSlackInstall,
+  handleSlackLifecycleEvent,
+  handleSlackOAuthCallback
+} from "./lib/slack-app.mjs";
+
 const RATES_ETAG = "\"minici-rates-v0.9.1\"";
 
 const CORS_HEADERS = {
@@ -1810,7 +1818,15 @@ export default {
       const senderLogin = String((body && body.sender && body.sender.login) || "").toLowerCase();
       const slug = body && body.repository && body.repository.full_name;
       const ghApiBase = String((env && env.GITHUB_API_URL) || "https://api.github.com").replace(/\/+$/, "");
-      const ghToken = (env && (env.GITHUB_APP_TOKEN || env.GITHUB_TOKEN)) || "";
+
+      if (ghEvent === "installation" || ghEvent === "installation_repositories") {
+        if (!env || !env.MINICI_D1) return cloudStorageUnavailable();
+        const installOut = await handleGitHubInstallationEvent(ghEvent, body, env);
+        return new Response(JSON.stringify(installOut), {
+          status: installOut.error ? 400 : 200,
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
+      }
 
       // D-34 Bot-Loop Guard: never trigger `@minici` replies on Bot-authored events
       if (ghEvent === "issue_comment" && (senderType === "Bot" || senderLogin.endsWith("[bot]"))) {
@@ -1830,6 +1846,11 @@ export default {
         const reply = await buildOmnichannelMiniciReply(parsedCmd, slug || "owner/repo", env, ctx);
         let postedCommentId = null;
         const issueNum = body.issue && body.issue.number;
+        // Per-installation token from the App key. Deliveries without installation.id keep the static token.
+        const installId = body.installation && body.installation.id;
+        const ghToken = installId
+          ? (await getInstallationToken(env, installId)) || ""
+          : (env && (env.GITHUB_APP_TOKEN || env.GITHUB_TOKEN)) || "";
         if (ghToken && slug && issueNum) {
           const postResp = await fetch(`${ghApiBase}/repos/${slug}/issues/${issueNum}/comments`, {
             method: "POST",
@@ -2041,6 +2062,14 @@ export default {
       });
     }
 
+    // "Add to Slack" OAuth v2 (`GET /slack/install` -> `GET /slack/oauth/callback`). State lives in KV for 10 min.
+    if (url.pathname === "/slack/install" && request.method === "GET") {
+      return handleSlackInstall(url, env);
+    }
+    if (url.pathname === "/slack/oauth/callback" && request.method === "GET") {
+      return handleSlackOAuthCallback(url, env);
+    }
+
     if (url.pathname === "/slack/command" && request.method === "POST") {
       const rawBody = await request.text();
       const allowDev = Boolean(env && env.ALLOW_UNSIGNED_SLACK_DEV === "true");
@@ -2093,14 +2122,23 @@ export default {
           headers: { "content-type": "application/json; charset=utf-8" }
         });
       }
+      if (body && body.event && (body.event.type === "app_uninstalled" || body.event.type === "tokens_revoked")) {
+        if (!env || !env.MINICI_D1) return cloudStorageUnavailable();
+        const lifecycle = (await handleSlackLifecycleEvent(body, env)) || { ok: true, ignored: true };
+        return new Response(JSON.stringify(lifecycle), {
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
+      }
       if (body && body.event && body.event.type === "app_mention") {
         const reply = await buildSlackFinOpsBlocks(body.event.text || "", env, ctx);
-        if (env && env.SLACK_BOT_TOKEN && body.event.channel) {
+        // Reply with the bot token of the workspace that sent the event. No cross-workspace fallback.
+        const teamToken = await getSlackBotToken(env, body.team_id);
+        if (teamToken && body.event.channel) {
           await fetch("https://slack.com/api/chat.postMessage", {
             method: "POST",
             headers: {
               "content-type": "application/json; charset=utf-8",
-              authorization: `Bearer ${env.SLACK_BOT_TOKEN}`
+              authorization: `Bearer ${teamToken}`
             },
             body: JSON.stringify({
               channel: body.event.channel,
