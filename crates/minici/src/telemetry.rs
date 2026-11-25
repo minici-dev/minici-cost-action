@@ -4335,3 +4335,394 @@ mod tests {
         assert_eq!(parse_str_field(v[0], "id").as_deref(), Some("a"));
     }
 }
+/// Exit codes for `minici telemetry pull`.
+pub const PULL_EXIT_OK: i32 = 0;
+/// Network, API, auth, or unknown-project failure.
+pub const PULL_EXIT_FAILURE: i32 = 1;
+/// Any command-line usage error (unknown option, missing value, bad number, no provider).
+pub const PULL_EXIT_USAGE: i32 = 2;
+
+pub const TELEMETRY_PULL_USAGE: &str = "Usage: minici telemetry pull (--repo <OWNER/REPO> | --gitlab <GROUP/PROJECT> | --bitbucket <WORKSPACE/REPO> | --circleci <ORG/REPO>) [--days 1..365] [--end <DATE>] [--out|--out-file <FILE.csv>] [--max-runs <NUM>] [--path <DIR>]";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullProvider {
+    GitHub,
+    GitLab,
+    Bitbucket,
+    CircleCi,
+}
+
+impl PullProvider {
+    fn flag(self) -> &'static str {
+        match self {
+            PullProvider::GitHub => "--repo",
+            PullProvider::GitLab => "--gitlab",
+            PullProvider::Bitbucket => "--bitbucket",
+            PullProvider::CircleCi => "--circleci",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            PullProvider::GitHub => "GitHub Actions",
+            PullProvider::GitLab => "GitLab CI",
+            PullProvider::Bitbucket => "Bitbucket Pipelines",
+            PullProvider::CircleCi => "CircleCI",
+        }
+    }
+
+    fn token_hint(self) -> &'static str {
+        match self {
+            PullProvider::GitHub => "GITHUB_TOKEN (or GH_TOKEN)",
+            PullProvider::GitLab => "GITLAB_TOKEN",
+            PullProvider::Bitbucket => "BITBUCKET_TOKEN",
+            PullProvider::CircleCi => "CIRCLECI_TOKEN",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PullArgs {
+    pub provider: PullProvider,
+    pub slug: String,
+    pub path: PathBuf,
+    pub out_csv: PathBuf,
+    pub max_runs: usize,
+    pub window: crate::window::WindowArgs,
+    pub window_end: Option<String>,
+    pub public_oss: bool,
+    pub json: bool,
+}
+
+/// Parses `telemetry pull ...` arguments. Parsing depends only on `rest`, never on cwd or env,
+/// and every unknown option, missing value, or bad number is an error (no silent skipping).
+pub fn parse_telemetry_pull_args(rest: &[String]) -> Result<PullArgs, String> {
+    if rest.first().map(String::as_str) != Some("pull") {
+        return Err("expected `minici telemetry pull`".to_string());
+    }
+    let mut provider: Option<(PullProvider, String)> = None;
+    let mut path = PathBuf::from(".");
+    let mut out_csv = PathBuf::from(".minici/vendor_telemetry.csv");
+    let mut max_runs: usize = 300;
+    let mut window = crate::window::WindowArgs::default();
+    let mut window_end: Option<String> = None;
+    let mut public_oss = false;
+    let mut json = false;
+
+    let mut i = 1;
+    while i < rest.len() {
+        let flag = rest[i].as_str();
+        if flag == "--public-oss" {
+            public_oss = true;
+            i += 1;
+            continue;
+        }
+        let takes_value = matches!(
+            flag,
+            "--repo"
+                | "--gitlab"
+                | "--bitbucket"
+                | "--circleci"
+                | "--path"
+                | "--out"
+                | "--out-file"
+                | "--max-runs"
+                | "--days"
+                | "--window-days"
+                | "--window"
+                | "--date"
+                | "--since"
+                | "--until"
+                | "--tz"
+                | "--end"
+                | "--format"
+        );
+        if !takes_value {
+            return Err(format!("unknown option `{}`", flag));
+        }
+        let value = match rest.get(i + 1) {
+            Some(v) if !v.starts_with("--") => v.as_str(),
+            _ => return Err(format!("`{}` requires a value", flag)),
+        };
+        match flag {
+            "--format" => {
+                json = match value {
+                    "json" => true,
+                    "table" => false,
+                    other => return Err(format!("`--format` must be `table` or `json`, got `{}`", other)),
+                }
+            }
+            "--repo" => set_pull_provider(&mut provider, PullProvider::GitHub, value)?,
+            "--gitlab" => set_pull_provider(&mut provider, PullProvider::GitLab, value)?,
+            "--bitbucket" => set_pull_provider(&mut provider, PullProvider::Bitbucket, value)?,
+            "--circleci" => set_pull_provider(&mut provider, PullProvider::CircleCi, value)?,
+            "--path" => path = PathBuf::from(value),
+            "--out" | "--out-file" => out_csv = PathBuf::from(value),
+            "--max-runs" => {
+                max_runs = value
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n >= 1)
+                    .ok_or_else(|| {
+                        format!("`--max-runs` must be a positive integer, got `{}`", value)
+                    })?;
+            }
+            "--end" => window_end = Some(value.to_string()),
+            _ => {
+                window.set(flag, value);
+            }
+        }
+        i += 2;
+    }
+
+    let (provider, slug) = provider.ok_or_else(|| {
+        "choose one provider: --repo, --gitlab, --bitbucket, or --circleci".to_string()
+    })?;
+    // Validate the window here so a bad --days/--date/--tz is a usage error (exit 2).
+    window.resolve(0).map_err(|e| format!("invalid window: {}", e))?;
+    Ok(PullArgs {
+        provider,
+        slug,
+        path,
+        out_csv,
+        max_runs,
+        window,
+        window_end,
+        public_oss,
+        json,
+    })
+}
+
+fn set_pull_provider(
+    slot: &mut Option<(PullProvider, String)>,
+    provider: PullProvider,
+    slug: &str,
+) -> Result<(), String> {
+    if slot.is_some() {
+        return Err(
+            "choose only one provider: --repo, --gitlab, --bitbucket, or --circleci".to_string(),
+        );
+    }
+    let parts: Vec<&str> = slug.split('/').collect();
+    if parts.len() < 2 || parts.iter().any(|p| p.trim().is_empty()) {
+        return Err(format!(
+            "`{}` expects <owner/repo>, got `{}`",
+            provider.flag(),
+            slug
+        ));
+    }
+    *slot = Some((provider, slug.to_string()));
+    Ok(())
+}
+
+/// Runs `minici telemetry pull` end to end and returns the process exit code.
+/// Usage errors go to stderr with exit 2; fetch failures go to stderr with exit 1.
+pub fn run_telemetry_pull(rest: &[String]) -> i32 {
+    let args = match parse_telemetry_pull_args(rest) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("error: {}\n{}", e, TELEMETRY_PULL_USAGE);
+            return PULL_EXIT_USAGE;
+        }
+    };
+    let outcome = execute_telemetry_pull(&args);
+    match &outcome {
+        Ok(msg) => println!("{}", msg),
+        Err(e) => eprintln!("error: {}", e),
+    }
+    exit_code_for_pull(&outcome)
+}
+
+fn exit_code_for_pull(outcome: &Result<String, String>) -> i32 {
+    match outcome {
+        Ok(_) => PULL_EXIT_OK,
+        Err(_) => PULL_EXIT_FAILURE,
+    }
+}
+
+fn execute_telemetry_pull(args: &PullArgs) -> Result<String, String> {
+    let slug = args.slug.as_str();
+    let out = args.out_csv.as_path();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let win = args.window.resolve(now).map_err(|e| format!("invalid window: {}", e))?;
+    let result = match args.provider {
+        PullProvider::GitHub => sync_github_live_telemetry_range(slug, Some(&args.path), args.max_runs, &win)
+            .map(|snap| {
+                format!(
+                    "✅ Synced GitHub live telemetry for {} ({}d window, {} API calls, {} ETag 304 hits) -> .minici/telemetry.lock.json",
+                    snap.repo_slug, snap.window_days, snap.api_calls_used, snap.etag_304_hits
+                )
+            }),
+        PullProvider::GitLab => pull_gitlab_telemetry_csv(slug, win.days, args.window_end.as_deref(), args.public_oss, out)
+            // Zero records plus a partial reason means the API call failed; that is not a success.
+            .and_then(|p| if p.rows == 0 && !p.partial_reasons.is_empty() { Err(p.partial_reasons.join("; ")) } else { Ok(p) })
+            .map(|p| {
+                if args.json {
+                    return p.to_json();
+                }
+                let mut lines = vec![format!(
+                    "✅ Pulled {} GitLab CI job records via {} ({}) -> {}",
+                    p.rows, p.method, p.auth, out.display()
+                )];
+                lines.push(format!(
+                    "   list ${:.2}, effective ${:.2}{}",
+                    p.list_usd,
+                    p.effective_usd,
+                    if p.public_oss { format!(" (public OSS factor {} applied)", p.public_cost_factor) } else { String::new() }
+                ));
+                lines.extend(p.partial_reasons.iter().map(|r| format!("   PARTIAL: {}", r)));
+                lines.join("\n")
+            }),
+        PullProvider::Bitbucket => pull_bitbucket_telemetry_csv(slug, out)
+            .map(|n| format!("✅ Pulled {} Bitbucket Pipelines step records -> {}", n, out.display())),
+        PullProvider::CircleCi => pull_circleci_telemetry_csv(slug, &win.days.to_string(), out)
+            .map(|n| format!("✅ Pulled {} CircleCI v2 workflow insights -> {}", n, out.display())),
+    };
+    result.map_err(|cause| pull_failure_message(args.provider, slug, &cause))
+}
+
+fn pull_failure_message(provider: PullProvider, slug: &str, cause: &str) -> String {
+    format!(
+        "{} telemetry pull failed for `{}`: {}. Check the project path, your network, and that {} is set to a read-only token with access to it, then retry.",
+        provider.name(),
+        slug,
+        cause,
+        provider.token_hint()
+    )
+}
+
+#[cfg(test)]
+mod pull_cli_tests {
+    use super::*;
+
+    fn argv(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn out_file_and_out_are_equivalent() {
+        let a = parse_telemetry_pull_args(&argv(&[
+            "pull",
+            "--circleci",
+            "org/repo",
+            "--out-file",
+            "x.csv",
+        ]))
+        .unwrap();
+        let b =
+            parse_telemetry_pull_args(&argv(&["pull", "--circleci", "org/repo", "--out", "x.csv"]))
+                .unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.out_csv, PathBuf::from("x.csv"));
+        assert_eq!(a.provider, PullProvider::CircleCi);
+        assert_eq!(a.slug, "org/repo");
+    }
+
+    #[test]
+    fn defaults_when_optional_flags_absent() {
+        let a = parse_telemetry_pull_args(&argv(&["pull", "--gitlab", "group/proj"])).unwrap();
+        assert_eq!(a.provider, PullProvider::GitLab);
+        assert_eq!(a.out_csv, PathBuf::from(".minici/vendor_telemetry.csv"));
+        assert_eq!(a.window.resolve(0).unwrap().days, 30);
+        assert_eq!(a.max_runs, 300);
+        assert_eq!(a.path, PathBuf::from("."));
+        assert_eq!(a.window_end, None);
+    }
+
+    #[test]
+    fn every_provider_flag_is_accepted() {
+        for (flag, provider) in [
+            ("--repo", PullProvider::GitHub),
+            ("--gitlab", PullProvider::GitLab),
+            ("--bitbucket", PullProvider::Bitbucket),
+            ("--circleci", PullProvider::CircleCi),
+        ] {
+            let a = parse_telemetry_pull_args(&argv(&["pull", flag, "org/repo"])).unwrap();
+            assert_eq!(a.provider, provider, "{}", flag);
+        }
+    }
+
+    #[test]
+    fn numeric_and_window_flags_parse() {
+        let a = parse_telemetry_pull_args(&argv(&[
+            "pull",
+            "--repo",
+            "o/r",
+            "--days",
+            "7",
+            "--max-runs",
+            "50",
+            "--end",
+            "2026-11-01",
+            "--path",
+            "/tmp/x",
+        ]))
+        .unwrap();
+        assert_eq!(a.window.resolve(0).unwrap().days, 7);
+        assert_eq!(a.max_runs, 50);
+        assert_eq!(a.window_end.as_deref(), Some("2026-11-01"));
+        assert_eq!(a.path, PathBuf::from("/tmp/x"));
+        let b =
+            parse_telemetry_pull_args(&argv(&["pull", "--repo", "o/r", "--window-days", "365"]))
+                .unwrap();
+        assert_eq!(b.window.resolve(0).unwrap().days, 365);
+    }
+
+    #[test]
+    fn usage_errors_are_rejected() {
+        let cases: Vec<Vec<&str>> = vec![
+            vec![],
+            vec!["--circleci", "org/repo"],
+            vec!["pull"],
+            vec!["pull", "--circleci"],
+            vec!["pull", "--circleci", "--out-file", "x.csv"],
+            vec!["pull", "--circleci", "org/repo", "--out"],
+            vec!["pull", "--circleci", "org/repo", "--bogus"],
+            vec!["pull", "--circleci", "org"],
+            vec!["pull", "--circleci", "org/"],
+            vec!["pull", "--circleci", "org/repo", "--days", "0"],
+            vec!["pull", "--circleci", "org/repo", "--days", "366"],
+            vec!["pull", "--circleci", "org/repo", "--days", "abc"],
+            vec!["pull", "--circleci", "org/repo", "--max-runs", "0"],
+            vec!["pull", "--circleci", "org/repo", "--gitlab", "g/p"],
+            vec!["pull", "--circleci", "org/repo", "stray"],
+        ];
+        for case in cases {
+            assert!(
+                parse_telemetry_pull_args(&argv(&case)).is_err(),
+                "expected usage error for {:?}",
+                case
+            );
+        }
+    }
+
+    #[test]
+    fn usage_error_exits_2_and_fetch_failure_exits_1() {
+        assert_eq!(run_telemetry_pull(&argv(&["pull"])), PULL_EXIT_USAGE);
+        assert_eq!(
+            run_telemetry_pull(&argv(&["pull", "--out-file"])),
+            PULL_EXIT_USAGE
+        );
+        assert_eq!(
+            run_telemetry_pull(&argv(&["pull", "--bogus", "x"])),
+            PULL_EXIT_USAGE
+        );
+        assert_eq!(exit_code_for_pull(&Ok("✅ done".to_string())), PULL_EXIT_OK);
+        assert_eq!(
+            exit_code_for_pull(&Err("boom".to_string())),
+            PULL_EXIT_FAILURE
+        );
+    }
+
+    #[test]
+    fn failure_message_names_provider_and_token_and_never_shows_success() {
+        let msg = pull_failure_message(
+            PullProvider::CircleCi,
+            "org/repo",
+            "Failed to reach CircleCI v2 Insights API for gh/org/repo",
+        );
+        assert!(msg.starts_with("CircleCI telemetry pull failed"));
+        assert!(msg.contains("CIRCLECI_TOKEN"));
+        assert!(!msg.contains('✓') && !msg.contains('✅'));
+    }
+}
