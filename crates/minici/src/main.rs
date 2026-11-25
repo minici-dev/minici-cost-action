@@ -8,6 +8,7 @@
 pub mod assumptions;
 pub mod catalog;
 pub mod catalog_remote;
+pub mod curl_auth;
 pub mod ed25519;
 pub mod engine;
 pub mod jev;
@@ -21,6 +22,7 @@ pub mod trial;
 pub mod telemetry;
 pub mod window;
 
+use curl_auth::{Auth, Provider};
 use engine::{analyze_path, analyze_path_with_telemetry, compute_diff, BreakdownReport, UsageConfig};
 use renderer::{
     active_glyphs, generate_post_tool_use_launch_pack, render_breakdown_csv, render_breakdown_html,
@@ -621,8 +623,8 @@ fn resolve_target_to_dir_ext(raw_spec: &str, force_refresh: bool, quiet: bool) -
             .trim_end_matches('/')
             .to_string();
         let repo_meta_url = format!("{}/repos/{}", api_root, slug);
-        let mut meta_cmd = Command::new("curl");
-        meta_cmd.args([
+        let gh_auth = tok_opt.as_ref().map(|tok| Auth::bearer(Provider::GitHub, tok));
+        let gh_args = [
             "-fsSL",
             "--connect-timeout",
             "2",
@@ -632,11 +634,8 @@ fn resolve_target_to_dir_ext(raw_spec: &str, force_refresh: bool, quiet: bool) -
             "Accept: application/vnd.github+json",
             "-H",
             "User-Agent: minici-cli",
-        ]);
-        if let Some(ref tok) = tok_opt {
-            meta_cmd.arg("-H").arg(format!("Authorization: Bearer {}", tok));
-        }
-        if let Ok(mout) = meta_cmd.arg(&repo_meta_url).output() {
+        ];
+        if let Ok(mout) = curl_auth::request(&repo_meta_url, &gh_args, gh_auth.as_ref(), None) {
             if mout.status.success() {
                 let mbody = String::from_utf8_lossy(&mout.stdout);
                 if mbody.contains("\"private\":true") || mbody.contains("\"private\": true") {
@@ -646,22 +645,7 @@ fn resolve_target_to_dir_ext(raw_spec: &str, force_refresh: bool, quiet: bool) -
         }
 
         let api_url = format!("{}/repos/{}/contents/.github/workflows", api_root, slug);
-        let mut wf_cmd = Command::new("curl");
-        wf_cmd.args([
-            "-fsSL",
-            "--connect-timeout",
-            "2",
-            "-m",
-            "4",
-            "-H",
-            "Accept: application/vnd.github+json",
-            "-H",
-            "User-Agent: minici-cli",
-        ]);
-        if let Some(ref tok) = tok_opt {
-            wf_cmd.arg("-H").arg(format!("Authorization: Bearer {}", tok));
-        }
-        if let Ok(out) = wf_cmd.arg(&api_url).output() {
+        if let Ok(out) = curl_auth::request(&api_url, &gh_args, gh_auth.as_ref(), None) {
             if out.status.success() {
                 let body = String::from_utf8_lossy(&out.stdout);
                 let mut downloaded = 0usize;
@@ -674,13 +658,11 @@ fn resolve_target_to_dir_ext(raw_spec: &str, force_refresh: bool, quiet: bool) -
                                 let _ = fs::create_dir_all(&wf_dir);
                                 let fname = dl_url.rsplit('/').next().unwrap_or("ci.yml");
                                 let dest = wf_dir.join(fname);
-                                let mut dl_cmd = Command::new("curl");
-                                dl_cmd.args(["-fsSL", "--connect-timeout", "2", "-m", "4"]);
-                                if let Some(ref tok) = tok_opt {
-                                    dl_cmd.arg("-H").arg(format!("Authorization: Bearer {}", tok));
-                                }
-                                if let Ok(st) = dl_cmd.arg("-o").arg(&dest).arg(dl_url).status() {
-                                    if st.success() {
+                                // `download_url` lives on raw.githubusercontent.com, which the token must never reach.
+                                let dl_auth = gh_auth.as_ref().filter(|_| curl_auth::check_host(Provider::GitHub, dl_url).is_ok());
+                                let dest_s = dest.to_string_lossy();
+                                if let Ok(st) = curl_auth::request(dl_url, &["-fsSL", "--connect-timeout", "2", "-m", "4", "-o", &dest_s], dl_auth, None) {
+                                    if st.status.success() {
                                         downloaded += 1;
                                     }
                                 }
@@ -1678,15 +1660,16 @@ fn upsert_github_pr_comment(
         .unwrap_or_else(|_| "https://api.github.com".to_string())
         .trim_end_matches('/')
         .to_string();
-    let auth_header = format!("Authorization: Bearer {}", token.trim());
+    let auth = Auth::bearer(Provider::GitHub, &token);
     let list_url = format!(
         "{}/repos/{}/issues/{}/comments?per_page=100",
         api_base, repo_slug, pr_number
     );
     let mut existing_comment_id: Option<u64> = None;
     if behavior != "new" {
-        if let Ok(out) = Command::new("curl")
-            .args([
+        if let Ok(out) = curl_auth::request(
+            &list_url,
+            &[
                 "-fsSL",
                 "--connect-timeout",
                 "4",
@@ -1696,12 +1679,10 @@ fn upsert_github_pr_comment(
                 "Accept: application/vnd.github+json",
                 "-H",
                 "User-Agent: minici-cli/0.9.1",
-                "-H",
-                &auth_header,
-                &list_url,
-            ])
-            .output()
-        {
+            ],
+            Some(&auth),
+            None,
+        ) {
             if out.status.success() {
                 let raw = String::from_utf8_lossy(&out.stdout);
                 existing_comment_id = find_sticky_comment_id_in_github_json(&raw);
@@ -1710,10 +1691,6 @@ fn upsert_github_pr_comment(
     }
 
     let payload = format!("{{\"body\":\"{}\"}}", engine::json_escape(body_markdown));
-    let tmp_payload = env::temp_dir().join(format!("minici_gh_comment_{}.json", std::process::id()));
-    let _ = fs::write(&tmp_payload, &payload);
-    let data_arg = format!("@{}", tmp_payload.display());
-
     let (method, target_url) = if let Some(cid) = existing_comment_id {
         (
             "PATCH",
@@ -1732,8 +1709,9 @@ fn upsert_github_pr_comment(
         )
     };
 
-    let res = Command::new("curl")
-        .args([
+    let res = curl_auth::request(
+        &target_url,
+        &[
             "-fsSL",
             "--connect-timeout",
             "4",
@@ -1747,14 +1725,10 @@ fn upsert_github_pr_comment(
             "Content-Type: application/json",
             "-H",
             "User-Agent: minici-cli/0.9.1",
-            "-H",
-            &auth_header,
-            "--data-binary",
-            &data_arg,
-            &target_url,
-        ])
-        .output();
-    let _ = fs::remove_file(&tmp_payload);
+        ],
+        Some(&auth),
+        Some(&payload),
+    );
 
     match res {
         Ok(o) if o.status.success() => Ok(format!(
@@ -1792,26 +1766,19 @@ fn upsert_gitlab_mr_note(
     } else {
         url_encode_project_slug(project_id_or_slug)
     };
-    let auth_header = format!("{}: {}", hdr_name, hdr_val);
+    let auth = Auth::named(Provider::GitLab, hdr_name, &hdr_val);
     let list_url = format!(
         "{}/projects/{}/merge_requests/{}/notes?per_page=100",
         api_base, proj_enc, mr_iid
     );
     let mut existing_note_id: Option<u64> = None;
     if behavior != "new" {
-        if let Ok(out) = Command::new("curl")
-            .args([
-                "-fsSL",
-                "--connect-timeout",
-                "4",
-                "-m",
-                "10",
-                "-H",
-                &auth_header,
-                &list_url,
-            ])
-            .output()
-        {
+        if let Ok(out) = curl_auth::request(
+            &list_url,
+            &["-fsSL", "--connect-timeout", "4", "-m", "10"],
+            Some(&auth),
+            None,
+        ) {
             if out.status.success() {
                 let raw = String::from_utf8_lossy(&out.stdout);
                 existing_note_id = find_sticky_comment_id_in_github_json(&raw);
@@ -1820,9 +1787,6 @@ fn upsert_gitlab_mr_note(
     }
 
     let payload = format!("{{\"body\":\"{}\"}}", engine::json_escape(body_markdown));
-    let tmp_payload = env::temp_dir().join(format!("minici_gl_note_{}.json", std::process::id()));
-    let _ = fs::write(&tmp_payload, &payload);
-    let data_arg = format!("@{}", tmp_payload.display());
     let (method, target_url) = if let Some(nid) = existing_note_id {
         (
             "PUT",
@@ -1841,25 +1805,12 @@ fn upsert_gitlab_mr_note(
         )
     };
 
-    let res = Command::new("curl")
-        .args([
-            "-fsSL",
-            "--connect-timeout",
-            "4",
-            "-m",
-            "12",
-            "-X",
-            method,
-            "-H",
-            "Content-Type: application/json",
-            "-H",
-            &auth_header,
-            "--data-binary",
-            &data_arg,
-            &target_url,
-        ])
-        .output();
-    let _ = fs::remove_file(&tmp_payload);
+    let res = curl_auth::request(
+        &target_url,
+        &["-fsSL", "--connect-timeout", "4", "-m", "12", "-X", method, "-H", "Content-Type: application/json"],
+        Some(&auth),
+        Some(&payload),
+    );
     match res {
         Ok(o) if o.status.success() => Ok(format!(
             "{} sticky GitLab MR note on {}!{}",
@@ -1907,26 +1858,19 @@ fn upsert_bitbucket_pr_comment(
         .unwrap_or_else(|_| "https://api.bitbucket.org/2.0".to_string())
         .trim_end_matches('/')
         .to_string();
-    let auth_header = format!("Authorization: Bearer {}", token.trim());
+    let auth = Auth::bearer(Provider::Bitbucket, &token);
     let list_url = format!(
         "{}/repositories/{}/pullrequests/{}/comments?pagelen=100",
         api_base, repo_slug, pr_id
     );
     let mut existing_cid: Option<u64> = None;
     if behavior != "new" {
-        if let Ok(out) = Command::new("curl")
-            .args([
-                "-fsSL",
-                "--connect-timeout",
-                "4",
-                "-m",
-                "10",
-                "-H",
-                &auth_header,
-                &list_url,
-            ])
-            .output()
-        {
+        if let Ok(out) = curl_auth::request(
+            &list_url,
+            &["-fsSL", "--connect-timeout", "4", "-m", "10"],
+            Some(&auth),
+            None,
+        ) {
             if out.status.success() {
                 let raw = String::from_utf8_lossy(&out.stdout);
                 existing_cid = find_sticky_comment_id_in_bitbucket_json(&raw);
@@ -1955,28 +1899,12 @@ fn upsert_bitbucket_pr_comment(
         "{{\"content\":{{\"raw\":\"{}\"}}}}",
         engine::json_escape(body_markdown)
     );
-    let tmp_payload = env::temp_dir().join(format!("minici_bb_comment_{}.json", std::process::id()));
-    let _ = fs::write(&tmp_payload, &payload);
-    let data_arg = format!("@{}", tmp_payload.display());
-    let res = Command::new("curl")
-        .args([
-            "-fsSL",
-            "--connect-timeout",
-            "4",
-            "-m",
-            "12",
-            "-X",
-            method,
-            "-H",
-            "Content-Type: application/json",
-            "-H",
-            &auth_header,
-            "--data-binary",
-            &data_arg,
-            &target_url,
-        ])
-        .output();
-    let _ = fs::remove_file(&tmp_payload);
+    let res = curl_auth::request(
+        &target_url,
+        &["-fsSL", "--connect-timeout", "4", "-m", "12", "-X", method, "-H", "Content-Type: application/json"],
+        Some(&auth),
+        Some(&payload),
+    );
     match res {
         Ok(o) if o.status.success() => Ok(format!(
             "{} sticky Bitbucket PR comment on {}#{}",
@@ -2156,14 +2084,15 @@ fn post_inline_github_pr_review_if_applicable(
         .unwrap_or_else(|_| "https://api.github.com".to_string())
         .trim_end_matches('/')
         .to_string();
-    let auth_header = format!("Authorization: Bearer {}", token.trim());
+    let auth = Auth::bearer(Provider::GitHub, &token);
     let reviews_url = format!(
         "{}/repos/{}/pulls/{}/reviews",
         api_base, repo_slug, pr_number
     );
     if !head_sha.is_empty() {
-        if let Ok(existing) = Command::new("curl")
-            .args([
+        if let Ok(existing) = curl_auth::request(
+            &format!("{}?per_page=50", reviews_url),
+            &[
                 "-fsSL",
                 "--connect-timeout",
                 "4",
@@ -2173,12 +2102,10 @@ fn post_inline_github_pr_review_if_applicable(
                 "Accept: application/vnd.github+json",
                 "-H",
                 "User-Agent: minici-cli/0.9.1",
-                "-H",
-                &auth_header,
-                &format!("{}?per_page=50", reviews_url),
-            ])
-            .output()
-        {
+            ],
+            Some(&auth),
+            None,
+        ) {
             let raw = String::from_utf8_lossy(&existing.stdout);
             if raw.contains("minici-inline-review") && raw.contains(&head_sha) {
                 return;
@@ -2186,11 +2113,9 @@ fn post_inline_github_pr_review_if_applicable(
         }
     }
 
-    let tmp_rev = env::temp_dir().join(format!("minici_gh_review_{}.json", std::process::id()));
-    let _ = fs::write(&tmp_rev, &review_json);
-    let data_arg = format!("@{}", tmp_rev.display());
-    let _ = Command::new("curl")
-        .args([
+    let _ = curl_auth::request(
+        &reviews_url,
+        &[
             "-fsSL",
             "--connect-timeout",
             "4",
@@ -2204,14 +2129,10 @@ fn post_inline_github_pr_review_if_applicable(
             "Content-Type: application/json",
             "-H",
             "User-Agent: minici-cli/0.9.1",
-            "-H",
-            &auth_header,
-            "--data-binary",
-            &data_arg,
-            &reviews_url,
-        ])
-        .output();
-    let _ = fs::remove_file(&tmp_rev);
+        ],
+        Some(&auth),
+        Some(&review_json),
+    );
 }
 
 fn extract_pr_number_from_event_json(raw: &str) -> Option<u64> {
@@ -3451,26 +3372,13 @@ fn main() {
                 };
                 if let Some(ref url) = resolved_webhook {
                     if !url.trim().is_empty() {
-                        let tmp_sl = env::temp_dir().join(format!("minici_slack_{}.json", std::process::id()));
-                        let _ = fs::write(&tmp_sl, &output);
-                        let data_arg = format!("@{}", tmp_sl.display());
-                        let _ = Command::new("curl")
-                            .args([
-                                "-sSL",
-                                "--connect-timeout",
-                                "4",
-                                "-m",
-                                "10",
-                                "-X",
-                                "POST",
-                                "-H",
-                                "Content-Type: application/json",
-                                "--data-binary",
-                                &data_arg,
-                                url.trim(),
-                            ])
-                            .status();
-                        let _ = fs::remove_file(&tmp_sl);
+                        // The webhook URL is itself a secret, so it goes to curl on stdin with the body.
+                        let _ = curl_auth::request(
+                            url.trim(),
+                            &["-sSL", "--connect-timeout", "4", "-m", "10", "-X", "POST", "-H", "Content-Type: application/json"],
+                            None,
+                            Some(&output),
+                        );
                     }
                 }
             } else if post_live {
@@ -4028,12 +3936,13 @@ fn main() {
                     let etag_path = catalog::overrides_file_path().with_extension("etag");
                     let prev_etag = fs::read_to_string(&etag_path).unwrap_or_default();
                     let hdr_tmp = env::temp_dir().join(format!("minici_rates_hdr_{}.txt", std::process::id()));
-                    let mut curl_cmd = Command::new("curl");
-                    curl_cmd.args(["-sSL", "--connect-timeout", "3", "-m", "6", "-D"]).arg(&hdr_tmp);
+                    let hdr_tmp_s = hdr_tmp.to_string_lossy();
+                    let etag_hdr = format!("If-None-Match: {}", prev_etag.trim());
+                    let mut curl_args = vec!["-sSL", "--connect-timeout", "3", "-m", "6", "-D", &hdr_tmp_s];
                     if !prev_etag.trim().is_empty() {
-                        curl_cmd.arg("-H").arg(format!("If-None-Match: {}", prev_etag.trim()));
+                        curl_args.extend(["-H", &etag_hdr]);
                     }
-                    if let Ok(out) = curl_cmd.arg(feed_url).output() {
+                    if let Ok(out) = curl_auth::request(feed_url, &curl_args, None, None) {
                         let hdrs = fs::read_to_string(&hdr_tmp).unwrap_or_default();
                         let _ = fs::remove_file(&hdr_tmp);
                         let (final_code, final_hdr_block, _) =
@@ -4431,12 +4340,9 @@ fn main() {
                 }
             }
 
-            let auth_hdr = format!("Authorization: Bearer {}", k.trim());
+            let auth = Auth::bearer(Provider::MiniciCloud, &k);
             let me_url = format!("{}/v1/cloud/me", api_url);
-            if let Ok(out) = Command::new("curl")
-                .args(["-fsSL", "--connect-timeout", "4", "-m", "10", "-H", &auth_hdr, &me_url])
-                .output()
-            {
+            if let Ok(out) = curl_auth::request(&me_url, &["-fsSL", "--connect-timeout", "4", "-m", "10"], Some(&auth), None) {
                 if out.status.success() {
                     let raw = String::from_utf8_lossy(&out.stdout);
                     let plan = extract_json_str(&raw, "plan").unwrap_or_else(|| "starter".to_string());
@@ -4524,30 +4430,14 @@ fn main() {
                 compact_js,
                 engine::json_escape(&html)
             );
-            let tmp_p = env::temp_dir().join(format!("minici_share_{}.json", std::process::id()));
-            let _ = fs::write(&tmp_p, &payload);
-            let data_arg = format!("@{}", tmp_p.display());
-            let auth_hdr = format!("Authorization: Bearer {}", cloud_key.trim());
+            let auth = Auth::bearer(Provider::MiniciCloud, &cloud_key);
             let endpoint = format!("{}/v1/cloud/share", api_url);
-            let out = Command::new("curl")
-                .args([
-                    "-fsSL",
-                    "--connect-timeout",
-                    "5",
-                    "-m",
-                    "15",
-                    "-X",
-                    "POST",
-                    "-H",
-                    "Content-Type: application/json",
-                    "-H",
-                    &auth_hdr,
-                    "--data-binary",
-                    &data_arg,
-                    &endpoint,
-                ])
-                .output();
-            let _ = fs::remove_file(&tmp_p);
+            let out = curl_auth::request(
+                &endpoint,
+                &["-fsSL", "--connect-timeout", "5", "-m", "15", "-X", "POST", "-H", "Content-Type: application/json"],
+                Some(&auth),
+                Some(&payload),
+            );
 
             match out {
                 Ok(o) if o.status.success() => {
@@ -4660,30 +4550,14 @@ fn main() {
                 report.cost_components.spend_anomaly_alert_active,
                 pr_delta_usd
             );
-            let tmp_p = env::temp_dir().join(format!("minici_ingest_{}.json", std::process::id()));
-            let _ = fs::write(&tmp_p, &payload);
-            let data_arg = format!("@{}", tmp_p.display());
-            let auth_hdr = format!("Authorization: Bearer {}", cloud_key.trim());
+            let auth = Auth::bearer(Provider::MiniciCloud, &cloud_key);
             let endpoint = format!("{}/v1/cloud/ingest", api_url);
-            let out = Command::new("curl")
-                .args([
-                    "-fsSL",
-                    "--connect-timeout",
-                    "5",
-                    "-m",
-                    "12",
-                    "-X",
-                    "POST",
-                    "-H",
-                    "Content-Type: application/json",
-                    "-H",
-                    &auth_hdr,
-                    "--data-binary",
-                    &data_arg,
-                    &endpoint,
-                ])
-                .output();
-            let _ = fs::remove_file(&tmp_p);
+            let out = curl_auth::request(
+                &endpoint,
+                &["-fsSL", "--connect-timeout", "5", "-m", "12", "-X", "POST", "-H", "Content-Type: application/json"],
+                Some(&auth),
+                Some(&payload),
+            );
 
             if let Ok(o) = out {
                 if o.status.success() {
