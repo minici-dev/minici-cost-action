@@ -1,0 +1,342 @@
+[
+  {
+    "id": 18322892695,
+    "status": "success",
+    "stage": "test",
+    "name": "macos-autotools-test",
+    "created_at": "2026-11-24T13:54:40.100Z",
+    "started_at": "2026-11-24T14:10:29.121Z",
+    "finished_at": "2026-11-24T14:18:28.506Z",
+    "duration": 479.385023,
+    "queued_duration": 0.330659,
+    "pipeline": {
+      "id": 3108870885,
+      "project_id": 4207231,
+      "ref": "smattr/forum-3408d",
+      "status": "success"
+    },
+    "runner": {
+      "id": 22075880,
+      "description": "blue-1.saas-macos-medium-m1.runners-manager.gitlab.com/default",
+      "runner_type": "instance_type"
+    }
+  },
+  {
+    "id": 18322892661,
+    "status": "success",
+    "stage": "build",
+    "name": "macos-autotools-build",
+    "created_at": "2026-11-24T13:54:40.100Z",
+    "started_at": "2026-11-24T13:58:20.608Z",
+    "finished_at": "2026-11-24T14:10:26.851Z",
+    "duration": 726.243248,
+    "queued_duration": 0.693233,
+    "pipeline": {
+      "id": 3108870885,
+      "project_id": 4207231,
+      "ref": "smattr/forum-3408d",
+      "status": "success"
+    },
+    "runner": {
+      "id": 22075880,
+      "description": "blue-1.saas-macos-medium-m1.runners-manager.gitlab.com/default",
+      "runner_type": "instance_type"
+    }
+  },
+  {
+    "id": 18322892705,
+    "status": "success",
+    "stage": "test",
+    "name": "macos-cmake-test",
+    "created_at": "2026-11-24T13:54:40.100Z",
+    "started_at": "2026-11-24T14:02:21.062Z",
+    "finished_at": "2026-11-24T14:12:03.830Z",
+    "duration": 582.7677,
+    "queued_duration": 0.489415,
+    "pipeline": {
+      "id": 3108870885,
+      "project_id": 4207231,
+      "ref": "smattr/forum-3408d",
+      "status": "success"
+    },
+    "runner": {
+      "id": 22075882,
+      "description": "blue-2.saas-macos-medium-m1.runners-manager.gitlab.com/default",
+      "runner_type": "instance_type"
+    }
+  },
+  {
+    "id": 18322892676,
+    "status": "success",
+    "stage": "build",
+    "name": "macos-cmake-static-build",
+    "created_at": "2026-11-24T13:54:40.100Z",
+    "started_at": "2026-11-24T13:54:42.491Z",
+    "finished_at": "2026-11-24T14:01:40.514Z",
+    "duration": 418.023072,
+    "queued_duration": 1.140594,
+    "pipeline": {
+      "id": 3108870885,
+      "project_id": 4207231,
+      "ref": "smattr/forum-3408d",
+      "status": "success"
+    },
+    "runner": {
+      "id": 22075882,
+      "description": "blue-2.saas-macos-medium-m1.runners-manager.gitlab.com/default",
+      "runner_type": "instance_type"
+    }
+  },
+  {
+    "id": 18322892711,
+    "status": "success",
+    "stage": "test",
+    "name": "lint_markdown",
+    "created_at": "2026-11-24T13:54:40.100Z",
+    "started_at": "2026-11-24T13:54:42.416Z",
+    "finished_at": "2026-11-24T13:55:25.923Z",
+    "duration": 43.507189,
+    "queued_duration": 0.153872,
+    "pipeline": {
+      "id": 3108870885,
+      "project_id": 4207231,
+      "ref": "smattr/forum-3408d",
+      "status": "success"
+    },
+    "runner": {
+      "id": 54907241,
+      "description": "k8s.saas-linux-small-amd64.runners-manager.gitlab.com/default ",
+      "runner_type": "instance_type"
+    }
+  },
+  {
+    "id": 18322892710,
+    "status": "success",
+    "stage": "test",
+    "name": "lint_python",
+    "created_at": "2026-11-24T13:54:40.100Z",
+    "started_at": "2026-11-24T14:03:24.583Z",
+    "finished_at": "2026-11-24T14:04:33.740Z",
+    "duration": 69.15621,
+    "queued_duration": 0.135149,
+    "pipeline": {
+      "id": 3108870885,
+      "project_id": 4207231,
+      "ref": "smattr/forum-3408d",
+      "status": "success"
+    },
+    "runner": {
+      "id": 54907241,
+      "description": "k8s.saas-linux-small-amd64.runners-manager.gitlab.com/default ",
+      "runner_type": "instance_type"
+    }
+  },
+  {
+    "id": 18322892684,
+    "status": "success",
+    "stage": "build",
+    "name": "windows-cygwin-cmake-build",
+    "created_at": "2026-11-24T13:54:40.100Z",
+    "started_at": "2026-11-24T13:54:44.626Z",
+    "finished_at": "2026-11-24T14:22:48.500Z",
+    "duration": 1683.874042,
+    "queued_duration": 2.750485,
+    "pipeline": {
+      "id": 3108870885,
+      "project_id": 4207231,
+      "ref": "smattr/forum-3408d",
+      "status": "success"
+    },
+    "runner": {
+      "id": 55554958,
+      "description": "k8s.saas-windows-medium-amd64.runners-manager.gitlab.com",
+      "runner_type": "instance_type"
+    }
+  },
+  {
+    "id": 18322892683,
+    "status": "success",
+    "stage": "build",
+    "name": "windows-cmake-x64-debug-static-build",
+    "created_at": "2026-11-24T13:54:40.100Z",
+    "started_at": "2026-11-24T13:54:44.325Z",
+    "finished_at": "2026-11-24T14:24:05.567Z",
+    "duration": 1761.242836,
+    "queued_duration": 2.5127,
+    "pipeline": {
+      "id": 3108870885,
+      "project_id": 4207231,
+      "ref": "smattr/forum-3408d",
+      "status": "success"
+    },
+    "runner": {
+      "id": 55554958,
+      "description": "k8s.saas-windows-medium-amd64.runners-manager.gitlab.com",
+      "runner_type": "instance_type"
+    }
+  },
+  {
+    "id": 18329657502,
+    "status": "success",
+    "stage": "test",
+    "name": "component:zoekt:test",
+    "created_at": "2026-11-24T16:42:03.457Z",
+    "started_at": "2026-11-24T16:42:06.839Z",
+    "finished_at": "2026-11-24T16:49:27.923Z",
+    "duration": 441.083817,
+    "queued_duration": 0.136417,
+    "pipeline": {
+      "id": 3109698592,
+      "project_id": 74823,
+      "ref": "refs/merge-requests/6350/merge",
+      "status": "failed"
+    },
+    "runner": {
+      "id": 55314154,
+      "description": "k8s.saas-linux-large-amd64.runners-manager.gitlab.com/default",
+      "runner_type": "instance_type"
+    }
+  },
+  {
+    "id": 18329657501,
+    "status": "success",
+    "stage": "test",
+    "name": "component:webpack:test",
+    "created_at": "2026-11-24T16:42:03.457Z",
+    "started_at": "2026-11-24T16:42:06.770Z",
+    "finished_at": "2026-11-24T16:51:56.347Z",
+    "duration": 589.577154,
+    "queued_duration": 0.136956,
+    "pipeline": {
+      "id": 3109698592,
+      "project_id": 74823,
+      "ref": "refs/merge-requests/6350/merge",
+      "status": "failed"
+    },
+    "runner": {
+      "id": 55314154,
+      "description": "k8s.saas-linux-large-amd64.runners-manager.gitlab.com/default",
+      "runner_type": "instance_type"
+    }
+  },
+  {
+    "id": 18329657500,
+    "status": "success",
+    "stage": "test",
+    "name": "component:vite:test",
+    "created_at": "2026-11-24T16:42:03.457Z",
+    "started_at": "2026-11-24T16:42:06.746Z",
+    "finished_at": "2026-11-24T16:50:18.560Z",
+    "duration": 491.813618,
+    "queued_duration": 0.18437,
+    "pipeline": {
+      "id": 3109698592,
+      "project_id": 74823,
+      "ref": "refs/merge-requests/6350/merge",
+      "status": "failed"
+    },
+    "runner": {
+      "id": 55314154,
+      "description": "k8s.saas-linux-large-amd64.runners-manager.gitlab.com/default",
+      "runner_type": "instance_type"
+    }
+  },
+  {
+    "id": 18329448316,
+    "status": "manual",
+    "stage": "novel",
+    "name": "update:macos",
+    "created_at": "2026-11-24T16:37:31.434Z",
+    "started_at": null,
+    "finished_at": null,
+    "duration": null,
+    "queued_duration": null,
+    "pipeline": {
+      "id": 3109675870,
+      "project_id": 74823,
+      "ref": "refs/merge-requests/6353/train",
+      "status": "running"
+    },
+    "runner": null
+  },
+  {
+    "id": 18329448315,
+    "status": "manual",
+    "stage": "novel",
+    "name": "novel:macos",
+    "created_at": "2026-11-24T16:37:31.434Z",
+    "started_at": null,
+    "finished_at": null,
+    "duration": null,
+    "queued_duration": null,
+    "pipeline": {
+      "id": 3109675870,
+      "project_id": 74823,
+      "ref": "refs/merge-requests/6353/train",
+      "status": "running"
+    },
+    "runner": null
+  },
+  {
+    "id": 18327369122,
+    "status": "failed",
+    "stage": "test",
+    "name": "test:windows:x86-64:msvc-14.29:default:affected",
+    "created_at": "2026-11-24T15:44:52.164Z",
+    "started_at": "2026-11-24T16:41:30.380Z",
+    "finished_at": "2026-11-24T16:46:21.356Z",
+    "duration": 290.975205,
+    "queued_duration": 0.084039,
+    "pipeline": {
+      "id": 3109422673,
+      "project_id": 15462818,
+      "ref": "refs/merge-requests/2265/head",
+      "status": "running"
+    },
+    "runner": {
+      "id": 49660823,
+      "description": "Windows 2nd Runner",
+      "runner_type": "group_type"
+    }
+  },
+  {
+    "id": 18327369119,
+    "status": "skipped",
+    "stage": "test",
+    "name": "test:linux:aarch64:gcc-10:default:affected",
+    "created_at": "2026-11-24T15:44:52.164Z",
+    "started_at": null,
+    "finished_at": null,
+    "duration": null,
+    "queued_duration": null,
+    "pipeline": {
+      "id": 3109422673,
+      "project_id": 15462818,
+      "ref": "refs/merge-requests/2265/head",
+      "status": "running"
+    },
+    "runner": null
+  },
+  {
+    "id": 18327369121,
+    "status": "success",
+    "stage": "test",
+    "name": "test:windows:x86-64:cuda-13.0:msvc-14.29",
+    "created_at": "2026-11-24T15:44:52.164Z",
+    "started_at": "2026-11-24T16:37:22.484Z",
+    "finished_at": "2026-11-24T16:39:08.347Z",
+    "duration": 105.862571,
+    "queued_duration": 0.159987,
+    "pipeline": {
+      "id": 3109422673,
+      "project_id": 15462818,
+      "ref": "refs/merge-requests/2265/head",
+      "status": "running"
+    },
+    "runner": {
+      "id": 11324753,
+      "description": "eigen-windows-testing-001.gcloud",
+      "runner_type": "group_type"
+    }
+  }
+]
