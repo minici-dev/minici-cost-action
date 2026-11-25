@@ -14,11 +14,15 @@ Run these by hand after deploying the Worker. Local checks are in `tests/test_wo
 | Env var (names only) | Where it lives | Required for |
 |---|---|---|
 | `SLACK_SIGNING_SECRET` | Slack app → Basic Information → App Credentials → Signing Secret | Steps 1–3 |
-| `SLACK_BOT_TOKEN` | Slack app → OAuth & Permissions → Bot User OAuth Token (`xoxb-…`) | Step 4 (`@minici` threaded reply) |
+| `SLACK_CLIENT_ID` | Slack app → Basic Information → App Credentials → Client ID | "Add to Slack" (`/slack/install`) |
+| `SLACK_CLIENT_SECRET` | Slack app → Basic Information → App Credentials → Client Secret | "Add to Slack" code exchange |
 | `SLACK_WEBHOOK_URL` | Slack app → Incoming Webhooks → Webhook URL for `#minici-test` (optional) | Step 7 threshold alerts |
 | `GITHUB_WEBHOOK_SECRET` | GitHub App settings → Webhook → Secret | Steps 5–9 |
-| `GITHUB_APP_TOKEN` | Installation access token minted from the App's private key (short-lived, about 1 hour) | Step 7 (PR comments) |
-| `GITHUB_TOKEN` | Optional fallback PAT; only used if `GITHUB_APP_TOKEN` is unset | Fallback only |
+| `GITHUB_APP_ID` | GitHub App settings → About → App ID | Installation tokens (JWT `iss`) |
+| `GITHUB_APP_PRIVATE_KEY` | GitHub App settings → Private keys → Generate (the `.pem` contents) | Installation tokens (RS256 JWT) |
+| `GITHUB_TOKEN` | Optional fallback PAT; used only for report reads, and as a comment token only for deliveries with no `installation.id` | Fallback only |
+| `GITHUB_APP_TOKEN` | Legacy static token. Used only for webhook deliveries that carry no `installation.id`. Not needed once `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` are set | Legacy fallback only |
+| `SLACK_BOT_TOKEN` | Not read by the Worker any more. Each workspace's bot token is stored in D1 by "Add to Slack" | Not needed |
 | `LINEAR_WEBHOOK_SECRET` | Linear → Settings → API → Webhooks → signing secret (not on the Slack or GitHub pages) | `/webhooks/linear` |
 | `LINEAR_API_KEY` | Linear → Settings → API (personal or OAuth token) | Linear comment replies |
 | `POLAR_WEBHOOK_SECRET` | Polar dashboard → Webhooks (not on the Slack or GitHub pages) | `/v1/webhook/polar` |
@@ -30,10 +34,12 @@ Set a secret (run from the repo root; `wrangler` prompts for the value, so it st
 
 ```sh
 npx wrangler secret put SLACK_SIGNING_SECRET
-npx wrangler secret put SLACK_BOT_TOKEN
+npx wrangler secret put SLACK_CLIENT_ID
+npx wrangler secret put SLACK_CLIENT_SECRET
 npx wrangler secret put SLACK_WEBHOOK_URL
 npx wrangler secret put GITHUB_WEBHOOK_SECRET
-npx wrangler secret put GITHUB_APP_TOKEN
+npx wrangler secret put GITHUB_APP_ID
+npx wrangler secret put GITHUB_APP_PRIVATE_KEY
 npx wrangler secret put LINEAR_WEBHOOK_SECRET
 npx wrangler secret put LINEAR_API_KEY
 npx wrangler secret put POLAR_WEBHOOK_SECRET
@@ -47,7 +53,44 @@ Check the Worker has the secrets set. This prints names only:
 npx wrangler secret list
 ```
 
-Expected: a JSON array that contains `SLACK_SIGNING_SECRET`, `GITHUB_WEBHOOK_SECRET`, and `GITHUB_APP_TOKEN` (and `SLACK_BOT_TOKEN` if you run step 4). Missing `GITHUB_WEBHOOK_SECRET` now returns HTTP 401 for every GitHub delivery (fail-closed), so set it before step 5.
+Expected: a JSON array that contains `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_ID`, and `GITHUB_APP_PRIVATE_KEY`. Missing `GITHUB_WEBHOOK_SECRET` returns HTTP 401 for every GitHub delivery (fail-closed), so set it before step 5.
+
+## 0a. App settings the owner enters
+
+Enter these exactly. Every URL is on `https://minici.dev`. Replace nothing else.
+
+**GitHub App:** `github.com/organizations/<org>/settings/apps` → New GitHub App (or Edit an existing one)
+
+| Field | Value |
+|---|---|
+| GitHub App name | `MiniCI Cost Bot`. GitHub derives the slug `minici-cost-bot`. If GitHub gives a different slug, change the "Install GitHub App" href in `web/setup-github-app.html` to match. |
+| Homepage URL | `https://minici.dev` |
+| Callback URL | leave empty (no user-to-server OAuth) |
+| Setup URL | leave empty |
+| Webhook → Active | on |
+| Webhook URL | `https://minici.dev/webhooks/github` |
+| Webhook secret | the value you set as `GITHUB_WEBHOOK_SECRET` |
+| Repository permissions | **Actions: Read-only**, **Metadata: Read-only** (GitHub sets this), **Pull requests: Read and write**. Everything else: No access. |
+| Account / organization permissions | none |
+| Subscribe to events | **Installation**, **Installation repositories**, **Issue comment**, **Pull request** |
+| Where can this GitHub App be installed? | **Any account** (choose "Only on this account" to keep it private to your org) |
+
+Then generate a private key (`.pem`). Put the App ID in `GITHUB_APP_ID` and the full PEM text in `GITHUB_APP_PRIVATE_KEY`. Both PKCS#1 (`BEGIN RSA PRIVATE KEY`, which GitHub downloads) and PKCS#8 are accepted.
+
+**Slack app:** `api.slack.com/apps` → your MiniCI app
+
+| Page / field | Value |
+|---|---|
+| Basic Information → App Credentials | Signing Secret → `SLACK_SIGNING_SECRET`; Client ID → `SLACK_CLIENT_ID`; Client Secret → `SLACK_CLIENT_SECRET` |
+| OAuth & Permissions → Redirect URLs | `https://minici.dev/slack/oauth/callback` |
+| OAuth & Permissions → Bot Token Scopes | `chat:write`, `commands`. Add `incoming-webhook` only if you use `SLACK_WEBHOOK_URL`. The "Add to Slack" flow requests `chat:write,commands`. |
+| Slash Commands → `/minici` | Request URL `https://minici.dev/slack/command` |
+| Event Subscriptions | on. Request URL `https://minici.dev/slack/events`. Bot events: `app_mention`, `app_uninstalled`, `tokens_revoked` |
+| Interactivity & Shortcuts | on. Request URL `https://minici.dev/slack/interactions` |
+| Manage Distribution | Public distribution, so workspaces other than yours can use "Add to Slack". Slack requires its checklist before activation. |
+| Token rotation | off |
+
+The `integrations/slack-app-manifest.json` and `integrations/github-app-manifest.json` files hold the same values for "create from manifest" flows.
 
 Confirm the Worker is up and the apex is canonical:
 
@@ -126,7 +169,7 @@ Expected body: `{"challenge":"live-check-123"}`.
 
 ## 4. Slack: `@MiniCI` mention (threaded reply)
 
-Requires `SLACK_BOT_TOKEN` in the Worker. In `#minici-test`, post:
+Requires the test workspace to have completed step 7a (Add to Slack), so D1 holds its bot token. In `#minici-test`, post:
 
 ```
 @MiniCI shrink <TEST_OWNER>/<TEST_REPO>
@@ -161,7 +204,7 @@ curl -s -X POST https://minici.dev/webhooks/github \
   -H "x-hub-signature-256: $SIG" --data "$BODY"
 ```
 
-Expected: `HTTP 200`, JSON with `"ok":true,"channel":"github","handled":"issue_comment"`, and `"posted_comment_id"` (a number) when `GITHUB_APP_TOKEN` is set. This step posts a comment on issue `#1` of the test repo.
+Expected: `HTTP 200`, JSON with `"ok":true,"channel":"github","handled":"issue_comment"`, and `"posted_comment_id"` (a number). The comment uses a per-installation token minted from `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`, because the delivery carries `installation.id`. This step posts a comment on issue `#1` of the test repo.
 
 ## 6. GitHub App: `@minici` comment on a real issue
 
@@ -178,15 +221,36 @@ Also comment `` `@minici shrink` `` (inside backticks). Expected: no reply, and 
 ## 7. GitHub App: installation events
 
 1. Uninstall the app from `<TEST_OWNER>/<TEST_REPO>`, then reinstall it.
-2. Recent deliveries → `installation` (created / deleted) → Redeliver.
+2. Recent deliveries → `installation` (created) → Redeliver. Expected: `HTTP 200`, body `{"ok":true,"handled":"installation","action":"created","installation_id":<id>,"repos":<n>}`.
+3. Check the install row. This prints account and repo names only, never a token:
 
-Expected: `HTTP 200`, body `{"ok":true,"ignored":true}`. No GitHub API calls and no comment posted.
+```sh
+npx wrangler d1 execute minici-telemetry --remote --command "SELECT installation_id, account_login, account_type FROM github_installations"
+npx wrangler d1 execute minici-telemetry --remote --command "SELECT repo_full_name FROM github_installation_repos"
+```
 
-## 8. GitHub App: pull request and check run payloads
+4. Uninstall the app. Recent deliveries → `installation` (deleted) → Redeliver. Expected: `HTTP 200`, `"removed":true`, and the two queries above return no rows for that installation.
+
+If `GITHUB_APP_ID` or `GITHUB_APP_PRIVATE_KEY` is missing, the step 5 comment is not posted (the Worker has no installation token to mint). Set both before retesting.
+
+## 7a. Add to Slack
+
+1. Open `https://minici.dev/slack/install` in a browser, and approve the test workspace on Slack's consent page.
+   Expected: redirect to `https://minici.dev/?slack=installed`.
+2. Check the team row. The query selects team id and name only, never the bot token:
+
+```sh
+npx wrangler d1 execute minici-telemetry --remote --command "SELECT team_id, team_name, installed_at FROM slack_installations"
+```
+
+3. Replay the same callback URL (or send a made-up `state`): `https://minici.dev/slack/oauth/callback?code=x&state=<made-up-64-hex>`.
+   Expected: `HTTP 400`, `{"error":"invalid_oauth_state"}`. Nothing is exchanged with Slack.
+4. In Slack, remove the app from the workspace (Settings → Manage apps → Remove App). Expected: the `app_uninstalled` event returns `{"ok":true,"handled":"app_uninstalled",...,"removed":true}`, and the query in step 2 returns no rows.
+
+## 8. GitHub App: pull request payloads
 
 1. Open a pull request in `<TEST_OWNER>/<TEST_REPO>` (any small change).
    Expected in the `pull_request` delivery: `HTTP 200`, `"handled":"pull_request"`, `"refreshed_repo":"<TEST_OWNER>/<TEST_REPO>"`, `"slack_threshold_alert_sent":false` unless `SLACK_WEBHOOK_URL` is set and the repo's gross monthly cost is at least $50.
-2. `check_run` events are delivered because the manifest now subscribes to them. Expected: `HTTP 200`, `"ok":true`, `"refreshed_repo":"<TEST_OWNER>/<TEST_REPO>"`.
 
 ## 9. URL check
 
@@ -200,12 +264,15 @@ Expected: only `https://minici.dev...` lines, plus unrelated documentation links
 
 ## 10. Clean up
 
-- Remove any test secret you added for this run (for example `SLACK_BOT_TOKEN`).
+- Remove any test secret you added for this run. Keep `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_ID`, and `GITHUB_APP_PRIVATE_KEY` in place.
 - Delete the test comments and the `#minici-test` messages.
 - Leave `GITHUB_WEBHOOK_SECRET` in place. Removing it means every webhook delivery is rejected with HTTP 401.
 
 ## Open questions
 
-- Existing GitHub Apps must enable the `check_run` event in their settings (manifest changes do not apply to apps already registered).
+- Existing GitHub Apps still hold the old grants (`checks`, `contents`, `issues` write). Lower them in the App settings, and accept the new permission request on each installation. Manifest changes do not apply to apps already registered.
+- Permission scope vs. plain issues: the ticket limits the App to `Pull requests: write`. A `@minici` comment on a plain issue (not a PR) needs `Issues: write` to post, so that reply will get HTTP 403. Confirm whether plain-issue replies should be supported.
+- The `check_run` event is no longer subscribed in the manifest (the Worker does not use it).
+- The GitHub App slug is assumed to be `minici-cost-bot`. Confirm it before going live.
 - Slack interactive buttons (`/slack/interactions`) have local signature and response tests. Clicking a real button in Slack is still a manual check.
 - The Linear webhook handler (`/webhooks/linear`) now fails closed like GitHub: set `LINEAR_WEBHOOK_SECRET` before enabling the Linear webhook, or every delivery returns HTTP 401.
