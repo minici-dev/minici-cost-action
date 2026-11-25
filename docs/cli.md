@@ -105,6 +105,12 @@ Two savings fields, with different meanings:
 - **Output.** The receipt above. Speedups are reported as time (`verified_diff.delta_monthly_dev_wait_usd`), not as a dollar saving unless the compute delta moves.
 - **Limits.** Tool swaps change the commands that run, so review the diff before `--apply`. Only the rewrites listed above are implemented; other tools are not touched.
 
+### `apply` (and `apply --trial`)
+
+- **What it does.** `minici apply --op shrink|accelerate|migrate` writes the optimizer edits to disk, like `--apply` on the commands above. With `--trial` it runs the edits on a throwaway branch `minici/try-<short-sha>`, commits only the edited files, pushes that branch, and opens a **draft** PR/MR titled `minici trial: <summary>` (GitHub via `gh`, GitLab via `glab`). It then waits for the CI run on that branch and prints PASS or FAIL, plus billed minutes for the last `--runs` default-branch runs against the trial run.
+- **Safety.** The default branch is never written. A dirty default branch is refused. Without the CLI or a write token (`GITHUB_TOKEN`, `GH_TOKEN` or `MINICI_GITHUB_TOKEN`; `GITLAB_TOKEN` or `MINICI_GITLAB_TOKEN`) it prints the commands and `trial not started`, exit 0.
+- **Exit codes (`--trial`).** 0 PASS, 1 FAIL or refused, 2 timeout (`--trial-timeout`, default `45m`).
+
 ## Endpoints and overrides
 
 | Variable | Used by | Default |
