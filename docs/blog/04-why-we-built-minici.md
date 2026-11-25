@@ -1,6 +1,6 @@
 # Why We Built MiniCI
 
-> DRAFT for the founder to edit. Spots marked `FOUNDER` need your own story.
+<!-- DRAFT for the founder to edit. Spots marked FOUNDER need your own story. -->
 
 "Make something people want."
 
