@@ -17,6 +17,7 @@
 
 use crate::catalog;
 use crate::engine::{analyze_path, compute_diff, json_escape, DiffReport};
+use crate::optimizer_guards::{self, equivalence_of, ArmGuard, Equivalence};
 use crate::providers::compute_5layer_platform_switching_tco;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -40,6 +41,8 @@ pub struct MigrateOptions {
     pub with_fixer: bool,
     pub rust_tools: bool,
     pub rust_everywhere: bool,
+    /// Write `NEAR` edits (`--allow-near`). `NOT_EQUIVALENT` edits are never written.
+    pub allow_near: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +54,8 @@ pub struct OptimizationReceipt {
     pub applied_to_disk: bool,
     pub files_modified: usize,
     pub edits: Vec<FilePatchEdit>,
+    /// Candidate edits held back from disk (`NEAR` without `--allow-near`, or `NOT_EQUIVALENT`).
+    pub suggestions: Vec<FilePatchEdit>,
     pub verified_diff: DiffReport,
     pub artifact_storage_before_usd: f64,
     pub artifact_storage_after_usd: f64,
@@ -93,13 +98,28 @@ impl OptimizationReceipt {
             .as_ref()
             .map(|s| format!("\"{}\"", json_escape(s)))
             .unwrap_or_else(|| "null".to_string());
+        let suggestions_json = self
+            .suggestions
+            .iter()
+            .map(|e| {
+                format!(
+                    "{{\"workflow_file\":\"{}\",\"rule_id\":\"{}\",\"equivalence\":\"{}\",\"description\":\"{}\",\"line_number\":{}}}",
+                    json_escape(&e.workflow_file),
+                    json_escape(&e.rule_id),
+                    equivalence_of(&e.rule_id).as_str(),
+                    json_escape(&e.description),
+                    e.line_number
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
         let tgt_wf_json = self
             .target_workflow_file
             .as_ref()
             .map(|s| format!("\"{}\"", json_escape(s)))
             .unwrap_or_else(|| "null".to_string());
         format!(
-            "{{\n  \"operation\": \"{}\",\n  \"source_platform\": \"{}\",\n  \"target_platform\": \"{}\",\n  \"target_workflow_file\": {},\n  \"applied_to_disk\": {},\n  \"files_modified\": {},\n  \"edits_count\": {},\n  \"artifact_storage_before_usd\": {:.2},\n  \"artifact_storage_after_usd\": {:.2},\n  \"missing_timeouts_before\": {},\n  \"missing_timeouts_after\": {},\n  \"in_place_shrink_monthly_savings_usd\": {:.2},\n  \"arm64_migration_monthly_savings_usd\": {:.2},\n  \"edits\": [{}],\n  \"converted_workflow_preview\": {},\n  \"converted_github_workflow_preview\": {},\n  \"switching_tco\": {},\n  \"verified_diff\": {}\n}}",
+            "{{\n  \"operation\": \"{}\",\n  \"source_platform\": \"{}\",\n  \"target_platform\": \"{}\",\n  \"target_workflow_file\": {},\n  \"applied_to_disk\": {},\n  \"files_modified\": {},\n  \"edits_count\": {},\n  \"suggestions\": [{}],\n  \"artifact_storage_before_usd\": {:.2},\n  \"artifact_storage_after_usd\": {:.2},\n  \"missing_timeouts_before\": {},\n  \"missing_timeouts_after\": {},\n  \"in_place_shrink_monthly_savings_usd\": {:.2},\n  \"arm64_migration_monthly_savings_usd\": {:.2},\n  \"edits\": [{}],\n  \"converted_workflow_preview\": {},\n  \"converted_github_workflow_preview\": {},\n  \"switching_tco\": {},\n  \"verified_diff\": {}\n}}",
             json_escape(&self.operation),
             json_escape(&self.source_platform),
             json_escape(&self.target_platform),
@@ -107,6 +127,7 @@ impl OptimizationReceipt {
             self.applied_to_disk,
             self.files_modified,
             self.edits.len(),
+            suggestions_json,
             self.artifact_storage_before_usd,
             self.artifact_storage_after_usd,
             self.missing_timeouts_before,
@@ -123,6 +144,17 @@ impl OptimizationReceipt {
 
     pub fn render_table(&self) -> String {
         let mut out = String::new();
+        for e in &self.suggestions {
+            let class = equivalence_of(&e.rule_id);
+            let hint = if class == Equivalence::Near { "add --allow-near to write" } else { "never written by --apply" };
+            out.push_str(&format!(
+                "  • Suggestion [{}] {}: {} (not written; {})\n",
+                class.as_str(),
+                e.rule_id,
+                e.description,
+                hint
+            ));
+        }
         out.push_str("+====================================================================================+\n");
         out.push_str(&format!(
             "| MINICI SURGICAL WORKFLOW {} RECEIPT ({} file(s), {} edit(s) • {}) |\n",
@@ -230,6 +262,18 @@ impl OptimizationReceipt {
             self.verified_diff.base_billed_mins_per_run,
             self.verified_diff.head_billed_mins_per_run
         );
+        for e in &self.suggestions {
+            let class = equivalence_of(&e.rule_id);
+            let hint = if class == Equivalence::Near { "add `--allow-near` to write" } else { "never written by `--apply`" };
+            md.push_str(&format!(
+                "- **Held back** `{}` [{}] `{}`: {} ({})\n",
+                e.rule_id,
+                class.as_str(),
+                e.workflow_file,
+                e.description,
+                hint
+            ));
+        }
         if (self.artifact_storage_before_usd - self.artifact_storage_after_usd).abs() > 0.009 {
             md.push_str(&format!(
                 "- **Before → After Artifact Storage:** `${:.2}/mo` → **`${:.2}/mo`**\n",
@@ -1308,10 +1352,20 @@ fn apply_rust_ci_acceleration_to_yaml(
     enable_rust_tools: bool,
     enable_rust_everywhere: bool,
     extra_crate_writes: &mut Vec<(PathBuf, String)>,
+    allow_near: bool,
+    suggestions: &mut Vec<FilePatchEdit>,
 ) -> (String, Vec<FilePatchEdit>) {
     if !enable_rust_tools && !enable_rust_everywhere {
         return (content.to_string(), Vec::new());
     }
+    // Equivalence gate: EXACT is written, NEAR only with `--allow-near`, NOT_EQUIVALENT never.
+    let writable = |rule_id: &str| match equivalence_of(rule_id) {
+        Equivalence::Exact => true,
+        Equivalence::Near => allow_near,
+        Equivalence::NotEquivalent => false,
+    };
+    let ruff_blocked = optimizer_guards::ruff_blocker(base_dir);
+    let biome_blocked = optimizer_guards::biome_blocker(base_dir);
     let lines: Vec<&str> = content.lines().collect();
     let mut line_replacements: Vec<(usize, String, FilePatchEdit)> = Vec::new();
     let mut pre_step_insertions: Vec<(usize, Vec<String>)> = Vec::new();
@@ -1382,7 +1436,7 @@ fn apply_rust_ci_acceleration_to_yaml(
                     && pip_args != "-U pip"
                     && !cmd_low.contains("uv ")
                 {
-                    if is_gh_wf && !job_low.contains("astral-sh/setup-uv@") && !jobs_injected_uv.contains(&j_start) {
+                    if writable("MINICI-RUST-012A") && is_gh_wf && !job_low.contains("astral-sh/setup-uv@") && !jobs_injected_uv.contains(&j_start) {
                         let spad = " ".repeat(step_ind);
                         pre_step_insertions.push((
                             step_start_idx,
@@ -1418,6 +1472,7 @@ fn apply_rust_ci_acceleration_to_yaml(
 
             // Rule MINICI-RUST-012B: `flake8` / `black --check` / `isort --check` -> `uvx ruff`
             if !matched_tier1
+                && ruff_blocked.is_none()
                 && (cmd_low.starts_with("flake8")
                     || cmd_low.starts_with("python -m flake8")
                     || cmd_low.starts_with("black --check")
@@ -1439,7 +1494,7 @@ fn apply_rust_ci_acceleration_to_yaml(
                     ruff_parts.push("uvx ruff format --check .");
                 }
                 if !ruff_parts.is_empty() {
-                    if is_gh_wf && !job_low.contains("astral-sh/setup-uv@") && !jobs_injected_uv.contains(&j_start) {
+                    if writable("MINICI-RUST-012B") && is_gh_wf && !job_low.contains("astral-sh/setup-uv@") && !jobs_injected_uv.contains(&j_start) {
                         let spad = " ".repeat(step_ind);
                         pre_step_insertions.push((
                             step_start_idx,
@@ -1475,6 +1530,7 @@ fn apply_rust_ci_acceleration_to_yaml(
 
             // Rule MINICI-RUST-012C: `eslint` / `prettier --check` -> `@biomejs/biome`
             if !matched_tier1
+                && biome_blocked.is_none()
                 && (cmd_low.starts_with("npx eslint")
                     || cmd_low == "eslint ."
                     || cmd_low.starts_with("npx prettier --check")
@@ -1511,7 +1567,7 @@ fn apply_rust_ci_acceleration_to_yaml(
 
             // Rule MINICI-RUST-012D: `pre-commit run` -> `uvx prek run`
             if !matched_tier1 && cmd_low.starts_with("pre-commit run") {
-                if is_gh_wf && !job_low.contains("astral-sh/setup-uv@") && !jobs_injected_uv.contains(&j_start) {
+                if writable("MINICI-RUST-012D") && is_gh_wf && !job_low.contains("astral-sh/setup-uv@") && !jobs_injected_uv.contains(&j_start) {
                     let spad = " ".repeat(step_ind);
                     pre_step_insertions.push((
                         step_start_idx,
@@ -1552,7 +1608,7 @@ fn apply_rust_ci_acceleration_to_yaml(
                 && !cmd_low.contains("--bench")
                 && !cmd_low.contains("&&")
             {
-                if is_gh_wf && !job_low.contains("nextest") && !jobs_injected_nextest.contains(&j_start) {
+                if writable("MINICI-RUST-012E") && is_gh_wf && !job_low.contains("nextest") && !jobs_injected_nextest.contains(&j_start) {
                     let spad = " ".repeat(step_ind);
                     pre_step_insertions.push((
                         step_start_idx,
@@ -1588,7 +1644,19 @@ fn apply_rust_ci_acceleration_to_yaml(
         // (`scripts/*.py`, `tools/*.js`, `ci/*.sh`), convert ONLY that CI script via `rust-everywhere`!
         if !matched_tier1 && enable_rust_everywhere {
             if let Some((interp, script_rel, trailing_args)) = extract_bespoke_ci_script_invocation(cmd_unquoted) {
-                if let Some((slug, via_engine, crate_files)) = convert_bespoke_ci_script_via_rust_everywhere(
+                if !writable("MINICI-RUST-EVERYWHERE-013") {
+                    suggestions.push(FilePatchEdit {
+                        workflow_file: rel_name.to_string(),
+                        rule_id: "MINICI-RUST-EVERYWHERE-013".to_string(),
+                        description: format!(
+                            "Rewrite `{}` as a Rust binary: behaviour may differ from the script. Manual review only",
+                            script_rel
+                        ),
+                        line_number: idx + 1,
+                        original_snippet: raw_l.to_string(),
+                        replacement_snippet: raw_l.to_string(),
+                    });
+                } else if let Some((slug, via_engine, crate_files)) = convert_bespoke_ci_script_via_rust_everywhere(
                     base_dir,
                     shadow_root,
                     &interp,
@@ -1637,6 +1705,12 @@ fn apply_rust_ci_acceleration_to_yaml(
             }
         }
     }
+
+    // Held-back edits stay on the line as suggestions; only writable edits reach the file.
+    let (line_replacements, held): (Vec<_>, Vec<_>) = line_replacements
+        .into_iter()
+        .partition(|(_, _, edit)| writable(&edit.rule_id));
+    suggestions.extend(held.into_iter().map(|(_, _, edit)| edit));
 
     if line_replacements.is_empty() {
         return (content.to_string(), Vec::new());
@@ -2288,7 +2362,10 @@ fn migrate_single_workflow_yaml(
             let has_gpu_or_kvm = cur_low.contains("gpu")
                 || job_body_low.contains("android-emulator")
                 || job_body_low.contains("cuda");
+            // Known x86-only images/actions (`Skip`) and unlisted refs (`Check`) keep the job on x86.
+            let arm_guard = optimizer_guards::arm64_job_guard(&lines[j_start..j_end].join("\n"));
             let has_amd64_pin = jev_blocks_arm64
+                || arm_guard != ArmGuard::Ok
                 || job_body_low.contains("linux/amd64")
                 || job_body_low.contains("--platform=linux/amd64");
             let is_heavy_for_slim = job_body_low.contains("docker build")
@@ -3619,6 +3696,7 @@ pub fn run_surgical_optimizer_with_opts(
     let mut files_modified = 0usize;
     let mut pending_writes: Vec<(PathBuf, String)> = Vec::new();
     let mut extra_crate_writes: Vec<(PathBuf, String)> = Vec::new();
+    let mut suggested_edits: Vec<FilePatchEdit> = Vec::new();
     let mut converted_preview: Option<String> = None;
     let mut target_workflow_file: Option<String> = None;
     let mut effective_source_platform = src_vendor_detected.clone();
@@ -3712,6 +3790,8 @@ pub fn run_surgical_optimizer_with_opts(
                         enable_rust_tools,
                         enable_rust_everywhere,
                         &mut extra_crate_writes,
+                        opts.allow_near,
+                        &mut suggested_edits,
                     );
                     if !acc_edits.is_empty() {
                         patched = acc_yaml;
@@ -3931,6 +4011,7 @@ pub fn run_surgical_optimizer_with_opts(
         applied_to_disk: should_write && !all_edits.is_empty(),
         files_modified,
         edits: all_edits,
+        suggestions: suggested_edits,
         verified_diff,
         artifact_storage_before_usd: storage_before,
         artifact_storage_after_usd: storage_after,
@@ -4085,6 +4166,48 @@ jobs:
         let _ = fs::remove_dir_all(&jdir);
     }
 
+    const T52_PIP_WF: &str = "name: ci\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n      - run: pip install -r requirements.txt\n      - run: flake8 .\n";
+
+    #[test]
+    fn t52_near_edit_held_back_unless_allow_near_and_guard_blocks_ruff_on_flake8_plugin() {
+        let dir = t23_fixture("t52_near", T52_PIP_WF, &[("requirements.txt", "requests\n")]);
+        let default = run_surgical_optimizer(&dir, "accelerate", "rust-tools", true);
+        let on_disk = fs::read_to_string(dir.join(".github/workflows/ci.yml")).unwrap();
+        assert!(on_disk.contains("pip install -r requirements.txt"), "NEAR must not be written by default");
+        assert!(!default.edits.iter().any(|e| e.rule_id == "MINICI-RUST-012A"));
+        assert!(default.suggestions.iter().any(|e| e.rule_id == "MINICI-RUST-012A"));
+        let _ = fs::remove_dir_all(&dir);
+
+        let dir = t23_fixture("t52_near_on", T52_PIP_WF, &[("requirements.txt", "requests\n")]);
+        let opts = MigrateOptions { allow_near: true, ..Default::default() };
+        let allowed = run_surgical_optimizer_with_opts(&dir, "accelerate", "rust-tools", true, opts);
+        let on_disk = fs::read_to_string(dir.join(".github/workflows/ci.yml")).unwrap();
+        assert!(on_disk.contains("uv pip install --system -r requirements.txt"));
+        assert!(allowed.edits.iter().any(|e| e.rule_id == "MINICI-RUST-012A"));
+        let _ = fs::remove_dir_all(&dir);
+
+        // flake8 plugin declared: the ruff swap is blocked even with --allow-near, so flake8 stays.
+        let dir = t23_fixture("t52_ruff_guard", T52_PIP_WF, &[("requirements-dev.txt", "flake8-bugbear\n")]);
+        let opts = MigrateOptions { allow_near: true, ..Default::default() };
+        let guarded = run_surgical_optimizer_with_opts(&dir, "accelerate", "rust-tools", true, opts);
+        let on_disk = fs::read_to_string(dir.join(".github/workflows/ci.yml")).unwrap();
+        assert!(on_disk.contains("run: flake8 ."), "flake8 with plugins must not be swapped");
+        assert!(!guarded.edits.iter().any(|e| e.rule_id == "MINICI-RUST-012B"));
+        assert!(!guarded.suggestions.iter().any(|e| e.rule_id == "MINICI-RUST-012B"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn t52_arm64_migration_skips_job_with_known_x86_only_service_image() {
+        let wf = "name: ci\non: [push]\njobs:\n  db-tests:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    services:\n      oracle:\n        image: oracle/database:19.3\n    steps:\n      - uses: actions/checkout@v4\n      - run: pytest\n  lint:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo lint\n";
+        let dir = t23_fixture("t52_arm_x86", wf, &[]);
+        let r = run_surgical_optimizer(&dir, "migrate", "github-arm64", false);
+        // Line 5 is `db-tests` -> `runs-on: ubuntu-latest`; it must stay x86. `lint` (later) still migrates.
+        assert!(!r.edits.iter().any(|e| e.line_number == 5), "{:?}", r.edits.iter().map(|e| e.line_number).collect::<Vec<_>>());
+        assert!(r.edits.iter().any(|e| e.line_number > 5 && e.replacement_snippet.contains("arm")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     fn t23_fixture(tag: &str, wf: &str, files: &[(&str, &str)]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("minici_t23_{}_{}", tag, std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -4126,39 +4249,17 @@ jobs:
     }
 
     #[test]
-    fn t23_rust_everywhere_helper_parity_with_python_check() {
-        let have = |c: &str| Command::new(c).arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
-        if !have("cargo") || !have("python3") {
-            return;
-        }
+    fn t23_rust_everywhere_rewrite_is_suggestion_only_never_built() {
+        // NOT_EQUIVALENT: a Rust rewrite of a Python script can diverge, so `--apply` never builds
+        // or writes it, even with `--allow-near`. The python/rust parity check no longer runs here.
         let dir = t23_fixture("re_par", T23_WF, &[("scripts/check_contracts.py", T23_CHECK_PY), ("data.json", "{\"beta\":{}}")]);
-        let _ = run_surgical_optimizer(&dir, "accelerate", "rust-everywhere", true);
-        let crate_dir = fs::read_dir(dir.join(".minici/rust-everywhere"))
-            .unwrap()
-            .flatten()
-            .map(|e| e.path())
-            .find(|p| p.join("Cargo.toml").is_file());
-        let Some(crate_dir) = crate_dir else {
-            let _ = fs::remove_dir_all(&dir);
-            return; // refused to convert: original step kept (covered by the test above)
-        };
-        let tdir = dir.join("target_t23");
-        let b = Command::new("cargo")
-            .args(["build", "--release", "--quiet", "--manifest-path"])
-            .arg(crate_dir.join("Cargo.toml"))
-            .env("CARGO_TARGET_DIR", &tdir)
-            .output()
-            .unwrap();
-        assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
-        let slug = crate_dir.file_name().unwrap().to_string_lossy().to_string();
-        let bin = tdir.join("release").join(&slug);
-        for data in ["{\"beta\":{}}", "{\"beta\":{\"x\":1}}"] {
-            fs::write(dir.join("data.json"), data).unwrap();
-            let py = Command::new("python3").arg("scripts/check_contracts.py").current_dir(&dir).output().unwrap();
-            let rs = Command::new(&bin).current_dir(&dir).output().unwrap();
-            assert_eq!(py.status.code(), rs.status.code(), "exit code differs for {}", data);
-            assert_eq!(py.stdout, rs.stdout, "stdout differs for {}", data);
-        }
+        let receipt = run_surgical_optimizer(&dir, "accelerate", "rust-everywhere", true);
+        assert!(!dir.join(".minici/rust-everywhere").exists());
+        assert!(!receipt.edits.iter().any(|e| e.rule_id == "MINICI-RUST-EVERYWHERE-013"));
+        assert!(receipt.suggestions.iter().any(|e| e.rule_id == "MINICI-RUST-EVERYWHERE-013"
+            && equivalence_of(&e.rule_id) == Equivalence::NotEquivalent));
+        let patched = fs::read_to_string(dir.join(".github/workflows/ci.yml")).unwrap();
+        assert!(patched.contains("python3 scripts/check_contracts.py"));
         let _ = fs::remove_dir_all(&dir);
     }
 
