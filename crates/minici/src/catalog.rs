@@ -2268,23 +2268,13 @@ fn tier3_jev_systemone_runner_choice(raw_label: &str) -> Option<&'static str> {
             "{{\"prompt\":\"Classify ambiguous CI runner pool label '{}' to canonical SKU.\",\"choice\":[{}],\"noul\":true,\"score\":true}}",
             safe_lbl, choices_json
         );
-        let out = std::process::Command::new("curl")
-            .args([
-                "-fsSL",
-                "--connect-timeout",
-                "2",
-                "-m",
-                &timeout_secs,
-                "-X",
-                "POST",
-                "-H",
-                "Content-Type: application/json",
-                "-d",
-                &payload,
-                &endpoint,
-            ])
-            .output()
-            .ok()?;
+        let out = crate::curl_auth::request(
+            &endpoint,
+            &["-fsSL", "--connect-timeout", "2", "-m", &timeout_secs, "-X", "POST", "-H", "Content-Type: application/json"],
+            None,
+            Some(&payload),
+        )
+        .ok()?;
         if !out.status.success() {
             return None;
         }
