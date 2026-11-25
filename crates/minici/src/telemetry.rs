@@ -427,7 +427,7 @@ impl CanonicalTelemetrySnapshot {
     }
 }
 
-fn iter_json_array_objects<'a>(raw: &'a str, key: &str) -> Vec<&'a str> {
+pub(crate) fn iter_json_array_objects<'a>(raw: &'a str, key: &str) -> Vec<&'a str> {
     let mut out = Vec::new();
     let needle = format!("\"{}\":", key);
     let Some(idx) = raw.find(&needle) else {
@@ -1667,7 +1667,7 @@ pub fn sync_github_live_telemetry_range(
                     let completed = parse_str_field(jchunk, "completed_at")
                         .and_then(|s| parse_iso8601_utc_epoch(&s))
                         .map(|x| x.0);
-                    win_acc.add_job(&conclusion, created, started, completed, &joined_lbl);
+                    win_acc.add_run_job(&rid, &wf_base, &jname, &conclusion, created, started, completed, &joined_lbl);
                     if let (Some(c), Some(st)) = (created, started) {
                         if st >= c && (st - c) < 7200 {
                             queue_waits_sec.push((st - c) as f64);

@@ -1,7 +1,7 @@
 //! Unified Markdown, Table, HTML, CSV, Slack Block Kit & Launch Pack Renderer
 //! (`crates/minici/src/renderer.rs` — Zero External Dependencies).
 
-use crate::engine::{json_escape, normalize_ci_path, BreakdownReport, DiffReport};
+use crate::engine::{json_escape, normalize_ci_path, BreakdownReport, DiffReport, MeasuredJobRow};
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -299,7 +299,7 @@ fn window_markdown_block(r: &BreakdownReport) -> String {
         Some(m) => format!(
             "> **Window:** {} · **Runs:** {} · **Job runs:** {} ({} jobs incl. skipped) · **Billed:** {} min · **Failure rate:** {}% · **Monthly:** {} (30-day projection)\n\n",
             m.window.caption(),
-            m.runs,
+            m.runs_label(),
             m.job_runs,
             m.jobs_all,
             m.billed_minutes,
@@ -407,10 +407,11 @@ pub(crate) fn savings_arithmetic(r: &BreakdownReport) -> Option<String> {
         return None;
     }
     let blended = r.gross_compute_cost_per_run_usd / r.billed_mins_per_run;
+    let job_count = if r.headline_basis == "measured" { r.measured_job_rows.len() } else { r.total_expanded_matrix_jobs };
     let current = format!(
         "current = {:.1} billed min/run ({} jobs) x ${:.4}/min blended x {:.0} runs = ${:.2}/mo",
         r.billed_mins_per_run,
-        r.total_expanded_matrix_jobs,
+        job_count,
         blended,
         r.monthly_runs,
         r.gross_compute_cost_per_run_usd * r.monthly_runs
@@ -512,55 +513,8 @@ pub(crate) fn render_assumptions_markdown(r: &BreakdownReport) -> String {
 }
 
 
-pub fn render_cli_compact_summary(r: &BreakdownReport) -> String {
-    render_cli_compact_summary_with_opts(r, use_ascii_mode(), show_full_job_table())
-}
-
-pub fn render_cli_compact_summary_with_opts(
-    r: &BreakdownReport,
-    ascii_mode: bool,
-    force_full_table: bool,
-) -> String {
-    let g = glyphs_for(ascii_mode);
-    if r.total_workflows == 0 {
-        return format!("{} minici: Skipped (0 CI workflow files found)", g.check);
-    }
-
-    let repo_info = detect_repo_identity(&r.target_path, ascii_mode);
-    let mode_env = std::env::var("MINICI_CUSTOMER_MODE").unwrap_or_default();
-    let is_owner_mode = mode_env == "0" || mode_env.eq_ignore_ascii_case("false");
-    let is_explicit_customer_mode = mode_env == "1" || mode_env.eq_ignore_ascii_case("true");
-    let customer_mode = !is_owner_mode;
-
-    let view_suffix = if is_owner_mode {
-        " [OWNER / INTERNAL DEBUG VIEW]"
-    } else if is_explicit_customer_mode {
-        " [CUSTOMER LAUNCH VIEW]"
-    } else {
-        ""
-    };
-
-    let prov_badge = if r.provenance_mode != "static_heuristic" {
-        format!("{}{}", g.sep, r.provenance_mode)
-    } else {
-        String::new()
-    };
-    let mut out = String::new();
-    out.push_str(&format!(
-        "Project: {} ({} workflow(s), {} expanded jobs{}{:.2} ms{}){}\n\n",
-        repo_info,
-        r.total_workflows,
-        r.total_expanded_matrix_jobs,
-        g.sep,
-        r.execution_time_ms,
-        prov_badge,
-        view_suffix
-    ));
-    for line in window_summary_lines(r) {
-        out.push_str(&format!("{}\n", line));
-    }
-    out.push('\n');
-
+/// Static-mode job table: YAML jobs apportioned by weight, with the total row.
+fn static_cli_job_table(r: &BreakdownReport, g: &GlyphSet, force_full_table: bool, out: &mut String) {
     let mat_hdr = format!("MATRIX {} RUNNER", g.times);
     let r42: String = std::iter::repeat(g.rule_char).take(42).collect();
     let r24: String = std::iter::repeat(g.rule_char).take(24).collect();
@@ -684,6 +638,180 @@ pub fn render_cli_compact_summary_with_opts(
         tot_mo_col
     ));
 
+}
+
+/// Static-mode note: flags a ranking whose top rows tie, so no single job stands out.
+fn static_reading_tip(r: &BreakdownReport, g: &GlyphSet, force_full_table: bool, out: &mut String) {
+    let app_costs = r.apportioned_job_monthly_costs();
+    let max_default_rows = 15usize;
+    let full_table = force_full_table || r.jobs.len() <= max_default_rows;
+    let display_indices: Vec<usize> = if full_table {
+        (0..r.jobs.len()).collect()
+    } else {
+        ranked_job_indices(r).into_iter().take(max_default_rows).collect()
+    };
+    if !full_table && r.jobs.len() > max_default_rows && display_indices.len() >= 3 {
+        let first = app_costs[display_indices[0]];
+        let last = app_costs[display_indices[display_indices.len() - 1]];
+        if (first - last).abs() < 0.005 {
+            out.push_str(&format!(
+                " {} Reading tip    : The top {} rows tie at ${:.2}/mo, so this ranking does not identify a single top job. Tied rows are usually jobs that call a reusable workflow (`uses:`) whose contents are priced at a flat default. Run with --all, or analyze the called workflow file directly.\n",
+                g.bullet,
+                display_indices.len(),
+                first
+            ));
+        }
+    }
+}
+
+/// Measured-mode job table: GitHub job names with real billed minutes, the runner-label totals, and the
+/// YAML jobs that did not run. Monthly cents are apportioned, so the rows sum exactly to the headline.
+fn measured_cli_job_table(r: &BreakdownReport, g: &GlyphSet, force_full_table: bool, out: &mut String) {
+    let ranked = ranked_measured_rows(r);
+    let max_default_rows = 15usize;
+    let shown = if force_full_table { ranked.len() } else { max_default_rows.min(ranked.len()) };
+    let rule = |n: usize| -> String { std::iter::repeat(g.rule_char).take(n).collect() };
+
+    out.push_str(&format!(
+        " {:<42}  {:<24}  {:>11}  {:>10}  {:>10}  {:>13}\n",
+        "WORKFLOW / JOB", "RUNNER", "BILLED MINS", "RATE/MIN", "JOB RUNS", "MONTHLY COST"
+    ));
+    out.push_str(&format!(
+        " {:<42}  {:<24}  {:>11}  {:>10}  {:>10}  {:>13}\n",
+        rule(42), rule(24), rule(11), rule(10), rule(10), rule(13)
+    ));
+    for row in ranked.iter().take(shown) {
+        let wf_job_raw = format!("{}{}{}", row.workflow, g.sep, row.name);
+        let wf_job = truncate_chars(&wf_job_raw, 42);
+        let runner = truncate_chars(if row.runner.is_empty() { "(no label)" } else { &row.runner }, 24);
+        let rate = if row.mapped { format!("${:.4}/m", row.rate_per_min_usd) } else { "unpriced".to_string() };
+        out.push_str(&format!(
+            " {:<42}  {:<24}  {:>11}  {:>10}  {:>10}  {:>13}\n",
+            wf_job,
+            runner,
+            format!("{}m", row.billed_mins),
+            rate,
+            row.job_runs,
+            format!("${:.2}/mo", row.monthly_usd)
+        ));
+    }
+    if ranked.len() > shown {
+        let hidden = &ranked[shown..];
+        let hidden_mins: u64 = hidden.iter().map(|row| row.billed_mins).sum();
+        let hidden_usd: f64 = hidden.iter().map(|row| row.monthly_usd).sum();
+        out.push_str(&format!(
+            " {:<42}  {:<24}  {:>11}  {:>10}  {:>10}  {:>13}\n",
+            format!("... +{} lower-cost job(s) (--all)", hidden.len()),
+            "",
+            format!("{}m", hidden_mins),
+            g.emdash,
+            "",
+            format!("${:.2}/mo", hidden_usd)
+        ));
+    }
+
+    let tier_short = if r.effective_tier.starts_with("free")
+        || r.effective_tier.starts_with("public-free")
+        || r.effective_tier.contains("within included quota")
+    {
+        "free tier"
+    } else {
+        "paid tier"
+    };
+    let total_label = format!("OVERALL TOTAL ({:.0} runs/mo{}{}{}measured)", r.monthly_runs, g.sep, tier_short, g.sep);
+    let total_mins: u64 = r.measured_job_rows.iter().map(|row| row.billed_mins).sum();
+    out.push_str(&format!(
+        " {:<42}  {:<24}  {:>11}  {:>10}  {:>10}  {:>13}\n\n",
+        truncate_chars(&total_label, 42),
+        format!("{} job(s)", r.measured_job_rows.len()),
+        format!("{}m", total_mins),
+        g.emdash,
+        format!("${:.3}", r.gross_compute_cost_per_run_usd),
+        format!("${:.2}/mo", r.gross_monthly_compute_cost_usd)
+    ));
+
+    out.push_str(&format!(
+        "YAML jobs with no run in window: {} (not priced; matched by job id)\n",
+        r.yaml_jobs_not_run_in_window
+    ));
+}
+
+/// Measured rows, most expensive first (then most billed minutes).
+fn ranked_measured_rows(r: &BreakdownReport) -> Vec<&MeasuredJobRow> {
+    let mut ranked: Vec<&MeasuredJobRow> = r.measured_job_rows.iter().collect();
+    ranked.sort_by(|a, b| {
+        b.monthly_usd
+            .partial_cmp(&a.monthly_usd)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.billed_mins.cmp(&a.billed_mins))
+    });
+    ranked
+}
+
+/// Truncates to `max` characters, ending with `...` when cut.
+fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() > max {
+        let head: String = s.chars().take(max.saturating_sub(3)).collect();
+        format!("{}...", head)
+    } else {
+        s.to_string()
+    }
+}
+
+pub fn render_cli_compact_summary(r: &BreakdownReport) -> String {
+    render_cli_compact_summary_with_opts(r, use_ascii_mode(), show_full_job_table())
+}
+
+pub fn render_cli_compact_summary_with_opts(
+    r: &BreakdownReport,
+    ascii_mode: bool,
+    force_full_table: bool,
+) -> String {
+    let g = glyphs_for(ascii_mode);
+    if r.total_workflows == 0 {
+        return format!("{} minici: Skipped (0 CI workflow files found)", g.check);
+    }
+
+    let repo_info = detect_repo_identity(&r.target_path, ascii_mode);
+    let mode_env = std::env::var("MINICI_CUSTOMER_MODE").unwrap_or_default();
+    let is_owner_mode = mode_env == "0" || mode_env.eq_ignore_ascii_case("false");
+    let is_explicit_customer_mode = mode_env == "1" || mode_env.eq_ignore_ascii_case("true");
+    let customer_mode = !is_owner_mode;
+
+    let view_suffix = if is_owner_mode {
+        " [OWNER / INTERNAL DEBUG VIEW]"
+    } else if is_explicit_customer_mode {
+        " [CUSTOMER LAUNCH VIEW]"
+    } else {
+        ""
+    };
+
+    let prov_badge = if r.provenance_mode != "static_heuristic" {
+        format!("{}{}", g.sep, r.provenance_mode)
+    } else {
+        String::new()
+    };
+    let mut out = String::new();
+    out.push_str(&format!(
+        "Project: {} ({} workflow(s), {} expanded jobs{}{:.2} ms{}){}\n\n",
+        repo_info,
+        r.total_workflows,
+        r.total_expanded_matrix_jobs,
+        g.sep,
+        r.execution_time_ms,
+        prov_badge,
+        view_suffix
+    ));
+    for line in window_summary_lines(r) {
+        out.push_str(&format!("{}\n", line));
+    }
+    out.push('\n');
+
+    if is_measured(r) && r.headline_basis == "measured" {
+        measured_cli_job_table(r, &g, force_full_table, &mut out);
+    } else {
+        static_cli_job_table(r, &g, force_full_table, &mut out);
+    }
     let cc = &r.cost_components;
     let rounding_suffix = if cc.rounding_tax_mins_per_run > 0.0 {
         format!(
@@ -695,38 +823,38 @@ pub fn render_cli_compact_summary_with_opts(
     };
     if r.free_tier_included_mins.is_infinite() {
         out.push_str(&format!(
-            " {} Free-Tier Quota  : {} {:.0} mins (unlimited public quota){}Net Billed: ${:.2}/mo{}\n",
+            " {} Free-Tier Quota  : {} {:.0} mins (unlimited public quota){}{}{}\n",
             g.bullet,
             basis_tag(r),
             r.monthly_billed_mins,
             g.sep,
-            r.net_billed_monthly_compute_cost_usd,
+            r.billed_display(),
             rounding_suffix
         ));
     } else if (cc.monthly_os_weighted_free_tier_mins - r.monthly_billed_mins).abs() > 0.5
         && cc.monthly_os_weighted_free_tier_mins > 0.0
     {
         out.push_str(&format!(
-            " {} Free-Tier Quota  : {} {:.0} / {:.0} pool mins ({}){}Net Billed: ${:.2}/mo{}\n",
+            " {} Free-Tier Quota  : {} {:.0} / {:.0} pool mins ({}){}{}{}\n",
             g.bullet,
             basis_tag(r),
             cc.monthly_os_weighted_free_tier_mins,
             r.free_tier_included_mins,
             quota_phrase(r.free_tier_quota_burn_pct, cc.monthly_os_weighted_free_tier_mins, r.free_tier_included_mins),
             g.sep,
-            r.net_billed_monthly_compute_cost_usd,
+            r.billed_display(),
             rounding_suffix
         ));
     } else {
         out.push_str(&format!(
-            " {} Free-Tier Quota  : {} {:.0} / {:.0} mins ({}){}Net Billed: ${:.2}/mo{}\n",
+            " {} Free-Tier Quota  : {} {:.0} / {:.0} mins ({}){}{}{}\n",
             g.bullet,
             basis_tag(r),
             r.monthly_billed_mins,
             r.free_tier_included_mins,
             quota_phrase(r.free_tier_quota_burn_pct, r.monthly_billed_mins, r.free_tier_included_mins),
             g.sep,
-            r.net_billed_monthly_compute_cost_usd,
+            r.billed_display(),
             rounding_suffix
         ));
     }
@@ -751,17 +879,8 @@ pub fn render_cli_compact_summary_with_opts(
     } else {
         String::new()
     };
-    if !full_table && r.jobs.len() > max_default_rows && display_indices.len() >= 3 {
-        let first = app_costs[display_indices[0]];
-        let last = app_costs[display_indices[display_indices.len() - 1]];
-        if (first - last).abs() < 0.005 {
-            out.push_str(&format!(
-                " {} Reading tip    : The top {} rows tie at ${:.2}/mo, so this ranking does not identify a single top job. Tied rows are usually jobs that call a reusable workflow (`uses:`) whose contents are priced at a flat default. Run with --all, or analyze the called workflow file directly.\n",
-                g.bullet,
-                display_indices.len(),
-                first
-            ));
-        }
+    if !(is_measured(r) && r.headline_basis == "measured") {
+        static_reading_tip(r, &g, force_full_table, &mut out);
     }
     out.push_str(&format!(
         " {} Dev Wait-Time    : {} {:.1}m critical path (${:.2}/run{}${:.2}/mo at 40% context-switch loss){}\n",
@@ -1627,6 +1746,105 @@ fn render_applicable_summary_notes_markdown(r: &BreakdownReport) -> String {
     format!("\n{}\n", notes.join("\n"))
 }
 
+/// Static-mode Markdown job rows (YAML jobs apportioned by weight) and the collapsed remainder.
+fn static_markdown_table(
+    r: &BreakdownReport,
+    full_table: bool,
+    max_default_rows: usize,
+    ranked: Vec<usize>,
+    primary_indices: Vec<usize>,
+) -> (String, String) {
+    let app_costs = r.apportioned_job_monthly_costs();
+    let mut rows = String::new();
+    for &idx in &primary_indices {
+        let j = &r.jobs[idx];
+        let monthly_job_usd = app_costs[idx];
+        rows.push_str(&format!(
+            "| `{}` | `{}` | `{}x {}` | `{:.1}m` | `${:.4}/m` | `${:.3}` | **`${:.2}/mo`** |\n",
+            short_workflow_label(&j.workflow_file),
+            j.job_id,
+            j.matrix_combination_count,
+            j.runner_label,
+            j.total_billed_mins_all_matrix,
+            j.rate_per_min_usd,
+            j.run_compute_cost_usd,
+            monthly_job_usd
+        ));
+    }
+
+    let mut overflow_details = String::new();
+    if !full_table && r.jobs.len() > max_default_rows {
+        let rest_indices = &ranked[max_default_rows..];
+        let mut rest_rows = String::new();
+        let mut rest_mo_usd = 0.0_f64;
+        for &idx in rest_indices {
+            let j = &r.jobs[idx];
+            let monthly_job_usd = app_costs[idx];
+            rest_mo_usd += monthly_job_usd;
+            rest_rows.push_str(&format!(
+                "| `{}` | `{}` | `{}x {}` | `{:.1}m` | `${:.4}/m` | `${:.3}` | **`${:.2}/mo`** |\n",
+                short_workflow_label(&j.workflow_file),
+                j.job_id,
+                j.matrix_combination_count,
+                j.runner_label,
+                j.total_billed_mins_all_matrix,
+                j.rate_per_min_usd,
+                j.run_compute_cost_usd,
+                monthly_job_usd
+            ));
+        }
+        overflow_details = format!(
+            "\n<details>\n<summary>Expand remaining <code>{}</code> lower-cost workflow job(s) (<code>${:.2}/mo</code> combined)</summary>\n\n\
+| Workflow | Job ID | Matrix × Runner | Billed Mins | Rate/Min | Cost/Run | Monthly (`{:.0}` runs) |\n\
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: |\n\
+{}\n</details>\n",
+            rest_indices.len(),
+            rest_mo_usd,
+            r.monthly_runs,
+            rest_rows.trim_end()
+        );
+    }
+    (rows, overflow_details)
+}
+
+/// Measured-mode Markdown rows: GitHub job names with billed minutes; hidden rows collapse into one details block.
+fn measured_markdown_table(r: &BreakdownReport, full_table: bool) -> (String, String) {
+    let max_default_rows = 15usize;
+    let ranked = ranked_measured_rows(r);
+    let shown = if full_table { ranked.len() } else { max_default_rows.min(ranked.len()) };
+    let md_row = |row: &MeasuredJobRow| {
+        let rate = if row.mapped { format!("${:.4}/m", row.rate_per_min_usd) } else { "unpriced".to_string() };
+        format!(
+            "| `{}` | `{}` | `{}x {}` | `{}m` | `{}` | — | **`${:.2}/mo`** |\n",
+            row.workflow,
+            row.name,
+            row.job_runs,
+            if row.runner.is_empty() { "(no label)" } else { row.runner.as_str() },
+            row.billed_mins,
+            rate,
+            row.monthly_usd
+        )
+    };
+    let rows: String = ranked.iter().take(shown).map(|row| md_row(row)).collect();
+    let mut overflow_details = String::new();
+    if ranked.len() > shown {
+        let rest = &ranked[shown..];
+        let rest_usd: f64 = rest.iter().map(|row| row.monthly_usd).sum();
+        let rest_rows: String = rest.iter().map(|row| md_row(row)).collect();
+        overflow_details = format!(
+            "\n<details>\n<summary>Expand remaining <code>{}</code> lower-cost job(s) (<code>${:.2}/mo</code> combined)</summary>\n\n\
+| Workflow | Job ID | Matrix × Runner | Billed Mins | Rate/Min | Cost/Run | Monthly (`{:.0}` runs) |\n\
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: |\n\
+{}\n</details>\n",
+            rest.len(),
+            rest_usd,
+            r.monthly_runs,
+            rest_rows.trim_end()
+        );
+    }
+    (rows, overflow_details)
+}
+
 fn build_agent_meta_comment_breakdown(r: &BreakdownReport) -> String {
     let prov = r
         .detected_providers
@@ -1679,58 +1897,20 @@ fn render_breakdown_markdown_body(r: &BreakdownReport) -> String {
         ranked.iter().copied().take(max_default_rows).collect()
     };
 
-    let app_costs = r.apportioned_job_monthly_costs();
-    let mut rows = String::new();
-    for &idx in &primary_indices {
-        let j = &r.jobs[idx];
-        let monthly_job_usd = app_costs[idx];
-        rows.push_str(&format!(
-            "| `{}` | `{}` | `{}x {}` | `{:.1}m` | `${:.4}/m` | `${:.3}` | **`${:.2}/mo`** |\n",
-            short_workflow_label(&j.workflow_file),
-            j.job_id,
-            j.matrix_combination_count,
-            j.runner_label,
-            j.total_billed_mins_all_matrix,
-            j.rate_per_min_usd,
-            j.run_compute_cost_usd,
-            monthly_job_usd
-        ));
-    }
-
-    let mut overflow_details = String::new();
-    if !full_table && r.jobs.len() > max_default_rows {
-        let rest_indices = &ranked[max_default_rows..];
-        let mut rest_rows = String::new();
-        let mut rest_mo_usd = 0.0_f64;
-        for &idx in rest_indices {
-            let j = &r.jobs[idx];
-            let monthly_job_usd = app_costs[idx];
-            rest_mo_usd += monthly_job_usd;
-            rest_rows.push_str(&format!(
-                "| `{}` | `{}` | `{}x {}` | `{:.1}m` | `${:.4}/m` | `${:.3}` | **`${:.2}/mo`** |\n",
-                short_workflow_label(&j.workflow_file),
-                j.job_id,
-                j.matrix_combination_count,
-                j.runner_label,
-                j.total_billed_mins_all_matrix,
-                j.rate_per_min_usd,
-                j.run_compute_cost_usd,
-                monthly_job_usd
-            ));
-        }
-        overflow_details = format!(
-            "\n<details>\n<summary>Expand remaining <code>{}</code> lower-cost workflow job(s) (<code>${:.2}/mo</code> combined)</summary>\n\n\
-| Workflow | Job ID | Matrix × Runner | Billed Mins | Rate/Min | Cost/Run | Monthly (`{:.0}` runs) |\n\
-| :--- | :--- | :--- | ---: | ---: | ---: | ---: |\n\
-{}\n</details>\n",
-            rest_indices.len(),
-            rest_mo_usd,
-            r.monthly_runs,
-            rest_rows.trim_end()
-        );
-    }
+    let measured_table = is_measured(r) && r.headline_basis == "measured";
+    let (rows, overflow_details) = if measured_table {
+        measured_markdown_table(r, full_table)
+    } else {
+        static_markdown_table(r, full_table, max_default_rows, ranked, primary_indices)
+    };
 
     let mut notes_md = render_applicable_summary_notes_markdown(r);
+    if measured_table {
+        notes_md.push_str(&format!(
+            "\n> YAML jobs with no run in window: {} (not priced; matched by job id)\n",
+            r.yaml_jobs_not_run_in_window
+        ));
+    }
     notes_md.push_str(&render_assumptions_markdown(r));
     let tag = basis_tag(r);
     let agent_meta = build_agent_meta_comment_breakdown(r);
@@ -1738,7 +1918,7 @@ fn render_breakdown_markdown_body(r: &BreakdownReport) -> String {
     format!(
         "<!-- minici-cost-comment -->\n\
 ### 💰 MiniCI CI/CD Cost & Quota Breakdown (`{:.2} ms`)\n\n\
-**Summary** `{tag}`: `{}` workflow(s) • `{}` expanded matrix job(s) • **`${:.2}/mo`** gross compute (**`${:.2}/mo`** net billed, {}) • **Dev Wait `[est.]`:** `${:.2}/mo` (`{:.1}m` critical path, 40% context-switch loss)\n\n\
+**Summary** `{tag}`: `{}` workflow(s) • `{}` expanded matrix job(s) • **`${:.2}/mo`** gross compute ({}, {}) • **Dev Wait `[est.]`:** `${:.2}/mo` (`{:.1}m` critical path, 40% context-switch loss)\n\n\
 | Workflow | Job ID | Matrix × Runner | Billed Mins | Rate/Min | Cost/Run | Monthly (`{:.0}` runs) |\n\
 | :--- | :--- | :--- | ---: | ---: | ---: | ---: |\n\
 {rows}| **OVERALL TOTAL** | **`{} job(s)`** | **`{}`** | **`{:.1}m`** | — | **`${:.3}`** | **`${:.2}/mo`** |\n\
@@ -1747,7 +1927,7 @@ fn render_breakdown_markdown_body(r: &BreakdownReport) -> String {
         r.total_workflows,
         r.total_expanded_matrix_jobs,
         r.gross_monthly_compute_cost_usd,
-        r.net_billed_monthly_compute_cost_usd,
+        r.billed_display(),
         quota_phrase(r.free_tier_quota_burn_pct, r.monthly_billed_mins, r.free_tier_included_mins),
         r.monthly_dev_wait_cost_usd,
         r.critical_path_wait_mins_per_run,
