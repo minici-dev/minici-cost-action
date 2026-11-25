@@ -278,6 +278,12 @@ fn window_summary_lines(r: &BreakdownReport) -> Vec<String> {
         Some(m) => {
             let mut lines = m.summary_lines();
             lines.push(format!("Monthly basis  : {} (30-day projection)", m.window.projection_basis()));
+            if !r.measured_unmapped_runner_labels.is_empty() {
+                lines.push(format!(
+                    "Unmapped runners : {} (no catalog rate; $0)",
+                    r.measured_unmapped_runner_labels.join(", ")
+                ));
+            }
             lines
         }
         None => vec![
@@ -317,6 +323,10 @@ fn insert_after_first_line(body: String, block: &str) -> String {
 
 /// True when figures come from real run history / billing CSV rather than YAML + assumptions.
 pub(crate) fn is_measured(r: &BreakdownReport) -> bool {
+    // A synced window whose headline stayed on the YAML estimate (partial window) is not a measured headline.
+    if r.window_metrics.is_some() && r.headline_basis == "static_estimate" {
+        return false;
+    }
     !r.provenance_mode.is_empty() && r.provenance_mode != "static_heuristic"
 }
 

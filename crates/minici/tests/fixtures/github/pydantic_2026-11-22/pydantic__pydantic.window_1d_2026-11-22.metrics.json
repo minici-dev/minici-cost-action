@@ -1,0 +1,30 @@
+{
+  "repo": "pydantic/pydantic",
+  "window": {
+    "from": "2026-11-22",
+    "to": "2026-11-22",
+    "days": 1,
+    "timezone": "UTC",
+    "mode": "full"
+  },
+  "runs": 12,
+  "workflows_total": 13,
+  "workflows_active": 13,
+  "jobs_all": 178,
+  "job_runs": 120,
+  "billed_minutes": 449,
+  "avg_job_s": 194,
+  "avg_queue_s": 3,
+  "failure_rate_pct": 5.8,
+  "failed_minutes": 12,
+  "minutes_by_runner": {
+    "": 0,
+    "-latest": 0,
+    "macos-15-intel": 32,
+    "macos-latest": 68,
+    "ubuntu-22.04": 0,
+    "ubuntu-24.04": 77,
+    "ubuntu-latest": 197,
+    "windows-latest": 75
+  }
+}
