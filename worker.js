@@ -1,3 +1,4 @@
+import { PRICE_CRON, runPriceCron, handleCatalogLatest, handleCloudPrice } from "./pricing-pipeline.js";
 const RATES_ETAG = "\"minici-rates-v0.9.1\"";
 
 const CORS_HEADERS = {
@@ -1498,10 +1499,13 @@ async function dispatchFridayFinOpsDigests(env) {
 
 export default {
   async scheduled(event, env, ctx) {
+    const job = event && event.cron === PRICE_CRON
+      ? runPriceCron(env)
+      : dispatchFridayFinOpsDigests(env);
     if (ctx && typeof ctx.waitUntil === "function") {
-      ctx.waitUntil(dispatchFridayFinOpsDigests(env));
+      ctx.waitUntil(job);
     } else {
-      await dispatchFridayFinOpsDigests(env);
+      await job;
     }
   },
 
@@ -1530,6 +1534,10 @@ export default {
         url.pathname.startsWith("/r/"))
     ) {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    if (url.pathname === "/api/catalog/latest" && (request.method === "GET" || request.method === "HEAD")) {
+      return handleCatalogLatest(request, env);
     }
 
     if (url.pathname === "/health" || url.pathname === "/api/health") {
@@ -2440,6 +2448,11 @@ export default {
             headers: { "content-type": "application/json; charset=utf-8", ...CORS_HEADERS }
           }
         );
+      }
+
+      // 5-price. `GET /v1/cloud/price` — cloud machine list price via Infracost (server-side key only)
+      if (url.pathname === "/v1/cloud/price" && request.method === "GET") {
+        return handleCloudPrice(url, env);
       }
 
       // 5a. `GET /v1/cloud/me` — Verify key & return entitlement + custom enterprise rate overrides
