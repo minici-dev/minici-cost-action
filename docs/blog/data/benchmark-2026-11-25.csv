@@ -1,3 +1,4 @@
 repo,window_utc,window_mode,truth_job_runs,minici_job_runs,truth_min,minici_min,min_diff_pct,truth_usd_month,minici_usd_month,usd_diff_pct,blog_posted_usd_month,blog_vs_truth_pct,unmapped_billed_min_truth_minici,status
 "ollama/ollama","2026-11-22","full",9,9,36,36,"0",35.88,35.88,"0",2606.66,"7164.94","0/0","OK"
 "pydantic/pydantic","2026-11-22","full",120,120,449,449,"0",257.82,257.82,"0",5395.87,"1992.88","0/0","OK"
+"langchain-ai/langchain","2026-11-22","full",204,203,309,309,"0",55.44,55.62,"0.32",293.57,"429.53","1/1","OK"
