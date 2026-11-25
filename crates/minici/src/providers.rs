@@ -15,6 +15,7 @@
 //!                         backed by `~/.minici/cloud_prices.json` + upstream cloud pricing GraphQL sync.
 
 use crate::catalog::{lookup_infracost_cloud_spec, resolve_runner_sku};
+use crate::curl_auth::{self, Auth, Provider};
 use crate::engine::{json_escape, ExpandedJobCost};
 use std::env;
 use std::fs;
@@ -1296,25 +1297,13 @@ fn resolve_cloud_instance_price_inner(instance_type: &str, region: &str, allow_n
                 "{{\"query\":\"{{ products(filter: {{ vendorName: \\\"{}\\\", service: \\\"{}\\\", region: \\\"{}\\\", attributeFilters: {} }}) {{ onDemand: prices(filter: {{ purchaseOption: \\\"on_demand\\\" }}) {{ USD }} spot: prices(filter: {{ purchaseOption: \\\"spot\\\" }}) {{ USD }} }} }}\"}}",
                 vendor, service, lower_reg, attr_filters
             );
-            if let Ok(out) = Command::new("curl")
-                .args([
-                    "-fsSL",
-                    "--connect-timeout",
-                    "2",
-                    "-m",
-                    "4",
-                    "-X",
-                    "POST",
-                    "-H",
-                    "Content-Type: application/json",
-                    "-H",
-                    &format!("X-Api-Key: {}", api_key),
-                    "-d",
-                    &gql,
-                    "https://pricing.api.infracost.io/graphql",
-                ])
-                .output()
-            {
+            let auth = Auth::named(Provider::Infracost, "X-Api-Key", &api_key);
+            if let Ok(out) = curl_auth::request(
+                "https://pricing.api.infracost.io/graphql",
+                &["-fsSL", "--connect-timeout", "2", "-m", "4", "-X", "POST", "-H", "Content-Type: application/json"],
+                Some(&auth),
+                Some(&gql),
+            ) {
                 if out.status.success() {
                     let body = String::from_utf8_lossy(&out.stdout);
                     if let Some(usd_hr) = extract_named_graphql_usd(&body, "\"onDemand\":")

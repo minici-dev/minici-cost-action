@@ -10,6 +10,7 @@
 //!   4. Free-form natural-language FinOps queries (`minici ask`, MCP `minici_ask`, `@minici <question>`,
 //!      and `/minici` Slack mentions) grounded 100% in live `BreakdownReport` / `OptimizationReceipt` math!
 
+use crate::curl_auth::{self, Auth, Provider};
 use crate::engine::{analyze_path, compute_diff, json_escape};
 use crate::llm::{self, LlmConfig};
 use crate::optimizer::{run_surgical_optimizer_with_opts, MigrateOptions};
@@ -17,7 +18,6 @@ use crate::permissions;
 use std::env;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -189,24 +189,21 @@ pub fn query_systemone_single_choice(
         choice_json.join(","),
         allow_noul
     );
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-fsSL",
-        "--connect-timeout",
-        "2",
-        "-m",
-        "12",
-        "-X",
-        "POST",
-        "-H",
-        "Content-Type: application/json",
-    ]);
-    if let Ok(key) = env::var("TYPESAFE_API_KEY") {
-        if !key.trim().is_empty() {
-            cmd.arg("-H").arg(format!("Authorization: Bearer {}", key.trim()));
-        }
-    }
-    let out = cmd.arg("-d").arg(&payload).arg(url.trim()).output().ok()?;
+    // The Typesafe key is only attached when the endpoint is Typesafe's own host; otherwise the
+    // classifier is called without it.
+    let url = url.trim();
+    let auth = env::var("TYPESAFE_API_KEY")
+        .ok()
+        .filter(|key| !key.trim().is_empty())
+        .map(|key| Auth::bearer(Provider::Typesafe, &key))
+        .filter(|_| curl_auth::check_host(Provider::Typesafe, url).is_ok());
+    let out = curl_auth::request(
+        url,
+        &["-fsSL", "--connect-timeout", "2", "-m", "12", "-X", "POST", "-H", "Content-Type: application/json"],
+        auth.as_ref(),
+        Some(&payload),
+    )
+    .ok()?;
     if !out.status.success() {
         return None;
     }
