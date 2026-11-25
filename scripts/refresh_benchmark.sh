@@ -37,6 +37,12 @@ for r in $REPOS; do
      | {runs:($j|length), min:($m|to_entries|map(.value)|add//0),
         usd:($m|to_entries|map(.value*($rates[.key]//0))|add//0),
         unmapped_min:($m|to_entries|map(select($rates[.key]==null)|.value)|add//0)}' "$cache" 2>/dev/null) || truth='{}'
+  # OK only when both sides are comparable: minici window full, and every truth job has a runner label
+  if [[ "$status" == OK ]]; then
+    if [[ "$(jq -r '.metrics.window.mode // ""' "$WORK/$s.json" 2>/dev/null)" != full ]]; then status=MINICI_PARTIAL_WINDOW
+    elif [[ "$(jq -s '[.[]|select(.id!=null and .conclusion!="skipped" and ((.labels//[])|length)==0)]|length' "$cache" 2>/dev/null)" != 0 ]]; then status=TRUTH_UNLABELLED_JOBS
+    fi
+  fi
   posted=$(awk -F, -v r="$r" '$1==r{print $3}' docs/blog/data/blog-posted-2026-11-22.csv)
   row=$(jq -rn --arg r "$r" --arg d "$DATE" --arg st "$status" --arg posted "${posted:-0}" --argjson m "${mini:-{\}}" --argjson t "${truth:-{\}}" '
      def pct(a;b): if (b//0)==0 then "n/a" else (((a-b)/b)*100*100|round/100|tostring) end;
