@@ -189,7 +189,7 @@ pub trait CiProvider {
             if is_fork_mr {
                 0.008
             } else {
-                0.50
+                crate::assumptions::get("gitlab.public_project_cost_factor")
             }
         } else {
             1.0

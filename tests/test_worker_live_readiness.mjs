@@ -263,6 +263,62 @@ async function runTests() {
     }
   }
 
+  // ---------- G2. Linear webhook fail-closed ----------
+  {
+    const linBody = JSON.stringify({ type: "Comment", data: { body: "no invocation here" } });
+    const linEnv = { LINEAR_WEBHOOK_SECRET: "linear_check_secret" };
+    const linReq = (headers = {}, raw = linBody) =>
+      new Request("https://minici.dev/webhooks/linear", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: raw });
+    const sigOf = (secret, raw = linBody) => crypto.createHmac("sha256", secret).update(raw).digest("hex");
+
+    const unsignedNoSecret = await call(linReq(), {});
+    assert.equal(unsignedNoSecret.status, 401, "L1 unsigned Linear request with no secret must fail closed");
+    assert.equal((await json(unsignedNoSecret)).error, "invalid_linear_webhook_signature");
+
+    const unsignedWithSecret = await call(linReq(), linEnv);
+    assert.equal(unsignedWithSecret.status, 401, "L2 unsigned Linear request with secret must be 401");
+
+    const wrongSig = await call(linReq({ "linear-signature": sigOf("wrong") }), linEnv);
+    assert.equal(wrongSig.status, 401, "L3 wrong Linear signature must be 401");
+
+    const devOpen = await call(linReq(), { ...linEnv, LINEAR_WEBHOOK_SECRET: "", ALLOW_UNSIGNED_LINEAR_DEV: "true" });
+    assert.equal(devOpen.status, 200, "L4 explicit ALLOW_UNSIGNED_LINEAR_DEV=true allows unsigned dev calls");
+
+    const signed = await call(linReq({ "linear-signature": sigOf(linEnv.LINEAR_WEBHOOK_SECRET) }), linEnv);
+    assert.equal(signed.status, 200, "L5 valid Linear signature passes");
+    assert.equal((await json(signed)).reason, "no_minici_invocation");
+  }
+
+  // ---------- G3. Slack interactive buttons (/slack/interactions) ----------
+  {
+    const interactionBody = (actionId, value = "demo/app") =>
+      new URLSearchParams({
+        payload: JSON.stringify({
+          type: "block_actions",
+          user: { username: "alice" },
+          actions: [{ action_id: actionId, value }],
+          response_url: "https://example.invalid/not-slack"
+        })
+      }).toString();
+
+    const ack = await call(slackRequest("/slack/interactions", interactionBody("minici_action_ack_spike")));
+    assert.equal(ack.status, 200, "I1 signed ack button must return 200");
+    const ackJson = await json(ack);
+    assert.equal(ackJson.ok, true);
+    assert.equal(ackJson.action_id, "minici_action_ack_spike");
+    assert.equal(ackJson.repo, "demo/app");
+    assert.equal(ackJson.reply.response_type, "in_channel");
+    assert.equal(ackJson.reply.text, "CI spend delta on demo/app acknowledged by @alice.", "I1 ack text names repo and actor");
+    assert.ok(!outbound.some((c) => c.url.startsWith("https://example.invalid")), "I1 non-Slack response_url is never fetched");
+
+    const badSig = await call(slackRequest("/slack/interactions", interactionBody("minici_action_ack_spike"), { secret: "not_the_signing_secret" }));
+    assert.equal(badSig.status, 401, "I2 bad Slack signature on interactions must be 401");
+    assert.equal((await json(badSig)).error, "invalid_slack_signature");
+
+    const noSig = await call(slackRequest("/slack/interactions", interactionBody("minici_action_ack_spike"), { sig: "" }));
+    assert.equal(noSig.status, 401, "I3 empty signature header must be 401");
+  }
+
   // ---------- H. Canonical https://minici.dev URLs ----------
   {
     const readJson = (rel) => JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), "utf8").replace(/\{\{MINICI_API_URL\}\}/g, "https://minici.dev"));
