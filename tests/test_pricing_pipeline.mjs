@@ -83,12 +83,28 @@ const cellsToHtml = (text) =>
     .map((l) => (l.trim().startsWith("|") ? `<tr><td>${l.trim().slice(1).trim()}</td></tr>` : ""))
     .join("")}</table></body></html>`;
 
-function fakeFetch({ github = cellsToHtml(readFixture("docs/pricing-sources/github-actions-runner-pricing.txt")), githubStatus = 200, aws = awsDoc(0.005, 0.0034) } = {}) {
+// Saved vendor pages, served as the live text. They are already in cell form, so htmlToCellText leaves them as they are.
+const PAGE_FIXTURES = {
+  [P.SOURCE_URLS.gcp]: "docs/pricing-sources/gcp-cloud-build-pricing.txt",
+  [P.SOURCE_URLS.azure]: "docs/pricing-sources/azure-pipelines-pricing.txt",
+  [P.SOURCE_URLS.circleciResources]: "docs/pricing-sources/circleci-resource-classes.txt",
+  [P.SOURCE_URLS.circleciPricing]: "docs/pricing-sources/circleci-pricing.txt",
+  [P.SOURCE_URLS.gitlabMinutes]: "docs/pricing-sources/gitlab-compute-minutes.txt",
+  [P.SOURCE_URLS.gitlabPricing]: "docs/pricing-sources/gitlab-pricing.txt",
+  [P.SOURCE_URLS.bitbucket]: "docs/pricing-sources/bitbucket-pricing.txt",
+  [P.SOURCE_URLS.blacksmith]: "docs/pricing-sources/blacksmith-pricing.txt",
+  [P.SOURCE_URLS.warpbuild]: "docs/pricing-sources/warpbuild-pricing.txt",
+  [P.SOURCE_URLS.buildjet]: "docs/pricing-sources/buildjet-pricing.txt"
+};
+
+function fakeFetch({ github = cellsToHtml(readFixture("docs/pricing-sources/github-actions-runner-pricing.txt")), githubStatus = 200, aws = awsDoc(0.005, 0.0034), overrides = {} } = {}) {
   return async (url) => {
+    if (url in overrides) return overrides[url];
     if (url === P.SOURCE_URLS.github) {
       return new Response(githubStatus === 200 ? github : "", { status: githubStatus });
     }
     if (url === P.SOURCE_URLS.aws) return new Response(JSON.stringify(aws), { status: 200 });
+    if (url in PAGE_FIXTURES) return new Response(readFixture(PAGE_FIXTURES[url]), { status: 200 });
     throw new Error(`unexpected url ${url}`);
   };
 }
@@ -208,7 +224,8 @@ await test("a source that parses to zero rows is reported and its SKUs stay held
   const env = fakeEnv(kp.pkcs8B64);
   await P.runPriceCron(env, { fetchImpl: fakeFetch(), now: () => new Date(FETCHED) });
   const summary = await P.runPriceCron(env, { fetchImpl: fakeFetch({ github: "<html>maintenance page</html>" }), now: () => new Date(FETCHED) });
-  assert.deepEqual(summary.source_errors, ["github"]);
+  assert.deepEqual(summary.source_errors, ["github-actions"]);
+  assert.ok(summary.review.some((r) => r.reason === "parse_failed" && r.label === "source:github-actions"));
   const rates = JSON.parse(decodeEnvelope(env.kv.get(P.CATALOG_KV_KEY)).payloadText).rates;
   assert.equal(rates["ubuntu-latest"], 0.006);
 });
@@ -221,8 +238,123 @@ await test("cron keeps a source's SKUs held when its fetch fails", async () => {
   const { payloadText } = decodeEnvelope(env.kv.get(P.CATALOG_KV_KEY));
   const rates = JSON.parse(payloadText).rates;
   assert.equal(rates["ubuntu-latest"], 0.006, "github rate survives the outage");
-  assert.deepEqual(summary.source_errors, ["github"]);
-  assert.ok(summary.review.some((r) => r.reason === "fetch_failed" && r.label === "source:github"));
+  assert.deepEqual(summary.source_errors, ["github-actions"]);
+  assert.ok(summary.review.some((r) => r.reason === "fetch_failed" && r.label === "source:github-actions"));
+});
+
+// ---- Vendor parsers on the saved docs/pricing-sources pages ----
+
+const at = FETCHED;
+const fixture = (rel) => readFixture(`docs/pricing-sources/${rel}`);
+const rateOf = (rows, sku) => rows.find((r) => r.sku === sku)?.usd;
+// Every parsed row must map to an embedded catalog SKU (the table and the gate both rely on it).
+const everyRowMaps = (rows) => rows.every((r) => P.SKU_LABEL_MAP[r.provider]?.[r.sku]);
+
+await test("gcp parser reads the e2-standard-2 per-minute price", () => {
+  const rows = P.parseGcpCloudBuildPricing(fixture("gcp-cloud-build-pricing.txt"), at);
+  assert.deepEqual(rows.map((r) => [r.sku, r.usd, r.unit]), [["e2-standard-2", 0.006, "minute"]]);
+  assert.ok(everyRowMaps(rows));
+});
+
+await test("azure parser reads the parallel-job monthly price and never emits it as a per-minute rate", () => {
+  const rows = P.parseAzurePipelinesPricing(fixture("azure-pipelines-pricing.txt"), at);
+  assert.deepEqual(rows.map((r) => [r.sku, r.usd, r.unit]), [["parallel-job-month", 40, "parallel_job_month"]]);
+  assert.ok(everyRowMaps(rows));
+  assert.deepEqual(P.toLabelRates(rows), {}, "monthly rows never reach the per-minute rates");
+});
+
+await test("circleci parsers convert credits/min at $15 per 25,000 credits", () => {
+  const credit = P.parseCircleciCreditUsd(fixture("circleci-pricing.txt"));
+  assert.ok(Math.abs(credit - 0.0006) < 1e-12);
+  const rows = P.parseCircleciResourceClasses(fixture("circleci-resource-classes.txt"), credit, at);
+  assert.equal(rateOf(rows, "(x86) Docker/Medium"), 0.006, "10 credits/min");
+  assert.equal(rateOf(rows, "(x86) Docker/Large"), 0.012, "20 credits/min");
+  assert.equal(rateOf(rows, "(Arm) Docker/Medium"), 0.0078, "13 credits/min");
+  assert.ok(everyRowMaps(rows));
+  assert.equal(P.parseCircleciCreditUsd("no credit price here"), null);
+  assert.deepEqual(P.parseCircleciResourceClasses(fixture("circleci-resource-classes.txt"), null, at), []);
+});
+
+await test("gitlab parser: cost factor x $0.010 per compute minute, from both saved pages", () => {
+  const rows = P.parseGitlabComputeRows(fixture("gitlab-compute-minutes.txt"), fixture("gitlab-pricing.txt"), at);
+  assert.equal(rateOf(rows, "Linux x86-64/small"), 0.01);
+  assert.equal(rateOf(rows, "Linux x86-64/medium"), 0.02);
+  assert.equal(rateOf(rows, "Linux x86-64/large"), 0.03);
+  assert.equal(rateOf(rows, "macOS M1/medium"), 0.06);
+  assert.equal(rows.length, 4, "unmapped runner types (GPU, Arm64, Windows) are dropped");
+  assert.ok(everyRowMaps(rows));
+});
+
+await test("bitbucket parser: $10 per 1,000 extra minutes, 2x runner = 2 build minutes", () => {
+  const rows = P.parseBitbucketBuildMinutes(fixture("bitbucket-pricing.txt"), at);
+  assert.equal(rateOf(rows, "1x"), 0.01);
+  assert.equal(rateOf(rows, "2x"), 0.02);
+  assert.ok(everyRowMaps(rows));
+});
+
+await test("blacksmith, warpbuild and buildjet parsers read the 2 vCPU x64 price", () => {
+  const blacksmith = P.parseBlacksmithPricing(fixture("blacksmith-pricing.txt"), at);
+  const warpbuild = P.parseWarpbuildPricing(fixture("warpbuild-pricing.txt"), at);
+  const buildjet = P.parseBuildjetPricing(fixture("buildjet-pricing.txt"), at);
+  assert.equal(rateOf(blacksmith, "ubuntu-x64-2vcpu"), 0.004);
+  assert.equal(rateOf(warpbuild, "linux-x86-64-2vcpu"), 0.004);
+  assert.equal(rateOf(buildjet, "buildjet-2vcpu-ubuntu-2204"), 0.004);
+  for (const rows of [blacksmith, warpbuild, buildjet]) assert.ok(everyRowMaps(rows));
+});
+
+await test("every vendor parser returns [] (not a throw or a guess) on a page it does not recognise", () => {
+  const junk = "<html>maintenance</html>";
+  assert.deepEqual(P.parseGcpCloudBuildPricing(junk, at), []);
+  assert.deepEqual(P.parseAzurePipelinesPricing(junk, at), []);
+  assert.deepEqual(P.parseCircleciResourceClasses(junk, 0.0006, at), []);
+  assert.deepEqual(P.parseGitlabComputeRows(junk, junk, at), []);
+  assert.deepEqual(P.parseBitbucketBuildMinutes(junk, at), []);
+  assert.deepEqual(P.parseBlacksmithPricing(junk, at), []);
+  assert.deepEqual(P.parseWarpbuildPricing(junk, at), []);
+  assert.deepEqual(P.parseBuildjetPricing(junk, at), []);
+});
+
+// ---- Parse failure on a live vendor page: previous rates stay published ----
+
+await test("a vendor page that fails to parse keeps its previous rate and records parse_failed in price_review", async () => {
+  const kp = makeKeyPair();
+  const env = fakeEnv(kp.pkcs8B64);
+  await P.runPriceCron(env, { fetchImpl: fakeFetch(), now: () => new Date(FETCHED) });
+  const before = JSON.parse(decodeEnvelope(env.kv.get(P.CATALOG_KV_KEY)).payloadText).rates;
+  assert.equal(before["cloudbuild-e2-standard-2"], 0.006);
+  const redesigned = new Response("<html><body>We moved our pricing page</body></html>", { status: 200 });
+  const summary = await P.runPriceCron(env, {
+    fetchImpl: fakeFetch({ overrides: { [P.SOURCE_URLS.gcp]: redesigned } }),
+    now: () => new Date("2026-11-26T02:00:00.000Z")
+  });
+  const after = JSON.parse(decodeEnvelope(env.kv.get(P.CATALOG_KV_KEY)).payloadText).rates;
+  assert.equal(after["cloudbuild-e2-standard-2"], 0.006, "stale-but-previous, never empty");
+  assert.equal(after["ubuntu-latest"], 0.006, "other vendors still publish");
+  assert.deepEqual(summary.source_errors, ["gcp-cloud-build"]);
+  assert.deepEqual(
+    summary.review.map((r) => [r.label, r.reason]),
+    [["source:gcp-cloud-build", "parse_failed"]],
+    "no spurious 'disappeared' row for the held label"
+  );
+  const pr = env.d1Log.price_review.at(-1);
+  assert.equal(pr[2], "source:gcp-cloud-build");
+  assert.equal(pr[5], "parse_failed");
+});
+
+await test("a failed Azure parse never publishes the monthly price, and a failed Blacksmith parse keeps the microVM rate", async () => {
+  const kp = makeKeyPair();
+  const env = fakeEnv(kp.pkcs8B64);
+  await P.runPriceCron(env, { fetchImpl: fakeFetch(), now: () => new Date(FETCHED) });
+  const rates = JSON.parse(decodeEnvelope(env.kv.get(P.CATALOG_KV_KEY)).payloadText).rates;
+  assert.equal(rates["azure-pipelines-ms-hosted"], undefined, "azure has no per-minute row to publish");
+  assert.equal(rates["third-party-microvm-2vcpu"], 0.004);
+  const summary = await P.runPriceCron(env, {
+    fetchImpl: fakeFetch({ overrides: { [P.SOURCE_URLS.blacksmith]: new Response("<p>Ubuntu x64</p>", { status: 200 }) } }),
+    now: () => new Date(FETCHED)
+  });
+  assert.ok(summary.source_errors.includes("blacksmith"));
+  const next = JSON.parse(decodeEnvelope(env.kv.get(P.CATALOG_KV_KEY)).payloadText).rates;
+  assert.equal(next["third-party-microvm-2vcpu"], 0.004, "WarpBuild/BuildJet publish the same 2 vCPU label");
 });
 
 await test("worker scheduled() routes the 02:00 cron to the price job and the Friday cron to digests", async () => {
