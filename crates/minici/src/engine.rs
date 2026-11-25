@@ -12,14 +12,10 @@
 //!    - **Paid-Tier / FinOps Metrics:** Billed Runner Compute Cost (`$`), Hidden Artifact Storage Markup (`$0.25/GB` vs `$0.023` S3),
 //!      and the `5,000 min/mo` Self-Hosted / Blacksmith Break-Even analysis.
 
+use crate::assumptions;
 use crate::catalog::{
     infracost_aws_nat_gateway_rate_usd, infracost_ec2_runner_profile, resolve_runner_sku,
     stack_cache_savings_profile, vendor_cache_mechanics,
-    ARTIFACT_STORAGE_S3_INTELLIGENT_USD_PER_GB_MO, ARTIFACT_STORAGE_S3_USD_PER_GB_MO,
-    ARTIFACT_STORAGE_VENDOR_USD_PER_GB_MO, AWS_CROSS_AZ_USD_PER_GB, AWS_CROSS_REGION_USD_PER_GB,
-    AWS_INTERNET_EGRESS_USD_PER_GB, AWS_VPC_ENDPOINT_USD_PER_GB,
-    SELF_HOSTED_BREAKEVEN_MINS_PER_MONTH, SELF_HOSTED_C5_4XLARGE_SPOT_BREAKEVEN_MINS,
-    SELF_HOSTED_VPS_BASE_MONTHLY_USD,
 };
 use crate::providers::{
     compute_5layer_platform_switching_tco, is_github_larger_runner_job, select_provider_plugin,
@@ -60,11 +56,11 @@ impl Default for UsageConfig {
     fn default() -> Self {
         Self {
             tier: "auto".to_string(),
-            prs_per_week: 25.0,
-            pushes_per_pr: 4.0,
-            dev_hourly_rate_usd: 65.0,
-            artifact_gb_per_run: 0.25,
-            artifact_retention_days: 30,
+            prs_per_week: crate::assumptions::get("prs_per_week"),
+            pushes_per_pr: crate::assumptions::get("pushes_per_pr"),
+            dev_hourly_rate_usd: crate::assumptions::get("dev_hourly_rate_usd"),
+            artifact_gb_per_run: crate::assumptions::get("artifact_gb_per_run"),
+            artifact_retention_days: crate::assumptions::get("artifact_retention_days") as u32,
         }
     }
 }
@@ -729,6 +725,8 @@ pub struct BreakdownReport {
     pub exceeds_5000m_self_hosted_breakeven: bool,
     pub cost_components: CostComponentsBreakdown,
     pub jobs: Vec<ExpandedJobCost>,
+    /// Window totals from the live sync (`None` for static estimates).
+    pub window_metrics: Option<crate::window::WindowMetrics>,
 }
 
 impl BreakdownReport {
@@ -874,7 +872,7 @@ impl BreakdownReport {
             .map(|p| format!("\"{}\"", json_escape(p)))
             .collect();
         format!(
-            "{{\n  \"schema\": \"minici.compact.v1\",\n  \"target_path\": \"{}\",\n  \"provenance_mode\": \"{}\",\n  \"execution_time_ms\": {:.3},\n  \"detected_providers\": [{}],\n  \"total_workflows\": {},\n  \"total_defined_jobs\": {},\n  \"total_expanded_matrix_jobs\": {},\n  \"billed_mins_per_run\": {:.2},\n  \"critical_path_wait_mins_per_run\": {:.2},\n  \"monthly_runs\": {:.1},\n  \"gross_monthly_compute_cost_usd\": {:.2},\n  \"net_billed_monthly_compute_cost_usd\": {:.2},\n  \"free_tier_quota_burn_pct\": {:.1},\n  \"monthly_dev_wait_cost_usd\": {:.2},\n  \"cost_per_merged_pr_usd\": {:.2},\n  \"spend_anomaly_alert_active\": {},\n  \"agent_digest\": {}\n}}",
+            "{{\n  \"schema\": \"minici.compact.v1\",\n  \"target_path\": \"{}\",\n  \"provenance_mode\": \"{}\",\n  \"execution_time_ms\": {:.3},\n  \"detected_providers\": [{}],\n  \"total_workflows\": {},\n  \"total_defined_jobs\": {},\n  \"total_expanded_matrix_jobs\": {},\n  \"billed_mins_per_run\": {:.2},\n  \"critical_path_wait_mins_per_run\": {:.2},\n  \"monthly_runs\": {:.1},\n  \"gross_monthly_compute_cost_usd\": {:.2},\n  \"net_billed_monthly_compute_cost_usd\": {:.2},\n  \"free_tier_quota_burn_pct\": {:.1},\n  \"monthly_dev_wait_cost_usd\": {:.2},\n  \"cost_per_merged_pr_usd\": {:.2},\n  \"spend_anomaly_alert_active\": {},\n  \"agent_digest\": {}{}\n}}",
             json_escape(&normalize_ci_path(&self.target_path)),
             json_escape(&self.provenance_mode),
             self.execution_time_ms,
@@ -891,11 +889,43 @@ impl BreakdownReport {
             self.monthly_dev_wait_cost_usd,
             self.cost_components.cost_per_merged_pr_usd,
             self.cost_components.spend_anomaly_alert_active,
-            self.agent_digest_json()
+            self.agent_digest_json(),
+            self.window_json_tail()
         )
     }
 
+    /// `window`, `monthly_projection_basis`, and `metrics` keys for the compact JSON (empty when not measured).
+    fn window_json_tail(&self) -> String {
+        match &self.window_metrics {
+            None => String::new(),
+            Some(m) => format!(
+                ",\n  \"window\": {},\n  \"monthly_projection_basis\": \"{}\",\n  \"metrics\": {}",
+                m.window.to_json(),
+                m.window.projection_basis(),
+                m.to_json()
+            ),
+        }
+    }
+
+    /// Full JSON report. When window totals exist, appends `window` and `metrics` (the `metrics.json` shape).
     pub fn to_json(&self) -> String {
+        let base = self.to_json_base();
+        match &self.window_metrics {
+            None => base,
+            Some(m) => {
+                let body = base.trim_end().strip_suffix('}').unwrap_or(&base).trim_end();
+                format!(
+                    "{},\n  \"window\": {},\n  \"monthly_projection_basis\": \"{}\",\n  \"metrics\": {}\n}}",
+                    body,
+                    m.window.to_json(),
+                    m.window.projection_basis(),
+                    m.to_json()
+                )
+            }
+        }
+    }
+
+    fn to_json_base(&self) -> String {
         let provs: Vec<String> = self
             .detected_providers
             .iter()
@@ -982,7 +1012,7 @@ impl DiffReport {
             .collect();
         let nz = |v: f64| if v.abs() < 0.0005 { 0.0 } else { v };
         format!(
-            "{{\n  \"schema\": \"minici.diff.compact.v1\",\n  \"base_path\": \"{}\",\n  \"head_path\": \"{}\",\n  \"execution_time_us\": {},\n  \"base_expanded_jobs\": {},\n  \"head_expanded_jobs\": {},\n  \"delta_expanded_jobs\": {},\n  \"delta_billed_mins_per_run\": {:.2},\n  \"base_monthly_compute_usd\": {:.2},\n  \"head_monthly_compute_usd\": {:.2},\n  \"delta_monthly_compute_usd\": {:.2},\n  \"delta_monthly_compute_pct\": {:.1},\n  \"delta_monthly_dev_wait_usd\": {:.2},\n  \"total_job_changes\": {},\n  \"top_job_changes\": [{}],\n  \"head_agent_digest\": {}\n}}",
+            "{{\n  \"schema\": \"minici.diff.compact.v1\",\n  \"base_path\": \"{}\",\n  \"head_path\": \"{}\",\n  \"execution_time_us\": {},\n  \"base_expanded_jobs\": {},\n  \"head_expanded_jobs\": {},\n  \"delta_expanded_jobs\": {},\n  \"delta_billed_mins_per_run\": {:.2},\n  \"base_monthly_compute_usd\": {:.2},\n  \"head_monthly_compute_usd\": {:.2},\n  \"delta_monthly_compute_usd\": {:.2},\n  \"delta_monthly_compute_pct\": {:.1},\n  \"delta_monthly_dev_wait_usd\": {:.2},\n  \"total_job_changes\": {},\n  \"top_job_changes\": [{}],\n  \"head_agent_digest\": {}{}\n}}",
             json_escape(&normalize_ci_path(&self.base_path)),
             json_escape(&normalize_ci_path(&self.head_path)),
             self.execution_time_us,
@@ -997,7 +1027,8 @@ impl DiffReport {
             nz(self.delta_monthly_dev_wait_usd),
             self.job_changes.len(),
             ch.join(", "),
-            self.head_report.agent_digest_json()
+            self.head_report.agent_digest_json(),
+            self.head_report.window_json_tail()
         )
     }
 
@@ -1043,8 +1074,11 @@ fn load_usage_config(root: &Path, override_cfg: Option<UsageConfig>) -> UsageCon
         root
     };
     let usage_file = base_dir.join("minici-usage.yml");
+    // The repo file is the lowest explicit layer; `--assume`, env, and MCP values beat it.
+    assumptions::set_file_layer(Vec::new());
     if usage_file.is_file() {
         if let Ok(raw) = fs::read_to_string(&usage_file) {
+            assumptions::set_file_layer(assumptions::parse_file(&raw));
             for line in raw.lines() {
                 let t = line.trim();
                 if t.starts_with('#') || !t.contains(':') {
@@ -1052,6 +1086,9 @@ fn load_usage_config(root: &Path, override_cfg: Option<UsageConfig>) -> UsageCon
                 }
                 let parts: Vec<&str> = t.splitn(2, ':').collect();
                 let k = parts[0].trim();
+                if assumptions::is_explicit(k) {
+                    continue;
+                }
                 let v = parts[1]
                     .split('#')
                     .next()
@@ -3778,7 +3815,7 @@ fn eval_cron_field_count(field: &str, min_v: u32, max_v: u32) -> f64 {
 }
 
 /// Parses 5-field cron expressions in YAML (`cron: '0 2 * * *'`) into exact estimated monthly triggers (fixes D3!).
-fn estimate_cron_monthly_runs(raw_low: &str) -> Option<f64> {
+pub(crate) fn estimate_cron_monthly_runs(raw_low: &str) -> Option<f64> {
     let mut total = 0.0_f64;
     let mut found = false;
     for line in raw_low.lines() {
@@ -3799,17 +3836,19 @@ fn estimate_cron_monthly_runs(raw_low: &str) -> Option<f64> {
                 let mins_per_hr = eval_cron_field_count(min_f, 0, 59);
                 let hrs_per_day = eval_cron_field_count(hour_f, 0, 23);
                 let month_frac = (eval_cron_field_count(mon_f, 1, 12) / 12.0).clamp(1.0 / 12.0, 1.0);
+                let dpm = assumptions::get("days_per_month");
+                let wpm = assumptions::get("weeks_per_month");
                 let days_per_mo = if dom_f == "*" && dow_f == "*" {
-                    30.0
+                    dpm
                 } else if dom_f != "*" && dow_f == "*" {
-                    eval_cron_field_count(dom_f, 1, 31).min(30.0)
+                    eval_cron_field_count(dom_f, 1, 31).min(dpm)
                 } else if dom_f == "*" && dow_f != "*" {
-                    eval_cron_field_count(dow_f, 0, 6).min(7.0) * 4.33
+                    eval_cron_field_count(dow_f, 0, 6).min(7.0) * wpm
                 } else {
                     // POSIX cron OR-semantics when both DOM and DOW are restricted
-                    let dom_d = eval_cron_field_count(dom_f, 1, 31).min(30.0);
-                    let dow_d = eval_cron_field_count(dow_f, 0, 6).min(7.0) * 4.33;
-                    (dom_d + dow_d - (dom_d * dow_d / 30.0)).min(30.0)
+                    let dom_d = eval_cron_field_count(dom_f, 1, 31).min(dpm);
+                    let dow_d = eval_cron_field_count(dow_f, 0, 6).min(7.0) * wpm;
+                    (dom_d + dow_d - (dom_d * dow_d / dpm)).min(dpm)
                 };
                 total += mins_per_hr * hrs_per_day * days_per_mo * month_frac;
             }
@@ -4142,7 +4181,7 @@ fn detect_workflow_hygiene_signals(target: &Path) -> WorkflowHygieneSignals {
         // Per-workflow cadence: PR/push workflows scale with PR traffic (`wf_weight = 1.0`),
         // whereas schedule-only and manual/release-only workflows use FIXED monthly runs independent of PR traffic (fixes D1 & D2!).
         let parsed_cron_mo = if has_sched {
-            Some(estimate_cron_monthly_runs(raw_low).unwrap_or(30.0))
+            Some(estimate_cron_monthly_runs(raw_low).unwrap_or(assumptions::get("cron_unparsed_runs_per_month")))
         } else {
             None
         };
@@ -5385,7 +5424,7 @@ pub fn analyze_path_with_telemetry(
     };
     let billed_mins_per_run: f64 = jobs.iter().map(|j| j.total_billed_mins_all_matrix).sum();
 
-    let pr_monthly_runs = (usage.prs_per_week * usage.pushes_per_pr * 4.33).round();
+    let pr_monthly_runs = (usage.prs_per_week * usage.pushes_per_pr * assumptions::get("weeks_per_month")).round();
     let lookup_fixed_wf_runs = |wf_file: &str| -> Option<f64> {
         let wf_base = wf_file.rsplit('/').next().unwrap_or(wf_file);
         hygiene
@@ -5581,7 +5620,7 @@ pub fn analyze_path_with_telemetry(
                 .iter()
                 .map(|j| j.self_hosted_spot_run_cost_usd * j.effective_monthly_runs(monthly_runs))
                 .sum::<f64>()
-                + SELF_HOSTED_VPS_BASE_MONTHLY_USD)
+                + assumptions::get("self_hosted_vps_base_monthly_usd"))
                 * 100.0)
                 .round()
                 / 100.0,
@@ -5713,12 +5752,12 @@ pub fn analyze_path_with_telemetry(
     let fleet_nodes = if jobs.is_empty() {
         0_usize
     } else {
-        ((active_runner_hours_per_month / 720.0).ceil() as usize).max(1)
+        ((active_runner_hours_per_month / assumptions::get("fleet_hours_per_month")).ceil() as usize).max(1)
     };
     let always_on_runner_utilization_pct = if fleet_nodes == 0 {
         0.0
     } else {
-        (((active_runner_hours_per_month / ((fleet_nodes as f64) * 720.0)) * 100.0 * 10.0).round()
+        (((active_runner_hours_per_month / ((fleet_nodes as f64) * assumptions::get("fleet_hours_per_month"))) * 100.0 * 10.0).round()
             / 10.0)
             .min(100.0)
     };
@@ -5731,7 +5770,7 @@ pub fn analyze_path_with_telemetry(
     };
     let ephemeral_runner_recommended_mode = if jobs.is_empty() {
         "none".to_string()
-    } else if monthly_billed_mins < SELF_HOSTED_BREAKEVEN_MINS_PER_MONTH
+    } else if monthly_billed_mins < assumptions::get("self_hosted_breakeven_mins")
         && gross_monthly_compute_cost_usd < 150.0
     {
         "hosted-saas".to_string()
@@ -5821,10 +5860,10 @@ pub fn analyze_path_with_telemetry(
     let steady_state_stored_gb_configured = if let Some(obs_gb) = observed_art_gb_opt {
         (obs_gb * 100.0).round() / 100.0
     } else {
-        ((monthly_created_gb * (configured_retention_days as f64 / 30.0)) * 100.0).round() / 100.0
+        ((monthly_created_gb * (configured_retention_days as f64 / assumptions::get("days_per_month"))) * 100.0).round() / 100.0
     };
     let monthly_vendor_storage_configured_usd =
-        ((steady_state_stored_gb_configured * ARTIFACT_STORAGE_VENDOR_USD_PER_GB_MO) * 100.0)
+        ((steady_state_stored_gb_configured * crate::assumptions::get("artifact_storage_usd_per_gb_mo")) * 100.0)
             .round()
             / 100.0;
     let included_storage_gb = if visibility == RepoVisibility::Public {
@@ -5838,9 +5877,9 @@ pub fn analyze_path_with_telemetry(
         (steady_state_stored_gb_configured - included_storage_gb).max(0.0)
     };
     let net_billed_vendor_storage_configured_usd =
-        ((net_billable_storage_gb * ARTIFACT_STORAGE_VENDOR_USD_PER_GB_MO) * 100.0).round() / 100.0;
+        ((net_billable_storage_gb * crate::assumptions::get("artifact_storage_usd_per_gb_mo")) * 100.0).round() / 100.0;
     let monthly_infracost_s3_configured_usd =
-        ((steady_state_stored_gb_configured * ARTIFACT_STORAGE_S3_USD_PER_GB_MO) * 100.0).round()
+        ((steady_state_stored_gb_configured * assumptions::get("artifact_storage_s3_usd_per_gb_mo")) * 100.0).round()
             / 100.0;
     let monthly_artifact_storage_vendor_usd = monthly_vendor_storage_configured_usd;
     let monthly_artifact_storage_s3_usd = monthly_infracost_s3_configured_usd;
@@ -5854,19 +5893,19 @@ pub fn analyze_path_with_telemetry(
         } else {
             (
                 ((monthly_created_gb * 3.0) * 100.0).round() / 100.0,
-                ((monthly_created_gb * (14.0 / 30.0)) * 100.0).round() / 100.0,
+                ((monthly_created_gb * (14.0 / assumptions::get("days_per_month"))) * 100.0).round() / 100.0,
             )
         };
     let monthly_vendor_storage_90d_usd =
-        ((steady_state_stored_gb_90d * ARTIFACT_STORAGE_VENDOR_USD_PER_GB_MO) * 100.0).round()
+        ((steady_state_stored_gb_90d * crate::assumptions::get("artifact_storage_usd_per_gb_mo")) * 100.0).round()
             / 100.0;
     let monthly_vendor_storage_14d_usd =
-        ((steady_state_stored_gb_14d * ARTIFACT_STORAGE_VENDOR_USD_PER_GB_MO) * 100.0).round()
+        ((steady_state_stored_gb_14d * crate::assumptions::get("artifact_storage_usd_per_gb_mo")) * 100.0).round()
             / 100.0;
     let monthly_infracost_s3_standard_90d_usd =
-        ((steady_state_stored_gb_90d * ARTIFACT_STORAGE_S3_USD_PER_GB_MO) * 100.0).round() / 100.0;
+        ((steady_state_stored_gb_90d * assumptions::get("artifact_storage_s3_usd_per_gb_mo")) * 100.0).round() / 100.0;
     let monthly_infracost_s3_intelligent_14d_usd =
-        ((steady_state_stored_gb_14d * ARTIFACT_STORAGE_S3_INTELLIGENT_USD_PER_GB_MO) * 100.0)
+        ((steady_state_stored_gb_14d * assumptions::get("artifact_storage_s3_ia_usd_per_gb_mo")) * 100.0)
             .round()
             / 100.0;
 
@@ -5930,7 +5969,7 @@ pub fn analyze_path_with_telemetry(
             ((monthly_log_volume_gb * 3.10) * 100.0).round() / 100.0,
             ((monthly_log_volume_gb * 4.60) * 100.0).round() / 100.0,
             ((monthly_log_volume_gb * 2.10) * 100.0).round() / 100.0,
-            ((monthly_log_volume_gb * ARTIFACT_STORAGE_S3_USD_PER_GB_MO) * 100.0).round() / 100.0,
+            ((monthly_log_volume_gb * assumptions::get("artifact_storage_s3_usd_per_gb_mo")) * 100.0).round() / 100.0,
         )
     } else {
         (0.0, 0.0, 0.0, 0.0)
@@ -5972,7 +6011,7 @@ pub fn analyze_path_with_telemetry(
         (g * 100.0).round() / 100.0
     };
     let worst_case_rate_per_gb = 0.80 * infracost_aws_nat_gateway_per_gb_usd
-        + 0.20 * (infracost_aws_nat_gateway_per_gb_usd + AWS_INTERNET_EGRESS_USD_PER_GB);
+        + 0.20 * (infracost_aws_nat_gateway_per_gb_usd + assumptions::get("aws_internet_egress_usd_per_gb"));
     let (
         monthly_infracost_private_subnet_nat_worst_case_usd,
         monthly_infracost_cross_region_registry_usd,
@@ -5980,8 +6019,8 @@ pub fn analyze_path_with_telemetry(
     ) = if has_cloud_vpc_egress {
         (
             ((monthly_transfer_gb * worst_case_rate_per_gb) * 100.0).round() / 100.0,
-            ((monthly_transfer_gb * AWS_CROSS_REGION_USD_PER_GB) * 100.0).round() / 100.0,
-            ((monthly_transfer_gb * 0.30 * AWS_VPC_ENDPOINT_USD_PER_GB) * 100.0).round() / 100.0,
+            ((monthly_transfer_gb * assumptions::get("aws_cross_region_usd_per_gb")) * 100.0).round() / 100.0,
+            ((monthly_transfer_gb * 0.30 * assumptions::get("aws_vpc_endpoint_usd_per_gb")) * 100.0).round() / 100.0,
         )
     } else {
         (0.0, 0.0, 0.0)
@@ -6278,7 +6317,7 @@ pub fn analyze_path_with_telemetry(
             / 100.0;
     let deflake_project_est_cost_usd = if jobs.is_empty() { 0.0 } else { 4000.0 };
     let deflake_payback_weeks = if monthly_savings_at_1pct_target_usd > 0.0 {
-        (((deflake_project_est_cost_usd / (monthly_savings_at_1pct_target_usd / 4.333)) * 100.0)
+        (((deflake_project_est_cost_usd / (monthly_savings_at_1pct_target_usd / assumptions::get("weeks_per_month"))) * 100.0)
             .round()
             / 100.0)
             .min(52.0)
@@ -6327,13 +6366,13 @@ pub fn analyze_path_with_telemetry(
         let win_days = active_telemetry
             .as_ref()
             .map(|t| t.window_days.max(1) as f64)
-            .unwrap_or(30.0);
+            .unwrap_or(assumptions::get("analysis_window_days"));
         let eff_rate = if billed_mins_per_run > 0.0 {
             gross_compute_cost_per_run_usd / billed_mins_per_run
         } else {
             0.006
         };
-        let monthly_wasted = wasted_mins * (30.0 / win_days) * eff_rate;
+        let monthly_wasted = wasted_mins * (assumptions::get("days_per_month") / win_days) * eff_rate;
         ((monthly_wasted) * 100.0).round() / 100.0
     } else {
         ((uncancelled_monthly_usd * 0.15) * 100.0).round() / 100.0
@@ -6352,7 +6391,7 @@ pub fn analyze_path_with_telemetry(
     // Implied active contributors derived dynamically from monthly build minutes (~1,500-2,000 mins/dev/mo) & run frequency (~5 pushes/dev/day)
     let runs_per_day = monthly_runs / 21.65;
     let devs_from_runs = (runs_per_day / 5.0).ceil().max(1.0) as usize;
-    let devs_from_mins = (monthly_billed_mins / 1600.0).ceil().max(1.0) as usize;
+    let devs_from_mins = (monthly_billed_mins / assumptions::get("dev_mins_per_dev_month")).ceil().max(1.0) as usize;
     let implied_active_devs = if jobs.is_empty() {
         0
     } else if let Some(obs_devs) = active_telemetry
@@ -6738,7 +6777,7 @@ pub fn analyze_path_with_telemetry(
             / 100.0;
         // Bitbucket Pipelines Premium: $6.60/seat + 3,500 workspace mins ($0.010/min overage, vCPU-scaled 1x/2x/4x/8x)
         let bb_mac_addon = if monthly_mac_mins > 0.0 {
-            ((monthly_mac_mins / 8500.0).ceil().max(1.0)) * 28.0
+            ((monthly_mac_mins / assumptions::get("mac_mins_per_lane_month")).ceil().max(1.0)) * assumptions::get("mac_lane_usd")
         } else {
             0.0
         };
@@ -6750,7 +6789,7 @@ pub fn analyze_path_with_telemetry(
             / 100.0;
         // Buildkite Pro + BYO Agents: Free for <=5 users & <=10 concurrent jobs; Pro $30/seat + ~$30/agent
         let bk_agents = (((monthly_vcpu_scaled_linux_mins + monthly_win_mins + monthly_mac_mins)
-            / 8500.0)
+            / assumptions::get("mac_mins_per_lane_month"))
             .ceil()
             .max(1.0))
         .min(peak_concurrent_jobs_per_run.max(1) as f64)
@@ -6784,7 +6823,7 @@ pub fn analyze_path_with_telemetry(
             .round()
             / 100.0;
         // Azure Pipelines: 1 free hosted job (<=1,800 mins & 1 lane = $0); buying >=1 paid $40/mo parallel job removes the 1,800m cap on ALL lanes (`G6`)
-        let az_paid_lanes = ((monthly_billed_mins / 7500.0).ceil() as usize)
+        let az_paid_lanes = ((monthly_billed_mins / assumptions::get("paid_mins_per_lane_month")).ceil() as usize)
             .max(peak_concurrent_jobs_per_run.min(4))
             .max(1);
         let az_tco = if monthly_billed_mins <= 1800.0 && peak_concurrent_jobs_per_run <= 1 {
@@ -7200,7 +7239,7 @@ pub fn analyze_path_with_telemetry(
         // Compute macOS Codemagic M2 flat plan ($332.50/mo) & Buildkite Mac mini fleet ($25/mini + seats) whenever macOS jobs exist
         let (cm_annual_mo, bk_mac_tco, ios_mac_sav) = if macos_mins_per_run > 0.0 {
             let cm = 332.50_f64; // $3,990/yr flat unmetered Mac mini M2 (3 concurrent slots)
-            let minis_needed = ((monthly_mac_mins / 9000.0).ceil().max(1.0)) as f64;
+            let minis_needed = ((monthly_mac_mins / assumptions::get("mac_mins_per_mini_month")).ceil().max(1.0)) as f64;
             let bk_seat_usd = if implied_active_devs <= 5 && macos_concurrent_jobs_per_run <= 10 {
                 0.0
             } else {
@@ -7402,7 +7441,7 @@ pub fn analyze_path_with_telemetry(
     {
         (obs_prs as f64).max(1.0)
     } else {
-        (usage.prs_per_week * 4.33).max(1.0)
+        (usage.prs_per_week * assumptions::get("weeks_per_month")).max(1.0)
     };
     let est_monthly_deploys = if jobs.is_empty() {
         0.0
@@ -7515,7 +7554,8 @@ pub fn analyze_path_with_telemetry(
         0_u32
     } else {
         let frac_of_month = (free_tier_included_mins / projected_eom_pool_mins).clamp(0.03, 1.0);
-        ((frac_of_month * 30.0).ceil() as u32).clamp(1, 30)
+        let d = assumptions::get("days_per_month");
+        ((frac_of_month * d).ceil() as u32).clamp(1, d as u32)
     };
     // Exact per-job `timeout-minutes` scan & per-job runner rate × matrix count (Fixes Bug #30.1 & #30.2)
     let mut distinct_missing_timeout: Vec<(&str, &str)> = Vec::new();
@@ -7660,8 +7700,8 @@ pub fn analyze_path_with_telemetry(
         infracost_ec2_spot_hourly_usd: ec2_spot_hr,
         infracost_ec2_surrounding_overhead_monthly_usd,
         macos_self_hosted_mac_mini_monthly_usd,
-        self_hosted_breakeven_mins_t3_medium: SELF_HOSTED_BREAKEVEN_MINS_PER_MONTH,
-        self_hosted_breakeven_mins_c5_4xlarge_spot: SELF_HOSTED_C5_4XLARGE_SPOT_BREAKEVEN_MINS,
+        self_hosted_breakeven_mins_t3_medium: assumptions::get("self_hosted_breakeven_mins"),
+        self_hosted_breakeven_mins_c5_4xlarge_spot: assumptions::get("self_hosted_spot_breakeven_mins"),
         always_on_runner_utilization_pct,
         ephemeral_runner_recommended_mode,
         ephemeral_cold_start_wait_tax_monthly_usd,
@@ -7707,10 +7747,10 @@ pub fn analyze_path_with_telemetry(
         infracost_cloud_region,
         est_transfer_gb_per_run,
         monthly_transfer_gb,
-        infracost_aws_internet_egress_per_gb_usd: AWS_INTERNET_EGRESS_USD_PER_GB,
+        infracost_aws_internet_egress_per_gb_usd: assumptions::get("aws_internet_egress_usd_per_gb"),
         infracost_aws_nat_gateway_per_gb_usd,
-        infracost_aws_cross_az_per_gb_usd: AWS_CROSS_AZ_USD_PER_GB,
-        infracost_aws_cross_region_per_gb_usd: AWS_CROSS_REGION_USD_PER_GB,
+        infracost_aws_cross_az_per_gb_usd: assumptions::get("aws_cross_az_usd_per_gb"),
+        infracost_aws_cross_region_per_gb_usd: assumptions::get("aws_cross_region_usd_per_gb"),
         monthly_infracost_private_subnet_nat_worst_case_usd,
         monthly_infracost_cross_region_registry_usd,
         monthly_infracost_vpc_endpoint_cache_optimized_usd,
@@ -7873,6 +7913,7 @@ pub fn analyze_path_with_telemetry(
     let elapsed_us = t0.elapsed().as_micros().max(1);
 
     BreakdownReport {
+        window_metrics: active_telemetry.as_ref().and_then(|t| t.window_metrics.clone()),
         target_path: target.display().to_string(),
         provenance_mode,
         execution_time_us: elapsed_us,
@@ -7904,7 +7945,7 @@ pub fn analyze_path_with_telemetry(
         monthly_blacksmith_cost_usd,
         monthly_self_hosted_spot_cost_usd,
         exceeds_5000m_self_hosted_breakeven: monthly_billed_mins
-            >= SELF_HOSTED_BREAKEVEN_MINS_PER_MONTH,
+            >= assumptions::get("self_hosted_breakeven_mins"),
         cost_components,
         jobs,
     }
