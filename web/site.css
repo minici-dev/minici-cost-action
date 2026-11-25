@@ -42,6 +42,14 @@ strong { color: var(--text); }
 .card.featured { border-color: var(--emerald); }
 .btn { display: inline-block; margin-top: 12px; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--border); color: var(--text); text-decoration: none; font-size: 0.95rem; }
 .btn.primary { background: var(--emerald); border-color: var(--emerald); color: #04110c; font-weight: 600; }
+.waitlist label { display: block; margin-top: 12px; font-size: 0.95rem; }
+.waitlist input[type="email"], .waitlist input[type="text"], .waitlist select { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
+.waitlist fieldset { border: 1px solid var(--border); border-radius: 6px; margin: 12px 0 0; padding: 8px 12px 12px; }
+.waitlist fieldset label { margin-top: 6px; }
+.waitlist fieldset label input[type="text"] { margin-top: 4px; }
+.waitlist input[type="checkbox"] { margin-right: 6px; }
+.waitlist #waitlist-status { font-size: 0.95rem; color: var(--muted); }
+.hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .note { border-left: 3px solid var(--amber); padding: 10px 14px; background: var(--card); border-radius: 0 6px 6px 0; margin: 16px 0; }
 table { width: 100%; border-collapse: collapse; margin: 12px 0 20px; font-size: 0.95rem; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
