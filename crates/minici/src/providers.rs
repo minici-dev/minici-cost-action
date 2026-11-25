@@ -1230,6 +1230,27 @@ pub fn resolve_cloud_instance_price(
     region: &str,
     allow_network: bool,
 ) -> CloudInstanceQuote {
+    // Entitled + online: the MiniCI route (`GET /v1/cloud/price`, 2s budget) supplies the on-demand rate.
+    // Any miss keeps the local resolution, so the route never makes a quote worse than before.
+    let local = resolve_cloud_instance_price_inner(instance_type, region, false);
+    if allow_network && local.vendor == "aws" && std::env::var("MINICI_NO_UPDATE").map(|v| v != "1").unwrap_or(true) {
+        let (key, api_url) = crate::load_saved_cloud_credentials();
+        let route = crate::catalog_remote::live_cloud_price(key.is_some(), || {
+            key.as_deref().and_then(|k| {
+                crate::catalog_remote::fetch_cloud_price(&api_url, k, "aws", &local.region, &local.instance_type)
+            })
+        });
+        if let Some(usd) = route {
+            return CloudInstanceQuote { on_demand_hourly_usd: usd, source: "live_cloud_route".to_string(), ..local };
+        }
+    }
+    if allow_network {
+        return resolve_cloud_instance_price_inner(instance_type, region, true);
+    }
+    local
+}
+
+fn resolve_cloud_instance_price_inner(instance_type: &str, region: &str, allow_network: bool) -> CloudInstanceQuote {
     let raw_lower = instance_type.trim().to_ascii_lowercase();
     let detected_vendor = infer_cloud_vendor(&raw_lower);
     let lower_inst = strip_cloud_vendor_prefix(&raw_lower).to_string();
