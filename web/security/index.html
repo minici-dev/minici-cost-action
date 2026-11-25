@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Security — MiniCI</title>
+  <meta name="description" content="MiniCI security model: read-only token scopes, local-first analysis, and private vulnerability reporting through GitHub." />
+  <link rel="canonical" href="https://minici.dev/security/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <link rel="stylesheet" href="/site.css" />
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="/">MiniCI</a>
+      <nav class="links">
+        <a href="/install/">Install</a>
+        <a href="/pricing/">Pricing</a>
+        <a href="/docs/">Docs</a>
+        <a href="/security/" aria-current="page">Security</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <h1>Security</h1>
+    <p class="lead">MiniCI analyses CI configuration and cost data. It does not need write access to your repositories, and the core tools do not need a provider API key.</p>
+
+    <h2>Security model</h2>
+    <ul>
+      <li><strong>Read-only analysis.</strong> The CLI checks token scopes and prints a security advisory if a token has more access than the analysis needs. Run <code>minici permissions check</code> to see the result.</li>
+      <li><strong>Local-first.</strong> The CLI, MCP server, and Action analyse files on your own machine or runner. See the <a href="/privacy/">privacy page</a> for the optional cloud features.</li>
+      <li><strong>Minimal dependencies.</strong> The Rust binary is built with the standard library only, which keeps the supply-chain surface small.</li>
+      <li><strong>Verified downloads.</strong> Release assets are published with SHA-256 checksums.</li>
+      <li><strong>Pinned installs.</strong> The install command on the <a href="/install/">install page</a> pins a commit, so you can audit exactly what you build.</li>
+    </ul>
+
+    <h2>Report a vulnerability</h2>
+    <p>Please report security issues privately through GitHub private vulnerability reporting: open the <a href="https://github.com/minici-dev/minici-cost-action/security">Security tab</a> and choose <strong>Report a vulnerability</strong>. Do not open a public issue for a security problem.</p>
+    <p>Reports receive an acknowledgment within 24 hours.</p>
+
+    <h2>Full policy</h2>
+    <p>The threat model and verification steps are in <a href="https://github.com/minici-dev/minici-cost-action/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+  </main>
+
+  <footer>
+    <div class="container">
+      <span>Apache-2.0 · Built by the MiniCI maintainers</span>
+      <span><a href="/install/">Install</a> · <a href="/pricing/">Pricing</a> · <a href="/docs/">Docs</a> · <a href="/privacy/">Privacy</a> · <a href="/sitemap.xml">Sitemap</a></span>
+    </div>
+  </footer>
+</body>
+</html>
