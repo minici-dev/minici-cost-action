@@ -1715,88 +1715,205 @@ pub fn sync_github_live_telemetry_window(
 // Native GitLab CI & Bitbucket Pipelines Telemetry -> Canonical `FOCUS v1.1` CSV Bridges
 // =====================================================================================
 
-pub fn pull_gitlab_telemetry_csv(project_id_or_slug: &str, out_csv: &Path) -> Result<usize, String> {
+/// Split a JSON array body into its top-level `{...}` objects (string/escape aware), so nested
+/// objects such as `"runner":{"id":..}` or `"pipeline":{"id":..}` are never mistaken for jobs.
+fn split_top_level_json_objects(body: &str) -> Vec<&str> {
+    let b = body.as_bytes();
+    let (mut out, mut depth, mut start, mut in_str, mut esc) = (Vec::new(), 0i32, 0usize, false, false);
+    for (i, &c) in b.iter().enumerate() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == b'\\' {
+                esc = true;
+            } else if c == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            b'"' => in_str = true,
+            b'{' => {
+                if depth == 0 {
+                    start = i;
+                }
+                depth += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push(&body[start..=i]);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// GitLab.com SaaS runner description -> (sku label, compute-minute cost factor). Cost factor x $0.01
+/// is the official $/min (https://docs.gitlab.com/ci/pipelines/compute_minutes/). Private / self-managed
+/// runners and jobs without a runner consume no GitLab compute minutes (factor 0).
+fn gitlab_saas_runner_factor(desc: &str) -> (String, f64) {
+    let d = desc.to_lowercase();
+    if let Some(i) = d.find("saas-linux-") {
+        let rest = &d[i + 11..];
+        let size = rest.split('-').next().unwrap_or("small");
+        let arch = if rest.contains("arm64") { "arm64" } else { "amd64" };
+        let base = match size {
+            "small" => 1.0,
+            "medium" => 2.0,
+            "large" => 3.0,
+            "xlarge" => 6.0,
+            "2xlarge" => 12.0,
+            _ => 1.0,
+        };
+        if rest.contains("gpu") {
+            return (format!("saas-linux-{}-{}-gpu-standard", size, arch), 7.0);
+        }
+        return (format!("saas-linux-{}-{}", size, arch), base);
+    }
+    if d.contains("saas-macos-large-m2pro") {
+        return ("saas-macos-large-m2pro".to_string(), 12.0);
+    }
+    if d.contains("saas-macos") {
+        return ("saas-macos-medium-m1".to_string(), 6.0);
+    }
+    if d.contains("saas-windows") {
+        return ("saas-windows-medium-amd64".to_string(), 1.0);
+    }
+    ("self-managed".to_string(), 0.0)
+}
+
+/// Convert one `/jobs` page into billed CSV rows for jobs created in `[start_ep, end_ep)`.
+/// Returns the rows and the oldest `created_at` epoch seen on the page (for the pagination stop test).
+fn gitlab_jobs_page_to_rows(body: &str, project: &str, start_ep: u64, end_ep: u64) -> (Vec<String>, u64) {
+    let mut rows = Vec::new();
+    let mut oldest_ep = u64::MAX;
+    for obj in split_top_level_json_objects(body) {
+        let created = parse_str_field(obj, "created_at").unwrap_or_default();
+        let Some((ep, _, _)) = parse_iso8601_utc_epoch(&created) else { continue };
+        oldest_ep = oldest_ep.min(ep);
+        if ep < start_ep || ep >= end_ep {
+            continue;
+        }
+        let status = parse_str_field(obj, "status").unwrap_or_default();
+        if !matches!(status.as_str(), "success" | "failed" | "canceled") {
+            continue;
+        }
+        if parse_str_field(obj, "finished_at").is_none() {
+            continue;
+        }
+        let dur_sec = parse_num_field(obj, "duration").unwrap_or(0.0);
+        if dur_sec <= 0.0 {
+            continue;
+        }
+        let runner_desc = obj
+            .find("\"runner\":")
+            .filter(|&i| obj[i + 9..].trim_start().starts_with('{'))
+            .and_then(|i| parse_str_field(&obj[i..], "description"))
+            .unwrap_or_default();
+        let (sku, factor) = gitlab_saas_runner_factor(&runner_desc);
+        let mins = (dur_sec / 60.0).ceil();
+        let usd = mins * factor * 0.01;
+        rows.push(format!(
+            "{},GitLab CI,{},{},{:.4},minutes,{:.4},{:.4}",
+            &created[0..10], project, sku, mins, usd, usd
+        ));
+    }
+    (rows, oldest_ep)
+}
+
+/// Pull GitLab CI jobs for the last `window_days` UTC calendar days (ending today) via the project-wide
+/// `/jobs` endpoint (keyset pagination, `GITLAB_TOKEN` required by GitLab). Each finished job with
+/// duration > 0 is billed `ceil(duration/60)` minutes; skipped/manual/created/running jobs are excluded.
+pub fn pull_gitlab_telemetry_csv(
+    project_id_or_slug: &str,
+    window_days: u32,
+    end_day: Option<&str>,
+    out_csv: &Path,
+) -> Result<usize, String> {
     let encoded = project_id_or_slug.replace('/', "%2F");
-    let url = format!(
-        "https://gitlab.com/api/v4/projects/{}/jobs?per_page=100",
-        encoded
-    );
+    let max_pages: usize = std::env::var("MINICI_GITLAB_MAX_PAGES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(120);
     let tok = crate::permissions::discover_provider_token_with_consent(
         "gitlab",
         true,
         "read-only GitLab CI telemetry",
     );
-    let auth = tok.map(|t| format!("PRIVATE-TOKEN: {}", t));
-    let resp = http_get_with_etag(&url, auth.as_deref(), "application/json")
-        .ok_or_else(|| format!("Failed to reach GitLab Jobs API for {}", project_id_or_slug))?;
-
     let now_epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let cutoff_30d = now_epoch.saturating_sub(30 * 86400);
-    let mut oldest_ep = u64::MAX;
-    let mut raw_chunks = 0usize;
-    let mut job_items: Vec<(String, String, f64, f64)> = Vec::new();
-    for chunk in resp.body.split("{\"id\":") {
-        if !chunk.contains("\"duration\":") {
-            continue;
-        }
-        raw_chunks += 1;
-        let created = parse_str_field(chunk, "created_at").unwrap_or_else(|| "2026-11-01".to_string());
-        if let Some((ep, _, _)) = parse_iso8601_utc_epoch(&created) {
-            oldest_ep = oldest_ep.min(ep);
-            if ep < cutoff_30d {
-                continue;
-            }
-        }
-        let dur_sec = parse_num_field(chunk, "duration").unwrap_or(0.0);
-        if dur_sec <= 0.0 {
-            continue;
-        }
-        let date_part = created.get(0..10).unwrap_or("2026-11-01").to_string();
-        let tag_label = if let Some(t_idx) = chunk.find("\"tag_list\":[") {
-            let sub = &chunk[t_idx + 12..];
-            sub.find(']')
-                .map(|e| {
-                    sub[..e]
-                        .split(',')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .trim_matches('"')
-                })
-                .filter(|s| !s.is_empty())
-                .unwrap_or("saas-linux-small-amd64")
-        } else {
-            "saas-linux-small-amd64"
-        };
-        let mins = dur_sec / 60.0;
-        let sku = resolve_runner_sku(tag_label);
-        let usd = mins * sku.rate_per_min_usd;
-        job_items.push((date_part, sku.sku_label.to_string(), mins, usd));
-    }
-    // Fixes B6: Extrapolate 100-job truncated sample to 30-day run-rate when `oldest_ep > cutoff_30d`
-    let scale_30d = if raw_chunks >= 100 && oldest_ep != u64::MAX && oldest_ep > cutoff_30d {
-        let span_days = (((now_epoch.saturating_sub(oldest_ep)) as f64) / 86400.0)
-            .max(1.0 / 1440.0)
-            .min(30.0);
-        30.0 / span_days
-    } else {
-        1.0
-    };
+    // Window = `window_days` UTC calendar days ending on `end_day` (YYYY-MM-DD, default today), inclusive.
+    let end_day_idx = end_day
+        .and_then(|d| parse_iso8601_utc_epoch(&format!("{}T00:00:00Z", d)))
+        .map(|(ep, _, _)| ep / 86400)
+        .unwrap_or(now_epoch / 86400);
+    let start_ep = end_day_idx.saturating_sub(window_days.max(1) as u64 - 1) * 86400;
+    let end_ep = (end_day_idx + 1) * 86400;
+    let hdr_file = std::env::temp_dir().join(format!("minici_gl_hdr_{}", std::process::id()));
+    let mut url = format!(
+        "https://gitlab.com/api/v4/projects/{}/jobs?per_page=100&pagination=keyset&order_by=id&sort=desc",
+        encoded
+    );
     let mut rows = vec![
         "ChargePeriodStart,ServiceName,ResourceName,SkuId,ConsumedQuantity,ConsumedUnit,ListCost,BilledCost".to_string(),
     ];
-    let count = job_items.len();
-    for (date_part, sku_lbl, mins, usd) in job_items {
-        let m_scaled = mins * scale_30d;
-        let u_scaled = usd * scale_30d;
-        rows.push(format!(
-            "{},GitLab CI,{},{},{:.4},minutes,{:.4},{:.4}",
-            date_part, project_id_or_slug, sku_lbl, m_scaled, u_scaled, u_scaled
-        ));
+    let mut count = 0usize;
+    let mut pages = 0usize;
+    loop {
+        // GitLab answers 429/5xx with a non-JSON-array body under load: back off and retry before giving up.
+        let mut body = String::new();
+        for attempt in 1..=6u64 {
+            let mut cmd = std::process::Command::new("curl");
+            cmd.args(["-gs", "-m", "90", "-D"]).arg(&hdr_file);
+            if let Some(ref t) = tok {
+                cmd.arg("-H").arg(format!("PRIVATE-TOKEN: {}", t));
+            }
+            cmd.arg(&url);
+            let out = cmd
+                .output()
+                .map_err(|_| format!("Failed to reach GitLab Jobs API for {}", project_id_or_slug))?;
+            body = String::from_utf8_lossy(&out.stdout).to_string();
+            if body.trim_start().starts_with('[') {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(attempt * 15));
+        }
+        if !body.trim_start().starts_with('[') {
+            let _ = fs::remove_file(&hdr_file);
+            return Err(format!("GitLab Jobs API for {} returned: {}", project_id_or_slug, body.chars().take(120).collect::<String>()));
+        }
+        pages += 1;
+        let (page_rows, oldest_ep) = gitlab_jobs_page_to_rows(&body, project_id_or_slug, start_ep, end_ep);
+        count += page_rows.len();
+        rows.extend(page_rows);
+        if oldest_ep != u64::MAX && oldest_ep < start_ep {
+            break;
+        }
+        if pages >= max_pages {
+            eprintln!("minici: GitLab pagination capped at {} pages for {}", pages, project_id_or_slug);
+            break;
+        }
+        let hdr = fs::read_to_string(&hdr_file).unwrap_or_default();
+        let next = hdr.lines().find_map(|l| {
+            let lower = l.to_lowercase();
+            if !lower.starts_with("link:") || !lower.contains("rel=\"next\"") {
+                return None;
+            }
+            let s = l.find('<')?;
+            let e = l[s..].find('>')? + s;
+            Some(l[s + 1..e].to_string())
+        });
+        match next {
+            Some(u) => url = u,
+            None => break,
+        }
     }
+    let _ = fs::remove_file(&hdr_file);
     if let Some(p) = out_csv.parent() {
         let _ = fs::create_dir_all(p);
     }
@@ -2707,6 +2824,49 @@ pub fn parse_universal_billing_csv(
 
 #[cfg(test)]
 mod tests {
+    const GL_JOBS_FIXTURE: &str = include_str!("../tests/fixtures/gitlab_jobs_mixed_page.json");
+    const GL_DAY_START: u64 = 1795478400; // 2026-11-24T00:00:00Z
+    fn gl_sum(rows: &[String]) -> (f64, f64) {
+        rows.iter().fold((0.0, 0.0), |(m, u), r| {
+            let c: Vec<&str> = r.split(',').collect();
+            (m + c[4].parse::<f64>().unwrap(), u + c[6].parse::<f64>().unwrap())
+        })
+    }
+
+    #[test]
+    fn gitlab_jobs_page_ignores_nested_ids_and_bills_ceil_minutes_per_job() {
+        // Real graphviz/GDK/eigen jobs: nested runner/pipeline objects carry their own "id" keys.
+        let (rows, _) = gitlab_jobs_page_to_rows(GL_JOBS_FIXTURE, "x/y", GL_DAY_START, GL_DAY_START + 86400);
+        assert_eq!(rows.len(), 13, "manual + skipped jobs excluded, nested ids not split into jobs");
+        let (mins, usd) = gl_sum(&rows);
+        assert_eq!(mins, 134.0, "per-job ceil(duration/60), not fractional minutes");
+        assert!((usd - 3.71).abs() < 1e-6, "macOS x6, windows x1, linux large x3, small x1, private 0: {}", usd);
+    }
+
+    #[test]
+    fn gitlab_jobs_page_window_excludes_jobs_outside_range() {
+        let (rows, oldest) = gitlab_jobs_page_to_rows(GL_JOBS_FIXTURE, "x/y", GL_DAY_START + 86400, GL_DAY_START + 2 * 86400);
+        assert!(rows.is_empty());
+        assert!(oldest < GL_DAY_START + 86400, "oldest created_at drives pagination stop");
+    }
+
+    #[test]
+    fn gitlab_saas_runner_cost_factors_match_official_table() {
+        let f = |d: &str| gitlab_saas_runner_factor(d);
+        assert_eq!(f("k8s.saas-linux-small-amd64.runners-manager.gitlab.com/default ").1, 1.0);
+        assert_eq!(f("k8s.saas-linux-medium-amd64.runners-manager.gitlab.com/default").1, 2.0);
+        assert_eq!(f("k8s.saas-linux-large-amd64.runners-manager.gitlab.com/default").1, 3.0);
+        assert_eq!(f("k8s.saas-linux-xlarge-amd64.runners-manager.gitlab.com/default").1, 6.0);
+        assert_eq!(f("k8s.saas-linux-2xlarge-amd64.runners-manager.gitlab.com/default").1, 12.0);
+        assert_eq!(f("k8s.saas-linux-medium-arm64.runners-manager.gitlab.com/default"), ("saas-linux-medium-arm64".to_string(), 2.0));
+        assert_eq!(f("blue-1.saas-macos-medium-m1.runners-manager.gitlab.com/default").1, 6.0);
+        assert_eq!(f("blue-1.saas-macos-large-m2pro.runners-manager.gitlab.com/default").1, 12.0);
+        assert_eq!(f("k8s.saas-windows-medium-amd64.runners-manager.gitlab.com").1, 1.0);
+        assert_eq!(f("k8s.saas-linux-medium-amd64-gpu-standard.runners-manager.gitlab.com").1, 7.0);
+        assert_eq!(f("eigen-cpu-builders.gcloud (Pool 001-010)").1, 0.0);
+        assert_eq!(f("").1, 0.0);
+    }
+
     use super::*;
 
     #[test]
