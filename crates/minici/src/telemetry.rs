@@ -1921,6 +1921,78 @@ pub fn pull_gitlab_telemetry_csv(
     Ok(count)
 }
 
+/// CircleCI Insights `reporting-window` for a day count. Insights only offers 24h/7d/30d/60d/90d buckets;
+/// 1 day used to fall through to the 30-day default (30x over-count), so map by the smallest bucket that covers it.
+fn circleci_reporting_window(reporting_window: &str) -> &'static str {
+    match reporting_window.trim() {
+        "last-24-hours" | "24h" => return "last-24-hours",
+        "last-7-days" => return "last-7-days",
+        "last-30-days" => return "last-30-days",
+        "last-60-days" => return "last-60-days",
+        "last-90-days" => return "last-90-days",
+        _ => {}
+    }
+    match reporting_window.trim().parse::<u32>() {
+        Ok(d) if d <= 1 => "last-24-hours",
+        Ok(d) if d <= 7 => "last-7-days",
+        Ok(d) if d <= 30 => "last-30-days",
+        Ok(d) if d <= 60 => "last-60-days",
+        Ok(_) => "last-90-days",
+        Err(_) => "last-30-days",
+    }
+}
+
+fn circleci_url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+/// Workflow items of an Insights `/workflows` page: (name, total_runs, total_credits_used).
+fn circleci_parse_workflows(body: &str) -> Vec<(String, f64, f64)> {
+    let mut v = Vec::new();
+    for chunk in body.split("{\"name\":") {
+        if !chunk.contains("\"total_credits_used\":") {
+            continue;
+        }
+        let name = chunk
+            .trim_start()
+            .strip_prefix('"')
+            .and_then(|s| s.find('"').map(|e| s[..e].to_string()))
+            .unwrap_or_else(|| "ci".to_string());
+        let runs = parse_num_field(chunk, "total_runs").unwrap_or(0.0);
+        let credits = parse_num_field(chunk, "total_credits_used").unwrap_or(0.0);
+        v.push((name, runs, credits));
+    }
+    v
+}
+
+/// Insights reports `total_credits_used: 0` for some workflows that did run (e.g. macOS jobs on cypress-io/cypress);
+/// dropping them on credits alone lost their minutes (2-3% of the repo total).
+fn circleci_keep_workflow(runs: f64, credits: f64) -> bool {
+    credits > 0.0 || runs > 0.0
+}
+
+/// Total job-seconds of an Insights `/workflows/<wf>/jobs` page: sum of total_runs x mean duration.
+fn circleci_parse_job_seconds(body: &str) -> f64 {
+    let mut secs = 0.0;
+    for chunk in body.split("{\"name\":") {
+        if !chunk.contains("\"total_runs\":") {
+            continue;
+        }
+        let runs = parse_num_field(chunk, "total_runs").unwrap_or(0.0);
+        let mean = parse_num_field(chunk, "mean").unwrap_or(0.0);
+        secs += runs * mean;
+    }
+    secs
+}
+
 pub fn pull_circleci_telemetry_csv(
     project_slug: &str,
     reporting_window: &str,
@@ -1931,47 +2003,73 @@ pub fn pull_circleci_telemetry_csv(
     } else {
         project_slug.trim_matches('/').to_string()
     };
-    let win = match reporting_window {
-        "7" | "last-7-days" => "last-7-days",
-        "60" | "last-60-days" => "last-60-days",
-        "90" | "last-90-days" => "last-90-days",
-        _ => "last-30-days",
-    };
-    let url = format!(
-        "https://circleci.com/api/v2/insights/{}/workflows?reporting-window={}",
-        clean_slug, win
-    );
+    let win = circleci_reporting_window(reporting_window);
     let tok = crate::permissions::discover_provider_token_with_consent(
         "circleci",
         true,
         "read-only CircleCI Insights telemetry",
     );
     let auth = tok.map(|t| format!("Circle-Token: {}", t));
-    let resp = http_get_with_etag(&url, auth.as_deref(), "application/json")
-        .ok_or_else(|| format!("Failed to reach CircleCI v2 Insights API for {}", clean_slug))?;
+    // Insights scopes to the default branch unless `all-branches=true`; PR/feature branches are most of the spend.
+    let base = format!(
+        "https://circleci.com/api/v2/insights/{}/workflows?reporting-window={}&all-branches=true",
+        clean_slug, win
+    );
+    let mut workflows: Vec<(String, f64, f64)> = Vec::new();
+    let mut token: Option<String> = None;
+    for _ in 0..20 {
+        let url = match &token {
+            Some(t) => format!("{}&page-token={}", base, circleci_url_encode(t)),
+            None => base.clone(),
+        };
+        let resp = http_get_with_etag(&url, auth.as_deref(), "application/json")
+            .ok_or_else(|| format!("Failed to reach CircleCI v2 Insights API for {}", clean_slug))?;
+        workflows.extend(circleci_parse_workflows(&resp.body));
+        token = parse_str_field(&resp.body, "next_page_token").filter(|t| !t.is_empty());
+        if token.is_none() {
+            break;
+        }
+    }
 
+    // JOB_RUN_SECONDS is the workflow's total job-seconds (runs x mean per job), not a per-run mean.
     let mut rows = vec![
         "PROJECT_NAME,WORKFLOW_NAME,TOTAL_CREDITS,JOB_RUN_SECONDS,JOB_BUILD_STATUS".to_string(),
     ];
     let mut count = 0usize;
-    for chunk in resp.body.split("{\"name\":") {
-        if !chunk.contains("\"total_credits_used\":") {
+    for (wf_name, runs, credits) in workflows {
+        if !circleci_keep_workflow(runs, credits) {
             continue;
         }
-        let wf_name = chunk
-            .trim_start()
-            .strip_prefix('"')
-            .and_then(|s| s.find('"').map(|e| &s[..e]))
-            .unwrap_or("ci");
-        let credits = parse_num_field(chunk, "total_credits_used").unwrap_or(0.0);
-        let mean_sec = parse_num_field(chunk, "mean").unwrap_or(120.0);
-        if credits > 0.0 {
-            rows.push(format!(
-                "{},{},{:.0},{:.0},success",
-                clean_slug, wf_name, credits, mean_sec
-            ));
-            count += 1;
+        let jobs_base = format!(
+            "https://circleci.com/api/v2/insights/{}/workflows/{}/jobs?reporting-window={}&all-branches=true",
+            clean_slug,
+            circleci_url_encode(&wf_name),
+            win
+        );
+        let mut job_secs = 0.0;
+        let mut jtok: Option<String> = None;
+        for _ in 0..20 {
+            let url = match &jtok {
+                Some(t) => format!("{}&page-token={}", jobs_base, circleci_url_encode(t)),
+                None => jobs_base.clone(),
+            };
+            let Some(resp) = http_get_with_etag(&url, auth.as_deref(), "application/json") else {
+                break;
+            };
+            job_secs += circleci_parse_job_seconds(&resp.body);
+            jtok = parse_str_field(&resp.body, "next_page_token").filter(|t| !t.is_empty());
+            if jtok.is_none() {
+                break;
+            }
         }
+        rows.push(format!(
+            "{},{},{:.0},{:.0},success",
+            clean_slug,
+            wf_name.replace(',', " "),
+            credits,
+            job_secs
+        ));
+        count += 1;
     }
     if let Some(p) = out_csv.parent() {
         let _ = fs::create_dir_all(p);
@@ -3028,5 +3126,51 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    // CircleCI regression tests: fixtures are real (trimmed) Insights payloads captured from mui/mui-x, no tokens.
+    const CCI_WF_ALL: &str = include_str!("../../../tests/fixtures/circleci/insights_workflows_all_branches.json");
+    const CCI_WF_DEFAULT: &str = include_str!("../../../tests/fixtures/circleci/insights_workflows_default_branch.json");
+    const CCI_JOBS: &str = include_str!("../../../tests/fixtures/circleci/insights_jobs_e2e_website.json");
+
+    #[test]
+    fn circleci_one_day_window_is_24_hours_not_30_days() {
+        assert_eq!(circleci_reporting_window("1"), "last-24-hours");
+        assert_eq!(circleci_reporting_window("7"), "last-7-days");
+        assert_eq!(circleci_reporting_window("30"), "last-30-days");
+        assert_eq!(circleci_reporting_window("45"), "last-60-days");
+        assert_eq!(circleci_reporting_window("last-7-days"), "last-7-days");
+    }
+
+    #[test]
+    fn circleci_all_branch_workflows_are_all_parsed() {
+        // default-branch payload hides the PR-branch-only `e2e-website` workflow and most of the credits
+        let all = circleci_parse_workflows(CCI_WF_ALL);
+        let dflt = circleci_parse_workflows(CCI_WF_DEFAULT);
+        assert!(all.iter().any(|w| w.0 == "e2e-website" && w.2 == 3097.0));
+        assert!(!dflt.iter().any(|w| w.0 == "e2e-website"));
+        let sum = |v: &Vec<(String, f64, f64)>| v.iter().map(|w| w.2).sum::<f64>();
+        assert_eq!(sum(&all), 325970.0);
+        assert!(sum(&all) > 3.0 * sum(&dflt));
+    }
+
+    #[test]
+    fn circleci_zero_credit_workflows_that_ran_are_kept() {
+        let wfs = circleci_parse_workflows(include_str!("../../../tests/fixtures/circleci/insights_workflows_zero_credit_macos.json"));
+        let mac = wfs.iter().find(|w| w.0 == "darwin-arm64").expect("darwin-arm64");
+        assert_eq!((mac.1, mac.2), (20.0, 0.0));
+        assert!(circleci_keep_workflow(mac.1, mac.2));
+        assert!(!circleci_keep_workflow(0.0, 0.0));
+    }
+
+    #[test]
+    fn circleci_job_seconds_are_runs_times_mean_not_a_mean() {
+        assert_eq!(circleci_parse_job_seconds(CCI_JOBS), 276.0 * 70.0);
+    }
+
+    #[test]
+    fn circleci_workflow_names_are_url_encoded() {
+        assert_eq!(circleci_url_encode("build and test"), "build%20and%20test");
+        assert_eq!(circleci_url_encode("test-react-18"), "test-react-18");
     }
 }
