@@ -13,10 +13,33 @@ Run these by hand after deploying the Worker. Local checks are in `tests/test_wo
 
 | Env var (names only) | Where it lives | Required for |
 |---|---|---|
-| `SLACK_SIGNING_SECRET` | Slack app → Basic Information → Signing Secret | Steps 1–3 |
-| `SLACK_BOT_TOKEN` | Slack app → OAuth & Permissions (`xoxb-…`) | Step 4 (`@minici` threaded reply) |
-| `GITHUB_WEBHOOK_SECRET` | GitHub App → Webhook secret | Steps 5–9 |
-| `GITHUB_APP_TOKEN` | Installation token used for PR comments | Step 7 |
+| `SLACK_SIGNING_SECRET` | Slack app → Basic Information → App Credentials → Signing Secret | Steps 1–3 |
+| `SLACK_BOT_TOKEN` | Slack app → OAuth & Permissions → Bot User OAuth Token (`xoxb-…`) | Step 4 (`@minici` threaded reply) |
+| `SLACK_WEBHOOK_URL` | Slack app → Incoming Webhooks → Webhook URL for `#minici-test` (optional) | Step 7 threshold alerts |
+| `GITHUB_WEBHOOK_SECRET` | GitHub App settings → Webhook → Secret | Steps 5–9 |
+| `GITHUB_APP_TOKEN` | Installation access token minted from the App's private key (short-lived, about 1 hour) | Step 7 (PR comments) |
+| `GITHUB_TOKEN` | Optional fallback PAT; only used if `GITHUB_APP_TOKEN` is unset | Fallback only |
+| `LINEAR_WEBHOOK_SECRET` | Linear → Settings → API → Webhooks → signing secret (not on the Slack or GitHub pages) | `/webhooks/linear` |
+| `LINEAR_API_KEY` | Linear → Settings → API (personal or OAuth token) | Linear comment replies |
+| `POLAR_WEBHOOK_SECRET` | Polar dashboard → Webhooks (not on the Slack or GitHub pages) | `/v1/webhook/polar` |
+| `MINICI_DEV_TEST_KEY` | Chosen by you; any random string; test-only | Local API tests |
+| `TYPESAFE_API_KEY` | Upstream JEV/Typesafe service (only if `JEV_UPSTREAM_URL` is bound) | `/v1/systemone` upstream |
+| `JEV_UPSTREAM_URL` | Your upstream server URL (not a credential; set with `wrangler secret put` only if you want it hidden) | `/v1/systemone` upstream |
+
+Set a secret (run from the repo root; `wrangler` prompts for the value, so it stays out of shell history):
+
+```sh
+npx wrangler secret put SLACK_SIGNING_SECRET
+npx wrangler secret put SLACK_BOT_TOKEN
+npx wrangler secret put SLACK_WEBHOOK_URL
+npx wrangler secret put GITHUB_WEBHOOK_SECRET
+npx wrangler secret put GITHUB_APP_TOKEN
+npx wrangler secret put LINEAR_WEBHOOK_SECRET
+npx wrangler secret put LINEAR_API_KEY
+npx wrangler secret put POLAR_WEBHOOK_SECRET
+```
+
+Only set the optional ones (`GITHUB_TOKEN`, `MINICI_DEV_TEST_KEY`, `TYPESAFE_API_KEY`, `JEV_UPSTREAM_URL`) if you use the feature they belong to. Dev bypass flags (`ALLOW_UNSIGNED_*_DEV`) must stay unset in production.
 
 Check the Worker has the secrets set. This prints names only:
 
@@ -163,7 +186,7 @@ Expected: `HTTP 200`, body `{"ok":true,"ignored":true}`. No GitHub API calls and
 
 1. Open a pull request in `<TEST_OWNER>/<TEST_REPO>` (any small change).
    Expected in the `pull_request` delivery: `HTTP 200`, `"handled":"pull_request"`, `"refreshed_repo":"<TEST_OWNER>/<TEST_REPO>"`, `"slack_threshold_alert_sent":false` unless `SLACK_WEBHOOK_URL` is set and the repo's gross monthly cost is at least $50.
-2. `check_run` events are only delivered if the app subscribes to them. The default manifest does not subscribe to `check_run` (see open questions). If you enable it, expected: `HTTP 200`, `"ok":true`, `"refreshed_repo":"<TEST_OWNER>/<TEST_REPO>"`.
+2. `check_run` events are delivered because the manifest now subscribes to them. Expected: `HTTP 200`, `"ok":true`, `"refreshed_repo":"<TEST_OWNER>/<TEST_REPO>"`.
 
 ## 9. URL check
 
@@ -183,6 +206,6 @@ Expected: only `https://minici.dev...` lines, plus unrelated documentation links
 
 ## Open questions
 
-- Does the GitHub App need `check_run` in `default_events`? The Worker handles the event if it arrives, but the manifest does not request it.
-- Slack interactive button responses (`/slack/interactions`) are not covered by a local test in this change. Step 2 does not click the buttons; verify them manually.
-- The Linear webhook handler (`/webhooks/linear`) still accepts unsigned deliveries when its secret is unset. This change only tightened the GitHub handler.
+- Existing GitHub Apps must enable the `check_run` event in their settings (manifest changes do not apply to apps already registered).
+- Slack interactive buttons (`/slack/interactions`) have local signature and response tests. Clicking a real button in Slack is still a manual check.
+- The Linear webhook handler (`/webhooks/linear`) now fails closed like GitHub: set `LINEAR_WEBHOOK_SECRET` before enabling the Linear webhook, or every delivery returns HTTP 401.
