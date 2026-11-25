@@ -27,6 +27,7 @@ ARTICLES = [
         "slug": "github-actions-cost-benchmark-10-largest-open-source-repos",
         "tag": "Empirical Benchmark • 10 World-Scale Repos",
         "date": "2026-11-21",
+        "updated": "2026-11-25",
         "read_time": "6 min read",
     },
     {
@@ -43,7 +44,16 @@ ARTICLES = [
         "slug": "github-actions-runners-benchmark-blacksmith-depot-namespace-warpbuild-buildjet-runson",
         "tag": "Runner Economics • 6-Provider vCPU+RAM Parity",
         "date": "2026-11-21",
+        "updated": "2026-11-25",
         "read_time": "8 min read",
+    },
+    {
+        "src_name": "05-we-rechecked-our-own-benchmark.md",
+        "doc_file": "05-we-rechecked-our-own-benchmark.md",
+        "slug": "we-rechecked-our-own-benchmark",
+        "tag": "Accuracy Audit • Our Own Numbers",
+        "date": "2026-11-25",
+        "read_time": "4 min read",
     },
 ]
 
@@ -311,7 +321,7 @@ def main(src_dir: Path) -> None:
     WEB_BLOG.mkdir(parents=True, exist_ok=True)
 
     cards_html = []
-    sitemap_urls = [f"{SITE_ORIGIN}/", f"{SITE_ORIGIN}/blog/"]
+    sitemap_urls: list[tuple[str, str]] = []
 
     for art in ARTICLES:
         src_path = src_dir / art["doc_file"] if (src_dir / art["doc_file"]).exists() else src_dir / art["src_name"]
@@ -347,7 +357,7 @@ def main(src_dir: Path) -> None:
 """
         full_html = render_page(meta_title, meta_desc, f"/blog/{art['slug']}/", kw, article_html, True, art["date"])
         (post_dir / "index.html").write_text(full_html, encoding="utf-8")
-        sitemap_urls.append(f"{SITE_ORIGIN}/blog/{art['slug']}/")
+        sitemap_urls.append((f"{SITE_ORIGIN}/blog/{art['slug']}/", art.get("updated", art["date"])))
 
         cards_html.append(
             f"""<a class="card-post" href="/blog/{art['slug']}/">
@@ -377,11 +387,19 @@ def main(src_dir: Path) -> None:
     )
     (WEB_BLOG / "index.html").write_text(index_html, encoding="utf-8")
 
+    latest = max(art.get("updated", art["date"]) for art in ARTICLES)
+    sitemap_urls[:0] = [(f"{SITE_ORIGIN}/", latest), (f"{SITE_ORIGIN}/blog/", latest)]
+    # Pages this script does not build (/install/, /pricing/, ...) are kept from the current sitemap, in order,
+    # so a blog rebuild never drops them. Blog URLs are regenerated from ARTICLES above.
+    sitemap_path = REPO_ROOT / "web" / "sitemap.xml"
+    existing = re.findall(r"<loc>([^<]+)</loc><lastmod>([^<]+)</lastmod>", sitemap_path.read_text(encoding="utf-8")) if sitemap_path.exists() else []
+    generated = dict(sitemap_urls)
+    kept = [(u, d) for u, d in existing if u not in generated and not u.startswith(f"{SITE_ORIGIN}/blog/")]
     sitemap_xml = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-    for u in sitemap_urls:
-        sitemap_xml += f"  <url><loc>{u}</loc><lastmod>2026-11-21</lastmod></url>\n"
+    for u, lastmod in [*sitemap_urls, *kept]:
+        sitemap_xml += f"  <url><loc>{u}</loc><lastmod>{lastmod}</lastmod></url>\n"
     sitemap_xml += "</urlset>\n"
-    (REPO_ROOT / "web" / "sitemap.xml").write_text(sitemap_xml, encoding="utf-8")
+    sitemap_path.write_text(sitemap_xml, encoding="utf-8")
     (REPO_ROOT / "web" / "robots.txt").write_text(
         f"User-agent: *\nAllow: /\nSitemap: {SITE_ORIGIN}/sitemap.xml\n", encoding="utf-8"
     )
