@@ -20,6 +20,9 @@
     ]
   },
   "oauth_config": {
+    "redirect_urls": [
+      "{{MINICI_API_URL}}/slack/oauth/callback"
+    ],
     "scopes": {
       "bot": [
         "chat:write",
@@ -29,6 +32,14 @@
     }
   },
   "settings": {
+    "event_subscriptions": {
+      "request_url": "{{MINICI_API_URL}}/slack/events",
+      "bot_events": [
+        "app_mention",
+        "app_uninstalled",
+        "tokens_revoked"
+      ]
+    },
     "interactivity": {
       "is_enabled": true,
       "request_url": "{{MINICI_API_URL}}/slack/interactions"

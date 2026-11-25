@@ -221,15 +221,15 @@ async function runTests() {
     };
     const before = outbound.length;
     const res = await call(githubRequest("installation", inst));
-    assert.equal(res.status, 200, "E1 installation.created accepted");
-    const payload = await json(res);
-    assert.equal(payload.ignored, true, "E1 installation event acknowledged without a repo refresh");
+    // Installs are stored in D1; without the binding the delivery fails closed (503) and nothing is written.
+    assert.equal(res.status, 503, "E1 installation.created needs D1 (fail closed without it)");
+    assert.equal((await json(res)).error, "cloud_storage_not_configured", "E1 storage error reported");
     assert.equal(outbound.length, before, "E1 no GitHub API calls on installation event");
   }
   {
     const inst = { action: "deleted", installation: { id: 1 }, sender };
     const res = await call(githubRequest("installation", inst));
-    assert.equal(res.status, 200, "E2 installation.deleted accepted");
+    assert.equal(res.status, 503, "E2 installation.deleted needs D1 (fail closed without it)");
   }
   {
     const res = await call(githubRequest("installation", { action: "created", installation: { id: 1 } }, { secret: "bad" }));
