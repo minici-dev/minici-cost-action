@@ -4947,7 +4947,8 @@ fn hamilton_cents(weights: &[f64], gross_usd: f64) -> Vec<f64> {
 }
 
 /// One measured job priced at its runner label's catalog rate. `monthly_runs_for_job` carries the 30-day factor, so the
-/// provider ledger prices a month. The flag is false for self-hosted and third-party labels, which cost $0 here.
+/// provider ledger prices a month. The flag is false for unclassified jobs (empty runner key), self-hosted and
+/// third-party labels, which cost $0 here.
 fn measured_row(job: &crate::window::MeasuredJob, monthly_factor: f64) -> (ExpandedJobCost, bool) {
     let sku = resolve_runner_sku(&job.runner);
     let minutes = job.billed_minutes as f64;
@@ -4976,7 +4977,7 @@ fn measured_row(job: &crate::window::MeasuredJob, monthly_factor: f64) -> (Expan
         artifact_retention_days: None,
         monthly_runs_for_job: Some(monthly_factor),
     };
-    let mapped = sku.provider == "github-actions" && !is_self_hosted_job(&row) && !is_third_party_microvm_job(&row);
+    let mapped = !job.runner.is_empty() && sku.provider == "github-actions" && !is_self_hosted_job(&row) && !is_third_party_microvm_job(&row);
     if !mapped {
         row.rate_per_min_usd = 0.0;
         row.run_compute_cost_usd = 0.0;
@@ -4984,19 +4985,30 @@ fn measured_row(job: &crate::window::MeasuredJob, monthly_factor: f64) -> (Expan
     (row, mapped)
 }
 
-/// Ledger rows for the measured headline: one per mapped measured job. Unmapped runner labels are listed once.
+/// Ledger rows for the measured headline: one per mapped measured job. Each unpriced runner is listed once with its minutes.
 fn measured_runner_jobs(m: &crate::window::WindowMetrics, monthly_factor: f64) -> (Vec<ExpandedJobCost>, Vec<String>) {
     let mut rows = Vec::new();
-    let mut unmapped: Vec<String> = Vec::new();
+    let mut unpriced: Vec<(String, u64)> = Vec::new();
     for job in m.jobs.iter().filter(|j| j.billed_minutes > 0) {
         let (row, mapped) = measured_row(job, monthly_factor);
         if mapped {
             rows.push(row);
-        } else if !unmapped.contains(&job.runner) {
-            unmapped.push(job.runner.clone());
+        } else if let Some(entry) = unpriced.iter_mut().find(|(runner, _)| *runner == job.runner) {
+            entry.1 += job.billed_minutes;
+        } else {
+            unpriced.push((job.runner.clone(), job.billed_minutes));
         }
     }
-    (rows, unmapped)
+    (rows, unpriced.iter().map(|(runner, mins)| unpriced_runner_text(runner, *mins)).collect())
+}
+
+/// How an unpriced runner appears in the report. Unclassified jobs are not priced; self-hosted and third-party labels bill $0.
+fn unpriced_runner_text(runner: &str, mins: u64) -> String {
+    if runner.is_empty() {
+        format!("unclassified runner: {} min, not priced", mins)
+    } else {
+        format!("{}: {} min, $0", runner, mins)
+    }
 }
 
 /// Measured what-if base (est.): GitHub's billed minutes per runner label, priced at each alternative's catalog rate.
@@ -8489,8 +8501,12 @@ mod measured_headline_tests {
 
     /// Rebuilds the window totals and per-job rows from the raw job records, using the same rule as the live sync.
     fn metrics_from_jobs_jsonl(window: ReportWindow, runs: usize) -> WindowMetrics {
+        metrics_from_records(JOBS_JSONL, window, runs)
+    }
+
+    fn metrics_from_records(records: &str, window: ReportWindow, runs: usize) -> WindowMetrics {
         let mut acc = WindowAcc::default();
-        for line in JOBS_JSONL.lines().filter(|l| !l.trim().is_empty()) {
+        for line in records.lines().filter(|l| !l.trim().is_empty()) {
             let conclusion = crate::telemetry::parse_str_field(line, "conclusion").unwrap_or_default();
             acc.jobs_all += 1;
             if conclusion == "skipped" {
@@ -8501,12 +8517,7 @@ mod measured_headline_tests {
                     .and_then(|s| crate::telemetry::parse_iso8601_utc_epoch(&s))
                     .map(|x| x.0)
             };
-            let labels = line
-                .split("\"labels\":[")
-                .nth(1)
-                .and_then(|rest| rest.split(']').next())
-                .unwrap_or("");
-            let label = labels.split('"').nth(1).unwrap_or("");
+            let label = crate::window::job_runner_key(line);
             let run = crate::telemetry::parse_num_field(line, "run_id").unwrap_or(0.0) as u64;
             let workflow = crate::telemetry::parse_str_field(line, "workflow_name").unwrap_or_default();
             let name = crate::telemetry::parse_str_field(line, "name").unwrap_or_default();
@@ -8518,7 +8529,7 @@ mod measured_headline_tests {
                 ts("created_at"),
                 ts("started_at"),
                 ts("completed_at"),
-                label,
+                &label,
             );
         }
         acc.into_metrics("pydantic/pydantic", window, runs, 0, 0)
@@ -8533,6 +8544,89 @@ mod measured_headline_tests {
             window_metrics: Some(metrics),
             ..Default::default()
         }
+    }
+
+    /// Partial-window fixture: runs 101-103 have job records; runs 104 and 105 are the two failed job fetches.
+    /// Labelled jobs: build 4 min + test 5 min on ubuntu-latest. Unlabelled `lint` (group `GitHub Actions`) 2 min is
+    /// hosted ubuntu-latest. Unlabelled `e2e` (group `arc-linux-x64`) 5 min is self-hosted. Unlabelled `release` (no group
+    /// or name) 2 min is unclassified.
+    const PARTIAL_JOBS_JSONL: &str = include_str!("../tests/fixtures/github/partial_unlabelled_2026-11-22/jobs.jsonl");
+
+    fn one_day_window(mode: &str, reason: &str) -> ReportWindow {
+        let mut window = ReportWindow::absolute("2026-11-22", "2026-11-22").expect("one-day window");
+        window.mode = mode.to_string();
+        window.partial_reason = reason.to_string();
+        window
+    }
+
+    fn one_job_workflow(dir: &str) -> std::path::PathBuf {
+        let target = std::env::temp_dir().join(dir);
+        fs::create_dir_all(target.join(".github/workflows")).expect("temp workflow dir");
+        fs::write(
+            target.join(".github/workflows/ci.yml"),
+            "name: CI\non: [push]\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n",
+        )
+        .expect("write workflow fixture");
+        target
+    }
+
+    #[test]
+    fn partial_window_prices_measured_minutes_with_coverage_label() {
+        // 5 runs in the window and 2 failed job fetches: 3 runs measured.
+        let mut metrics = metrics_from_records(PARTIAL_JOBS_JSONL, one_day_window("partial", "2 job fetch(es) failed"), 5);
+        metrics.runs_measured = Some(3);
+        assert!(metrics.headline_is_measured());
+        assert_eq!(metrics.coverage_label().as_deref(), Some("partial: 3 of 5 runs measured"));
+        assert!(metrics.summary_lines().iter().any(|l| l.contains("partial: 3 of 5 runs measured") && l.contains("lower bound")));
+
+        // The cache keeps the coverage count; metrics cached before it existed do not claim a measured headline.
+        let cached = WindowMetrics::from_json_str(&metrics.to_json()).expect("cached metrics parse");
+        assert_eq!(cached.runs_measured, Some(3));
+        assert_eq!(cached.jobs, metrics.jobs);
+
+        let target = one_job_workflow("minici-T69-partial");
+        let report = analyze_path_with_telemetry(&target, None, Some(pydantic_snapshot(metrics.clone(), "private")));
+        assert_eq!(report.headline_basis, "measured");
+        // Hosted minutes only: 11 ubuntu-latest minutes (build, test, and the unlabelled hosted lint), 30 days a month.
+        let expected = 11.0 * resolve_runner_sku("ubuntu-latest").rate_per_min_usd * 30.0;
+        assert!(
+            (report.gross_monthly_compute_cost_usd - expected).abs() <= 0.005,
+            "gross ${:.4}/mo, expected ${:.4}",
+            report.gross_monthly_compute_cost_usd,
+            expected
+        );
+
+        // Cache written before per-run coverage existed: the headline stays on the YAML estimate.
+        let mut legacy = metrics.clone();
+        legacy.runs_measured = None;
+        assert!(!legacy.headline_is_measured());
+        // No run's jobs were measured: nothing to price.
+        let mut none = metrics.clone();
+        none.runs_measured = Some(0);
+        let report = analyze_path_with_telemetry(&target, None, Some(pydantic_snapshot(none, "private")));
+        assert_eq!(report.headline_basis, "static_estimate");
+    }
+
+    #[test]
+    fn unlabelled_jobs_are_classified_by_runner_group_and_unclassified_ones_are_not_priced() {
+        let metrics = metrics_from_records(PARTIAL_JOBS_JSONL, one_day_window("full", ""), 3);
+        let minutes = |runner: &str| -> u64 { metrics.jobs.iter().filter(|j| j.runner == runner).map(|j| j.billed_minutes).sum() };
+        assert_eq!(minutes("ubuntu-latest"), 11);
+        assert_eq!(minutes("self-hosted"), 5);
+        assert_eq!(minutes(""), 2);
+
+        let target = one_job_workflow("minici-T69-unlabelled");
+        let report = analyze_path_with_telemetry(&target, None, Some(pydantic_snapshot(metrics.clone(), "private")));
+        assert_eq!(report.headline_basis, "measured");
+        let expected = 11.0 * resolve_runner_sku("ubuntu-latest").rate_per_min_usd * 30.0;
+        assert!((report.gross_monthly_compute_cost_usd - expected).abs() <= 0.005, "gross ${:.4}/mo", report.gross_monthly_compute_cost_usd);
+        assert_eq!(
+            report.measured_unmapped_runner_labels,
+            vec!["self-hosted: 5 min, $0".to_string(), "unclassified runner: 2 min, not priced".to_string()]
+        );
+        let release = report.measured_job_rows.iter().find(|r| r.name == "release").expect("release row");
+        assert!(!release.mapped);
+        assert_eq!(release.monthly_usd, 0.0);
     }
 
     #[test]

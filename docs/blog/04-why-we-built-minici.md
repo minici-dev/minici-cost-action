@@ -78,14 +78,14 @@ GitHub and GitLab samples are the newest runs, not every run. Caveats are in the
 
 ## What it looks like on real repos
 
-For one UTC day (2026-11-22), I compared MiniCI with GitHub's own job data, then scaled to a month at list price. Five repos finished before the API quota ran out. The other five are not checked yet.
+For one UTC day (2026-11-22), I compared MiniCI with GitHub's own job data, then scaled to a month at list price. Four repos are within 0.4%. microsoft/vscode is not verified: its window was partial (2 job fetches failed), and the MiniCI figure below is the static estimate from that run. It stays unverified until it is re-run.
 
 | Repo | GitHub, $/mo | MiniCI, $/mo | Difference |
 |---|---:|---:|---:|
-| microsoft/vscode | 9,347.94 | 9,357.00 | +0.10% |
+| microsoft/vscode | 9,347.94 | 2,691.60 (not verified) | -71.21% (not verified) |
 | pydantic/pydantic | 257.82 | 257.82 | 0.00% |
 | supabase/supabase | 97.92 | 97.92 | 0.00% |
-| langchain-ai/langchain | 55.44 | 55.44 | 0.00% |
+| langchain-ai/langchain | 55.44 | 55.62 | +0.32% |
 | ollama/ollama | 35.88 | 35.88 | 0.00% |
 
 Data: `docs/blog/data/benchmark-2026-11-25.csv`. One day, times thirty. A busier or quieter day would move these.

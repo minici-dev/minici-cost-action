@@ -280,7 +280,7 @@ fn window_summary_lines(r: &BreakdownReport) -> Vec<String> {
             lines.push(format!("Monthly basis  : {} (30-day projection)", m.window.projection_basis()));
             if !r.measured_unmapped_runner_labels.is_empty() {
                 lines.push(format!(
-                    "Unmapped runners : {} (no catalog rate; $0)",
+                    "Unpriced runners : {} (no catalog rate or unclassified; $0)",
                     r.measured_unmapped_runner_labels.join(", ")
                 ));
             }

@@ -256,6 +256,8 @@ pub struct WindowMetrics {
     pub minutes_by_runner: Vec<(String, u64)>,
     /// Runs with at least one billed job. `None` for metrics cached before this field existed.
     pub runs_with_billed: Option<usize>,
+    /// Runs whose job list was fetched. Below `runs` only in a partial window; `None` for metrics cached before this field.
+    pub runs_measured: Option<usize>,
     /// Billed minutes per job as GitHub names it (workflow, job name, runner label); matrix legs share a row.
     pub jobs: Vec<MeasuredJob>,
 }
@@ -274,13 +276,28 @@ pub struct MeasuredJob {
 }
 
 impl WindowMetrics {
-    /// True when the headline cost is priced from these measured minutes: a full or sampled window with a length,
-    /// and per-job minutes to price. Partial windows, and metrics cached before per-job minutes were stored, keep
-    /// the static estimate until they are re-synced.
+    /// True when the headline cost is priced from these measured minutes: a window with a length and per-job minutes
+    /// to price. A partial window is priced the same way when at least one run's jobs were measured; its headline is
+    /// a lower bound (see [`WindowMetrics::coverage_label`]). Metrics cached before per-job minutes were stored, and
+    /// partial metrics cached before `runs_measured`, keep the static estimate until they are re-synced.
     pub fn headline_is_measured(&self) -> bool {
-        matches!(self.window.mode.as_str(), "full" | "sampled")
+        let coverage_ok = match self.window.mode.as_str() {
+            "full" | "sampled" => true,
+            "partial" => self.runs_measured.is_some_and(|n| n > 0),
+            _ => false,
+        };
+        coverage_ok
             && self.window.days > 0
             && (!self.jobs.is_empty() || self.minutes_by_runner.iter().all(|(_, m)| *m == 0))
+    }
+
+    /// `partial: 10 of 12 runs measured` for a partial window; `None` for a full or sampled window.
+    pub fn coverage_label(&self) -> Option<String> {
+        if self.window.mode != "partial" {
+            return None;
+        }
+        let measured = self.runs_measured.unwrap_or(0);
+        Some(format!("partial: {} of {} runs measured", measured, self.runs))
     }
 
     /// Multiplier that turns in-window totals into a 30-day month.
@@ -312,12 +329,14 @@ impl WindowMetrics {
             .collect::<Vec<_>>()
             .join(",");
         let runs_with_billed = self.runs_with_billed.map(|n| format!(",\"runs_with_billed\":{}", n)).unwrap_or_default();
+        let runs_measured = self.runs_measured.map(|n| format!(",\"runs_measured\":{}", n)).unwrap_or_default();
         format!(
-            "{{\"repo\":\"{}\",\"window\":{},\"runs\":{}{},\"workflows_total\":{},\"workflows_active\":{},\"jobs_all\":{},\"job_runs\":{},\"billed_minutes\":{},\"avg_job_s\":{},\"avg_queue_s\":{},\"failure_rate_pct\":{},\"failed_minutes\":{},\"minutes_by_runner\":{{{}}},\"jobs\":[{}]}}",
+            "{{\"repo\":\"{}\",\"window\":{},\"runs\":{}{}{},\"workflows_total\":{},\"workflows_active\":{},\"jobs_all\":{},\"job_runs\":{},\"billed_minutes\":{},\"avg_job_s\":{},\"avg_queue_s\":{},\"failure_rate_pct\":{},\"failed_minutes\":{},\"minutes_by_runner\":{{{}}},\"jobs\":[{}]}}",
             json_str(&self.repo),
             self.window.to_json(),
             self.runs,
             runs_with_billed,
+            runs_measured,
             self.workflows_total,
             self.workflows_active,
             self.jobs_all,
@@ -352,6 +371,9 @@ impl WindowMetrics {
                 self.workflows_active, self.workflows_total
             ),
         ];
+        if let Some(cov) = self.coverage_label() {
+            lines.insert(1, format!("Coverage        : {}; measured minutes are a lower bound", cov));
+        }
         let mut by_runner: Vec<&(String, u64)> = self.minutes_by_runner.iter().filter(|(_, m)| *m > 0).collect();
         by_runner.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         for (label, mins) in by_runner {
@@ -413,6 +435,7 @@ impl WindowMetrics {
             failed_minutes: num("failed_minutes") as u64,
             minutes_by_runner,
             runs_with_billed: crate::telemetry::parse_num_field(raw, "runs_with_billed").map(|n| n as usize),
+            runs_measured: crate::telemetry::parse_num_field(raw, "runs_measured").map(|n| n as usize),
             jobs,
         })
     }
@@ -526,6 +549,7 @@ impl WindowAcc {
             failed_minutes: self.failed_mins,
             minutes_by_runner: self.by_runner.into_iter().collect(),
             runs_with_billed: Some(self.runs_billed.len()),
+            runs_measured: None,
             jobs: self
                 .by_job
                 .into_iter()
@@ -538,6 +562,34 @@ impl WindowAcc {
                 })
                 .collect(),
         }
+    }
+}
+
+/// The runner key a job is billed under, from one job record in the GitHub API response.
+pub(crate) fn job_runner_key(jchunk: &str) -> String {
+    let labels = crate::telemetry::job_joined_labels(jchunk);
+    let group = crate::telemetry::parse_str_field(jchunk, "runner_group_name").unwrap_or_default();
+    let name = crate::telemetry::parse_str_field(jchunk, "runner_name").unwrap_or_default();
+    classify_runner(&labels, &group, &name)
+}
+
+/// Classifies a job by its labels, then by its runner group and name (the API leaves `labels` empty on some records).
+/// Labels win. A job with no labels on a GitHub-hosted runner (group `GitHub Actions`, or a `GitHub Actions N` /
+/// `Hosted Compute Agent` name) is billed as `ubuntu-latest`, the default hosted SKU, because the OS is not reported.
+/// Any other unlabelled runner is `self-hosted`. With no labels, group or name, the key is `""`: unclassified, not priced.
+pub fn classify_runner(joined_labels: &str, runner_group: &str, runner_name: &str) -> String {
+    if !joined_labels.is_empty() {
+        return joined_labels.to_string();
+    }
+    let hosted = runner_group == "GitHub Actions"
+        || runner_name.starts_with("GitHub Actions")
+        || runner_name.starts_with("Hosted Compute Agent");
+    if hosted {
+        "ubuntu-latest".to_string()
+    } else if !runner_group.is_empty() || !runner_name.is_empty() {
+        "self-hosted".to_string()
+    } else {
+        String::new()
     }
 }
 
@@ -834,5 +886,15 @@ mod tests {
         w.partial_reason = "API page cap hit".into();
         assert!(w.caption().contains("(API page cap hit)"));
         assert!(w.to_json().contains("\"partial_reason\":\"API page cap hit\""));
+    }
+
+    #[test]
+    fn runner_key_uses_labels_then_group_then_name() {
+        assert_eq!(classify_runner("ubuntu-24.04", "GitHub Actions", ""), "ubuntu-24.04");
+        assert_eq!(classify_runner("", "GitHub Actions", "GitHub Actions 7"), "ubuntu-latest");
+        assert_eq!(classify_runner("", "", "Hosted Compute Agent"), "ubuntu-latest");
+        assert_eq!(classify_runner("", "arc-linux-x64", "arc-pod-42"), "self-hosted");
+        assert_eq!(classify_runner("", "", "pool-7"), "self-hosted");
+        assert_eq!(classify_runner("", "", ""), "");
     }
 }
