@@ -249,7 +249,7 @@ async function runTests() {
 
   // 7. Cloud Share Security Gate: Stored-XSS CSP `sandbox` on `GET /r/:id` + 512 KB Payload Cap (`413`)
   {
-    const secEnv = { ...env, MINICI_DEV_TEST_KEY: "MINICI-SEC-TEST-KEY" };
+    const secEnv = { ...env, MINICI_DEV_TEST_KEY: "MINICI-SEC-TEST-KEY", MINICI_ALLOW_MEMORY_STORE: "1" };
     const shareRes = await worker.fetch(
       new Request("https://minici.dev/v1/cloud/share", {
         method: "POST",

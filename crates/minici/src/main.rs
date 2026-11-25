@@ -1493,7 +1493,7 @@ pub fn route_at_minici_comment_command_with_base(
             let cc = &rep.cost_components;
             let focus_note = if question.contains("wait") || question.contains("slow") {
                 format!(
-                    "- **Wait-Time Focus:** Critical path is `{:.1}m` (`{}`), costing **`${:.2}/mo`** at 40% DORA context-switch loss.\n",
+                    "- **Wait-Time Focus:** Critical path is `{:.1}m` (`{}`), costing **`${:.2}/mo`** `[est.]` (40% context-switch loss x --dev-hourly-rate).\n",
                     rep.critical_path_wait_mins_per_run,
                     cc.lead_time_feedback_tier,
                     rep.monthly_dev_wait_cost_usd
@@ -2506,6 +2506,110 @@ pub fn run_mcp_stdio_stream<R: std::io::BufRead, W: std::io::Write>(
 
 fn load_or_analyze_ext(path: &Path, cfg: Option<UsageConfig>, force_refresh: bool, quiet: bool) -> BreakdownReport {
     load_or_analyze_in_repo(path, None, cfg, force_refresh, quiet)
+}
+
+/// Shared implementation of the surgical-optimizer subcommands: `shrink`, `migrate`, and
+/// `accelerate`. `sub` sets the defaults: `accelerate` targets `rust-everywhere` and enables
+/// the Rust tool swaps; the other two target ARM64. Flags and positional targets are the same.
+fn run_surgical_command(sub: &str, rest: &[String]) {
+    let mut path = PathBuf::from(".");
+    let mut target_mode = if sub == "accelerate" {
+        "rust-everywhere".to_string()
+    } else {
+        "arm64".to_string()
+    };
+    let mut from_vendor: Option<String> = None;
+    let mut out_file: Option<PathBuf> = None;
+    let mut security_mode = false;
+    let mut with_fixer = false;
+    let mut rust_tools = sub == "accelerate";
+    let mut rust_everywhere = sub == "accelerate";
+    let mut apply = false;
+    let mut format = "table".to_string();
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--path" | "--repo" => {
+                if i + 1 < rest.len() {
+                    path = PathBuf::from(&rest[i + 1]);
+                    i += 1;
+                }
+            }
+            "--from" | "--source" => {
+                if i + 1 < rest.len() {
+                    from_vendor = Some(rest[i + 1].clone());
+                    i += 1;
+                }
+            }
+            "--target" | "--to" => {
+                if i + 1 < rest.len() {
+                    target_mode = rest[i + 1].clone();
+                    i += 1;
+                }
+            }
+            "--out" | "--out-file" => {
+                if i + 1 < rest.len() {
+                    out_file = Some(PathBuf::from(&rest[i + 1]));
+                    i += 1;
+                }
+            }
+            "--security" => security_mode = true,
+            "--with-fixer" => {
+                security_mode = true;
+                with_fixer = true;
+            }
+            "--rust-tools" => rust_tools = true,
+            "--rust-everywhere" => {
+                rust_tools = true;
+                rust_everywhere = true;
+            }
+            "--apply" | "--write" => apply = true,
+            "--suggest-pr" | "--pr-suggestions" => format = "markdown".to_string(),
+            "--format" => {
+                if i + 1 < rest.len() {
+                    format = rest[i + 1].clone();
+                    i += 1;
+                }
+            }
+            arg if !arg.starts_with('-') => {
+                target_mode = arg.to_string();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let plan = optimizer::run_surgical_optimizer_with_opts(
+        &path,
+        sub,
+        &target_mode,
+        apply,
+        optimizer::MigrateOptions {
+            from_vendor,
+            out_file,
+            security_mode,
+            with_fixer,
+            rust_tools,
+            rust_everywhere,
+        },
+    );
+    let out = match format.as_str() {
+        "json" => plan.to_json(),
+        "markdown" | "md" => plan.render_pr_suggestions_markdown(),
+        _ => plan.render_table(),
+    };
+    println!("{}", out);
+}
+
+fn run_shrink_command(rest: &[String]) {
+    run_surgical_command("shrink", rest);
+}
+
+fn run_migrate_command(rest: &[String]) {
+    run_surgical_command("migrate", rest);
+}
+
+fn run_accelerate_command(rest: &[String]) {
+    run_surgical_command("accelerate", rest);
 }
 
 fn main() {
@@ -3588,12 +3692,12 @@ fn main() {
             }
             if let Some(ref gl) = gitlab_proj {
                 let csv_dest = path.join(".minici").join("gitlab_telemetry.csv");
-                match telemetry::pull_gitlab_telemetry_csv(gl, 30, None, &csv_dest) {
-                    Ok(n) => {
+                match telemetry::pull_gitlab_telemetry_csv(gl, 30, None, false, &csv_dest) {
+                    Ok(p) => {
                         if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(gl)) {
                             let _ = snap.save_lockfile(&path);
                         }
-                        println!("✅ Pulled {} GitLab CI jobs -> {}", n, csv_dest.display());
+                        println!("✅ Pulled {} GitLab CI jobs -> {}", p.rows, csv_dest.display());
                     }
                     Err(e) => println!("✓ minici sync --gitlab offline fallback: {}", e),
                 }
@@ -3675,94 +3779,9 @@ fn main() {
             }
         }
 
-        "shrink" | "migrate" | "accelerate" => {
-            let mut path = PathBuf::from(".");
-            let mut target_mode = if sub == "accelerate" {
-                "rust-everywhere".to_string()
-            } else {
-                "arm64".to_string()
-            };
-            let mut from_vendor: Option<String> = None;
-            let mut out_file: Option<PathBuf> = None;
-            let mut security_mode = false;
-            let mut with_fixer = false;
-            let mut rust_tools = sub == "accelerate";
-            let mut rust_everywhere = sub == "accelerate";
-            let mut apply = false;
-            let mut format = "table".to_string();
-            let mut i = 0;
-            while i < rest.len() {
-                match rest[i].as_str() {
-                    "--path" | "--repo" => {
-                        if i + 1 < rest.len() {
-                            path = PathBuf::from(&rest[i + 1]);
-                            i += 1;
-                        }
-                    }
-                    "--from" | "--source" => {
-                        if i + 1 < rest.len() {
-                            from_vendor = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--target" | "--to" => {
-                        if i + 1 < rest.len() {
-                            target_mode = rest[i + 1].clone();
-                            i += 1;
-                        }
-                    }
-                    "--out" | "--out-file" => {
-                        if i + 1 < rest.len() {
-                            out_file = Some(PathBuf::from(&rest[i + 1]));
-                            i += 1;
-                        }
-                    }
-                    "--security" => security_mode = true,
-                    "--with-fixer" => {
-                        security_mode = true;
-                        with_fixer = true;
-                    }
-                    "--rust-tools" => rust_tools = true,
-                    "--rust-everywhere" => {
-                        rust_tools = true;
-                        rust_everywhere = true;
-                    }
-                    "--apply" | "--write" => apply = true,
-                    "--suggest-pr" | "--pr-suggestions" => format = "markdown".to_string(),
-                    "--format" => {
-                        if i + 1 < rest.len() {
-                            format = rest[i + 1].clone();
-                            i += 1;
-                        }
-                    }
-                    arg if !arg.starts_with('-') => {
-                        target_mode = arg.to_string();
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-            let plan = optimizer::run_surgical_optimizer_with_opts(
-                &path,
-                sub,
-                &target_mode,
-                apply,
-                optimizer::MigrateOptions {
-                    from_vendor,
-                    out_file,
-                    security_mode,
-                    with_fixer,
-                    rust_tools,
-                    rust_everywhere,
-                },
-            );
-            let out = match format.as_str() {
-                "json" => plan.to_json(),
-                "markdown" | "md" => plan.render_pr_suggestions_markdown(),
-                _ => plan.render_table(),
-            };
-            println!("{}", out);
-        }
+        "shrink" => run_shrink_command(rest),
+        "migrate" => run_migrate_command(rest),
+        "accelerate" => run_accelerate_command(rest),
 
         "ask" => {
             let mut path = PathBuf::from(".");
@@ -3877,6 +3896,8 @@ fn main() {
             let mut max_runs: usize = 300;
             let mut win_args = window::WindowArgs::default();
             let mut window_end: Option<String> = None;
+            let mut public_oss = false;
+            let mut format = String::from("table");
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
@@ -3884,6 +3905,13 @@ fn main() {
                     "--end" => {
                         if i + 1 < rest.len() {
                             window_end = Some(rest[i + 1].clone());
+                            i += 1;
+                        }
+                    }
+                    "--public-oss" => public_oss = true,
+                    "--format" => {
+                        if i + 1 < rest.len() {
+                            format = rest[i + 1].clone();
                             i += 1;
                         }
                     }
@@ -3952,8 +3980,20 @@ fn main() {
                 }
             } else if let Some(gl) = gitlab_proj {
                 let gl_days = resolve_window_or_report(&win_args).map_or(30, |w| w.days);
-                match telemetry::pull_gitlab_telemetry_csv(&gl, gl_days, window_end.as_deref(), &out_csv) {
-                    Ok(n) => println!("✅ Pulled {} GitLab CI job records -> {}", n, out_csv.display()),
+                match telemetry::pull_gitlab_telemetry_csv(&gl, gl_days, window_end.as_deref(), public_oss, &out_csv) {
+                    Ok(p) if format == "json" => println!("{}", p.to_json()),
+                    Ok(p) => {
+                        println!("✅ Pulled {} GitLab CI job records via {} ({}) -> {}", p.rows, p.method, p.auth, out_csv.display());
+                        println!(
+                            "   list ${:.2}, effective ${:.2}{}",
+                            p.list_usd,
+                            p.effective_usd,
+                            if p.public_oss { format!(" (public OSS factor {} applied)", p.public_cost_factor) } else { String::new() }
+                        );
+                        for r in &p.partial_reasons {
+                            println!("   PARTIAL: {}", r);
+                        }
+                    }
                     Err(e) => println!("✓ minici telemetry pull --gitlab offline fallback: {}", e),
                 }
             } else if let Some(bb) = bitbucket_slug {
@@ -3968,7 +4008,7 @@ fn main() {
                     Err(e) => println!("✓ minici telemetry pull --circleci offline fallback: {}", e),
                 }
             } else {
-                println!("Usage: minici telemetry pull --repo <owner/repo> | --gitlab <group/project> | --bitbucket <workspace/repo> | --circleci <org/repo> [--days 7..365] [--out <file.csv>]");
+                println!("Usage: minici telemetry pull --repo <owner/repo> | --gitlab <group/project> [--public-oss] [--format json] | --bitbucket <workspace/repo> | --circleci <org/repo> [--days 7..365] [--out <file.csv>]");
             }
         }
 
@@ -4789,6 +4829,76 @@ jobs:
         assert!(rep.monthly_artifact_storage_vendor_usd > rep.monthly_artifact_storage_s3_usd);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Every hosted runner type in `docs/RUNNER_MATRIX.md`: the exact vendor label, placed in a sample
+    /// config for that vendor, must resolve to the official $/min (see docs/pricing-sources/).
+    #[test]
+    fn runner_matrix_labels_map_to_official_price() {
+        let cases = include_str!("../../../docs/runner_matrix_cases.csv");
+        let base = std::env::temp_dir().join(format!("minici_runner_matrix_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let mut checked = 0;
+        for (n, line) in cases.lines().skip(1).enumerate() {
+            let f: Vec<&str> = line.split(',').collect();
+            let (vendor, label, key, provider, os, arch, vcpus, usd) = (f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]);
+            // 1. label resolver (Azure vmImage names collide with GitHub names, so Azure is config-only)
+            if vendor != "azure" {
+                let sku = catalog::resolve_runner_sku(label);
+                assert_eq!(sku.provider, provider, "{label}: provider");
+                assert_eq!(sku.os, os, "{label}: os");
+                assert_eq!(sku.arch, arch, "{label}: arch");
+                if !usd.is_empty() {
+                    let want: f64 = usd.parse().unwrap();
+                    assert!((sku.rate_per_min_usd - want).abs() < 1e-9, "{label}: resolver rate {} != official {}", sku.rate_per_min_usd, want);
+                }
+                if !vcpus.is_empty() {
+                    assert_eq!(sku.vcpus, vcpus.parse::<u32>().unwrap(), "{label}: vcpus");
+                }
+
+            }
+            // 2. sample config using that exact label
+            let dir = base.join(format!("c{n}"));
+            let (file, body) = match (vendor, key) {
+                ("github", _) => (".github/workflows/ci.yml".to_string(), format!("name: m\non: [push]\njobs:\n  j:\n    runs-on: {label}\n    est-minutes: 1\n    steps:\n      - run: echo hi\n")),
+                ("gitlab", _) => (".gitlab-ci.yml".to_string(), format!("stages: [test]\njob:\n  stage: test\n  tags: [{label}]\n  est-minutes: 1\n  script:\n    - echo hi\n")),
+                ("circleci", k) => {
+                    let (exec, rc) = k.split_once('|').unwrap();
+                    let exec_block = match exec {
+                        "docker" => "    docker:\n      - image: cimg/base:stable\n".to_string(),
+                        "machine" => "    machine:\n      image: ubuntu-2204:current\n".to_string(),
+                        _ => "    macos:\n      xcode: 16.0.0\n".to_string(),
+                    };
+                    (".circleci/config.yml".to_string(), format!("version: 2.1\njobs:\n  build:\n{exec_block}    resource_class: {rc}\n    est-minutes: 1\n    steps:\n      - run: echo hi\nworkflows:\n  w:\n    jobs: [build]\n"))
+                }
+                ("bitbucket", k) if !k.is_empty() => ("bitbucket-pipelines.yml".to_string(), format!("pipelines:\n  default:\n    - step:\n        size: {k}\n        est-minutes: 1\n        script:\n          - echo hi\n")),
+                ("azure", k) => ("azure-pipelines.yml".to_string(), format!("pool:\n  vmImage: {k}\nsteps:\n  - script: echo hi\n")),
+                ("gcp", k) if !label.starts_with("private-") => {
+                    let opt = if k.is_empty() { String::new() } else { format!("options:\n  machineType: '{k}'\n") };
+                    ("cloudbuild.yaml".to_string(), format!("steps:\n  - name: gcr.io/cloud-builders/docker\n    args: ['build', '.']\n{opt}"))
+                }
+                _ => continue, // resolver-only types (CodeBuild compute types, Cloud Build private pools, Bitbucket self-hosted/ARM)
+            };
+            let path = dir.join(&file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, body).unwrap();
+            let rep = analyze_path(&dir, None);
+            let j = rep.jobs.first().unwrap_or_else(|| panic!("{vendor}/{label}: no job parsed"));
+            assert_eq!(j.provider, provider, "{vendor}/{label}: config provider (runner_label {})", j.runner_label);
+            assert_eq!(j.os, os, "{vendor}/{label}: config os (runner_label {})", j.runner_label);
+            if vendor != "azure" {
+                if !usd.is_empty() {
+                    let want: f64 = usd.parse().unwrap();
+                    assert!((j.rate_per_min_usd - want).abs() < 1e-9, "{vendor}/{label}: config rate {} != official {} (runner_label {})", j.rate_per_min_usd, want, j.runner_label);
+                }
+                if !vcpus.is_empty() {
+                    assert_eq!(j.vcpus, vcpus.parse::<u32>().unwrap(), "{vendor}/{label}: config vcpus");
+                }
+            }
+            checked += 1;
+        }
+        let _ = fs::remove_dir_all(&base);
+        assert!(checked >= 100, "only {checked} config cases ran");
     }
 
     #[test]
@@ -5853,11 +5963,11 @@ jobs:
 
     #[test]
     fn test_receipt_aws_codebuild_lambda_scaling_and_24h_mac_dedicated_host() {
-        // Bug #19: CodeBuild Lambda scales linearly by GB ($0.0009/min @ 1GB -> $0.0090/min @ 10GB = exact 10x)
+        // Bug #19: CodeBuild Lambda scales linearly by GB (AWS Price List: x86-64 $0.00002/s @ 1GB -> $0.0002/s @ 10GB = $0.0012 -> $0.0120/min)
         let l1 = catalog::resolve_runner_sku("BUILD_LAMBDA_1GB");
         let l10 = catalog::resolve_runner_sku("BUILD_LAMBDA_10GB");
-        assert!((l1.rate_per_min_usd - 0.0009).abs() < 0.0001);
-        assert!((l10.rate_per_min_usd - 0.0090).abs() < 0.0001);
+        assert!((l1.rate_per_min_usd - 0.0012).abs() < 1e-9);
+        assert!((l10.rate_per_min_usd - 0.0120).abs() < 1e-9);
         // Bug #22: EC2 Dedicated Mac host has 24-hour minimum allocation ($657/mo on-demand)
         let (lbl, _od_hr, od_mo, _sp_hr) = catalog::infracost_ec2_runner_profile(4, false, true);
         assert!(lbl.contains("Dedicated 24h"));
