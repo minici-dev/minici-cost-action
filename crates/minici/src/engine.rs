@@ -18,8 +18,8 @@ use crate::catalog::{
     stack_cache_savings_profile, vendor_cache_mechanics,
 };
 use crate::providers::{
-    compute_5layer_platform_switching_tco, is_github_larger_runner_job, select_provider_plugin,
-    RepoVisibility,
+    compute_5layer_platform_switching_tco, is_github_larger_runner_job, is_self_hosted_job,
+    is_third_party_microvm_job, select_provider_plugin, RepoVisibility,
 };
 use crate::telemetry::CanonicalTelemetrySnapshot;
 use std::collections::HashMap;
@@ -727,6 +727,10 @@ pub struct BreakdownReport {
     pub jobs: Vec<ExpandedJobCost>,
     /// Window totals from the live sync (`None` for static estimates).
     pub window_metrics: Option<crate::window::WindowMetrics>,
+    /// `measured` when the headline is priced from the window's billed minutes, `static_estimate` when from YAML.
+    pub headline_basis: &'static str,
+    /// Runner labels with measured minutes but no catalog rate (self-hosted / third-party); they cost $0.
+    pub measured_unmapped_runner_labels: Vec<String>,
 }
 
 impl BreakdownReport {
@@ -939,7 +943,7 @@ impl BreakdownReport {
             .map(|(j, &mc)| j.to_json_with_monthly(Some(mc)))
             .collect();
         format!(
-            "{{\n  \"target_path\": \"{}\",\n  \"provenance_mode\": \"{}\",\n  \"execution_time_us\": {},\n  \"execution_time_ms\": {:.3},\n  \"detected_providers\": [{}],\n  \"usage\": {},\n  \"total_workflows\": {},\n  \"total_defined_jobs\": {},\n  \"total_expanded_matrix_jobs\": {},\n  \"raw_duration_mins_per_run\": {:.2},\n  \"critical_path_wait_mins_per_run\": {:.2},\n  \"billed_mins_per_run\": {:.2},\n  \"shard_setup_duplication_mins_per_run\": {:.2},\n  \"clones_per_ci_run\": {},\n  \"monthly_runs\": {:.1},\n  \"monthly_billed_mins\": {:.2},\n  \"free_tier_included_mins\": {:.1},\n  \"free_tier_quota_burn_pct\": {:.1},\n  \"effective_tier\": \"{}\",\n  \"gross_compute_cost_per_run_usd\": {:.4},\n  \"gross_monthly_compute_cost_usd\": {:.2},\n  \"discount_allowance_monthly_usd\": {:.2},\n  \"net_billed_monthly_compute_cost_usd\": {:.2},\n  \"third_party_runner_monthly_cost_usd\": {:.2},\n  \"dev_wait_cost_per_run_usd\": {:.2},\n  \"monthly_dev_wait_cost_usd\": {:.2},\n  \"monthly_artifact_storage_vendor_usd\": {:.2},\n  \"monthly_artifact_storage_s3_usd\": {:.2},\n  \"monthly_high_speed_microvm_cost_usd\": {:.2},\n  \"monthly_self_hosted_spot_cost_usd\": {:.2},\n  \"exceeds_5000m_self_hosted_breakeven\": {},\n  \"agent_digest\": {},\n  \"cost_components\": {},\n  \"jobs\": [\n    {}\n  ]\n}}",
+            "{{\n  \"target_path\": \"{}\",\n  \"provenance_mode\": \"{}\",\n  \"execution_time_us\": {},\n  \"execution_time_ms\": {:.3},\n  \"detected_providers\": [{}],\n  \"usage\": {},\n  \"total_workflows\": {},\n  \"total_defined_jobs\": {},\n  \"total_expanded_matrix_jobs\": {},\n  \"raw_duration_mins_per_run\": {:.2},\n  \"critical_path_wait_mins_per_run\": {:.2},\n  \"billed_mins_per_run\": {:.2},\n  \"shard_setup_duplication_mins_per_run\": {:.2},\n  \"clones_per_ci_run\": {},\n  \"monthly_runs\": {:.1},\n  \"monthly_billed_mins\": {:.2},\n  \"free_tier_included_mins\": {:.1},\n  \"free_tier_quota_burn_pct\": {:.1},\n  \"effective_tier\": \"{}\",\n  \"gross_compute_cost_per_run_usd\": {:.4},\n  \"gross_monthly_compute_cost_usd\": {:.2},\n  \"discount_allowance_monthly_usd\": {:.2},\n  \"net_billed_monthly_compute_cost_usd\": {:.2},\n  \"third_party_runner_monthly_cost_usd\": {:.2},\n  \"dev_wait_cost_per_run_usd\": {:.2},\n  \"monthly_dev_wait_cost_usd\": {:.2},\n  \"monthly_artifact_storage_vendor_usd\": {:.2},\n  \"monthly_artifact_storage_s3_usd\": {:.2},\n  \"monthly_high_speed_microvm_cost_usd\": {:.2},\n  \"monthly_self_hosted_spot_cost_usd\": {:.2},\n  \"exceeds_5000m_self_hosted_breakeven\": {},\n  \"agent_digest\": {},\n  \"cost_components\": {},\n  \"headline_basis\": \"{}\",\n  \"measured_unmapped_runner_labels\": [{}],\n  \"jobs\": [\n    {}\n  ]\n}}",
             json_escape(&self.target_path),
             json_escape(&self.provenance_mode),
             self.execution_time_us,
@@ -973,6 +977,8 @@ impl BreakdownReport {
             self.exceeds_5000m_self_hosted_breakeven,
             self.agent_digest_json(),
             self.cost_components.to_json(),
+            self.headline_basis,
+            self.measured_unmapped_runner_labels.iter().map(|l| format!("\"{}\"", l)).collect::<Vec<_>>().join(", "),
             job_strs.join(",\n    ")
         )
     }
@@ -4784,6 +4790,50 @@ fn detect_workflow_hygiene_signals(target: &Path) -> WorkflowHygieneSignals {
     sig
 }
 
+/// One synthetic job per measured runner label: `total_billed_mins_all_matrix` and `run_compute_cost_usd` hold the
+/// in-window totals, and `monthly_runs_for_job` carries the 30-day factor, so the provider ledger prices a month.
+/// Labels with no GitHub-hosted catalog rate (self-hosted, third-party microVMs) are returned as unmapped at $0.
+fn measured_runner_jobs(m: &crate::window::WindowMetrics, monthly_factor: f64) -> (Vec<ExpandedJobCost>, Vec<String>) {
+    let mut rows = Vec::new();
+    let mut unmapped = Vec::new();
+    for (label, mins) in m.minutes_by_runner.iter().filter(|(_, mins)| *mins > 0) {
+        let sku = resolve_runner_sku(label);
+        let minutes = *mins as f64;
+        let cost = ((minutes * sku.rate_per_min_usd) * 10000.0).round() / 10000.0;
+        let row = ExpandedJobCost {
+            workflow_file: String::new(),
+            job_id: label.clone(),
+            line_start: 0,
+            line_end: 0,
+            matrix_combination_count: 1,
+            runner_label: label.clone(),
+            provider: sku.provider.to_string(),
+            os: sku.os.to_string(),
+            vcpus: sku.vcpus,
+            est_raw_duration_mins_per_job: 0.0,
+            billed_mins_per_job: minutes,
+            total_billed_mins_all_matrix: minutes,
+            rate_per_min_usd: sku.rate_per_min_usd,
+            run_compute_cost_usd: cost,
+            blacksmith_run_cost_usd: 0.0,
+            self_hosted_spot_run_cost_usd: 0.0,
+            has_concurrency_cancel: false,
+            has_timeout_minutes: false,
+            has_sparse_or_shallow_clone: false,
+            uses_cache: false,
+            uploads_artifacts: false,
+            artifact_retention_days: None,
+            monthly_runs_for_job: Some(monthly_factor),
+        };
+        if sku.provider != "github-actions" || is_self_hosted_job(&row) || is_third_party_microvm_job(&row) {
+            unmapped.push(label.clone());
+            continue;
+        }
+        rows.push(row);
+    }
+    (rows, unmapped)
+}
+
 pub fn analyze_path(target: &Path, usage_override: Option<UsageConfig>) -> BreakdownReport {
     analyze_path_with_telemetry(target, usage_override, None)
 }
@@ -5446,7 +5496,30 @@ pub fn analyze_path_with_telemetry(
     } else {
         critical_path_wait_mins_per_run
     };
-    let billed_mins_per_run: f64 = jobs.iter().map(|j| j.total_billed_mins_all_matrix).sum();
+    // Measured window (full/sampled): the headline prices the billed minutes GitHub reported per runner label.
+    // Each label is one synthetic job whose `run_compute_cost_usd` holds the window total, scaled by `monthly_runs_for_job`.
+    let measured = active_telemetry
+        .as_ref()
+        .and_then(|t| t.window_metrics.as_ref())
+        .filter(|m| m.headline_is_measured());
+    let measured_base = measured.map(|m| measured_runner_jobs(m, m.monthly_factor()));
+    let measured_window_billed: f64 = measured_base
+        .as_ref()
+        .map(|(rows, _)| rows.iter().map(|j| j.total_billed_mins_all_matrix).sum())
+        .unwrap_or(0.0);
+    let measured_window_cost: f64 = measured_base
+        .as_ref()
+        .map(|(rows, _)| rows.iter().map(|j| j.run_compute_cost_usd).sum())
+        .unwrap_or(0.0);
+    let measured_runs = measured.map(|m| m.runs as f64).unwrap_or(0.0);
+    let headline_basis = if measured.is_some() { "measured" } else { "static_estimate" };
+    let measured_unmapped_runner_labels = measured_base.as_ref().map(|(_, u)| u.clone()).unwrap_or_default();
+
+    let billed_mins_per_run: f64 = if measured.is_some() {
+        if measured_runs > 0.0 { measured_window_billed / measured_runs } else { 0.0 }
+    } else {
+        jobs.iter().map(|j| j.total_billed_mins_all_matrix).sum()
+    };
 
     let pr_monthly_runs = (usage.prs_per_week * usage.pushes_per_pr * assumptions::get("weeks_per_month")).round();
     let lookup_fixed_wf_runs = |wf_file: &str| -> Option<f64> {
@@ -5479,7 +5552,9 @@ pub fn analyze_path_with_telemetry(
             .map(|(_, v)| *v)
     };
 
-    let monthly_runs = if workflow_count == 0 {
+    let monthly_runs = if let Some(m) = measured {
+        (m.runs as f64 * m.monthly_factor()).max(0.0)
+    } else if workflow_count == 0 {
         0.0
     } else if let Some(obs_runs) = active_telemetry.as_ref().and_then(|t| t.observed_monthly_runs) {
         obs_runs.max(0.0)
@@ -5523,7 +5598,9 @@ pub fn analyze_path_with_telemetry(
         j.monthly_runs_for_job = Some((wf_r * 100.0).round() / 100.0);
     }
 
-    let monthly_billed_mins = if !jobs.is_empty() {
+    let monthly_billed_mins = if measured.is_some() {
+        ((measured_window_billed * measured.map(|m| m.monthly_factor()).unwrap_or(0.0)) * 100.0).round() / 100.0
+    } else if !jobs.is_empty() {
         let m: f64 = jobs
             .iter()
             .map(|j| j.total_billed_mins_all_matrix * j.effective_monthly_runs(monthly_runs))
@@ -5539,15 +5616,21 @@ pub fn analyze_path_with_telemetry(
     };
 
     let provider_plugin = select_provider_plugin(primary_provider);
-    let invoice_receipt =
-        provider_plugin.compute_invoice_ledger(&jobs, monthly_runs, &usage.tier, visibility);
+    let invoice_receipt = match &measured_base {
+        Some((measured_rows, _)) => {
+            provider_plugin.compute_invoice_ledger(measured_rows, monthly_runs, &usage.tier, visibility)
+        }
+        None => provider_plugin.compute_invoice_ledger(&jobs, monthly_runs, &usage.tier, visibility),
+    };
     let free_tier_included_mins = invoice_receipt.free_tier_included_mins;
     let free_tier_quota_burn_pct = invoice_receipt.free_tier_quota_burn_pct;
     let effective_tier = invoice_receipt.effective_tier;
 
-    let gross_compute_cost_per_run_usd = norm_zero(
-        (jobs.iter().map(|j| j.run_compute_cost_usd).sum::<f64>() * 10000.0).round() / 10000.0,
-    );
+    let gross_compute_cost_per_run_usd = if measured.is_some() {
+        if measured_runs > 0.0 { norm_zero((measured_window_cost / measured_runs * 10000.0).round() / 10000.0) } else { 0.0 }
+    } else {
+        norm_zero((jobs.iter().map(|j| j.run_compute_cost_usd).sum::<f64>() * 10000.0).round() / 10000.0)
+    };
     let is_invoice_reconciled = active_telemetry
         .as_ref()
         .map(|t| t.provenance_mode == "invoice_reconciled")
@@ -7938,6 +8021,8 @@ pub fn analyze_path_with_telemetry(
 
     BreakdownReport {
         window_metrics: active_telemetry.as_ref().and_then(|t| t.window_metrics.clone()),
+        headline_basis,
+        measured_unmapped_runner_labels,
         target_path: target.display().to_string(),
         provenance_mode,
         execution_time_us: elapsed_us,
@@ -8144,5 +8229,86 @@ mod tests {
         parse_gitlab_or_other_ci(&path, "bitbucket-pipelines.yml", "bitbucket-1x", &mut jobs);
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(jobs.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod measured_headline_tests {
+    use super::*;
+    use crate::window::{ReportWindow, WindowAcc, WindowMetrics};
+
+    // pydantic/pydantic, 1-day window 2026-11-22: copied from gh-actions-evidence/live. Offline by design.
+    const JOBS_JSONL: &str = include_str!("../tests/fixtures/github/pydantic_2026-11-22/pydantic__pydantic__2026-11-22.jobs.jsonl");
+    const METRICS_JSON: &str = include_str!("../tests/fixtures/github/pydantic_2026-11-22/pydantic__pydantic.window_1d_2026-11-22.metrics.json");
+
+    /// Rebuilds the window totals from the raw per-job records, using the same rule as the live sync.
+    fn metrics_from_jobs_jsonl() -> WindowMetrics {
+        let mut acc = WindowAcc::default();
+        for line in JOBS_JSONL.lines().filter(|l| !l.trim().is_empty()) {
+            let conclusion = crate::telemetry::parse_str_field(line, "conclusion").unwrap_or_default();
+            if conclusion == "skipped" {
+                continue;
+            }
+            let ts = |key: &str| {
+                crate::telemetry::parse_str_field(line, key)
+                    .and_then(|s| crate::telemetry::parse_iso8601_utc_epoch(&s))
+                    .map(|x| x.0)
+            };
+            let labels = line
+                .split("\"labels\":[")
+                .nth(1)
+                .and_then(|rest| rest.split(']').next())
+                .unwrap_or("");
+            let label = labels.split('"').nth(1).unwrap_or("");
+            acc.add_job(&conclusion, ts("created_at"), ts("started_at"), ts("completed_at"), label);
+        }
+        acc.into_metrics("pydantic/pydantic", ReportWindow::default(), 0, 0, 0)
+    }
+
+    #[test]
+    fn pydantic_2026_11_22_headline_is_priced_from_measured_minutes() {
+        let metrics = WindowMetrics::from_json_str(METRICS_JSON).expect("metrics fixture parses");
+        let from_jobs = metrics_from_jobs_jsonl();
+
+        // The measured block must agree with the per-job records it summarises.
+        assert_eq!(from_jobs.billed_minutes, 449);
+        assert_eq!(metrics.billed_minutes, 449);
+        let sorted = |v: &[(String, u64)]| {
+            let mut out: Vec<(String, u64)> = v.iter().filter(|(_, m)| *m > 0).cloned().collect();
+            out.sort();
+            out
+        };
+        assert_eq!(sorted(&from_jobs.minutes_by_runner), sorted(&metrics.minutes_by_runner));
+
+        let target = std::env::temp_dir().join("minici-T65-pydantic-2026-11-22");
+        fs::create_dir_all(&target).expect("temp target dir");
+        let snap = CanonicalTelemetrySnapshot {
+            provenance_mode: "live_telemetry".to_string(),
+            repo_slug: "pydantic/pydantic".to_string(),
+            window_days: 1,
+            window_metrics: Some(metrics.clone()),
+            ..Default::default()
+        };
+        let report = analyze_path_with_telemetry(&target, None, Some(snap));
+
+        // 197 ubuntu-latest + 77 ubuntu-24.04 at $0.006, 75 windows at $0.010, 68 + 32 macOS at $0.062 = $8.594/day.
+        println!(
+            "HEADLINE repo={} window_days={} billed_min={} gross_monthly_usd={:.2} net_monthly_usd={:.2} basis={} unmapped={:?}",
+            metrics.repo,
+            metrics.window.days,
+            metrics.billed_minutes,
+            report.gross_monthly_compute_cost_usd,
+            report.net_billed_monthly_compute_cost_usd,
+            report.headline_basis,
+            report.measured_unmapped_runner_labels
+        );
+        assert_eq!(report.headline_basis, "measured");
+        assert!(report.measured_unmapped_runner_labels.is_empty(), "{:?}", report.measured_unmapped_runner_labels);
+        assert!(
+            (report.gross_monthly_compute_cost_usd - 257.82).abs() <= 0.01,
+            "gross ${:.2}/mo, expected $257.82",
+            report.gross_monthly_compute_cost_usd
+        );
+        assert_eq!(report.monthly_billed_mins, 449.0 * 30.0);
     }
 }
