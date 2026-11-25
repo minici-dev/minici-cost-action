@@ -30,7 +30,8 @@
 
     <h2 id="cli">1. CLI</h2>
     <p>A standalone Rust binary that breaks down CI/CD cost for GitHub Actions, GitLab CI, CircleCI, Bitbucket Pipelines, AWS CodeBuild, Google Cloud Build, and Azure Pipelines. Build from a pinned commit:</p>
-    <pre><code>cargo install --locked --git https://github.com/minici-dev/minici-cost-action.git --rev 5c2152f912efcfaf89f82d6cbee3b0dd455a2bba minici</code></pre>
+    <pre><code>curl -fsSL https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/scripts/install.sh | bash</code></pre>
+    <p>Downloads the latest release binary and checks it against <code>SHA256SUMS.txt</code> before installing to <code>~/.local/bin</code>. Windows: <code>scripts/install.ps1</code>. From source: <code>cargo install --locked --git https://github.com/minici-dev/minici-cost-action.git minici</code></p>
     <p>Then run it inside any repository:</p>
     <pre><code>minici --help</code></pre>
 
