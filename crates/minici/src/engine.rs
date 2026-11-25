@@ -731,6 +731,29 @@ pub struct BreakdownReport {
     pub headline_basis: &'static str,
     /// Runner labels with measured minutes but no catalog rate (self-hosted / third-party); they cost $0.
     pub measured_unmapped_runner_labels: Vec<String>,
+    /// Measured per-job rows (empty unless the headline is measured); `monthly_usd` sums to the headline.
+    pub measured_job_rows: Vec<MeasuredJobRow>,
+    /// YAML jobs that had no measured run in the window. Not priced.
+    pub yaml_jobs_not_run_in_window: usize,
+}
+
+/// One row of the measured per-job table: a GitHub job name as the API returns it, on one runner label.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MeasuredJobRow {
+    pub workflow: String,
+    pub name: String,
+    pub runner: String,
+    pub provider: String,
+    /// Jobs that ran in the window, matrix legs and re-runs included.
+    pub job_runs: usize,
+    /// In-window billed minutes, each job rounded up to the whole minute.
+    pub billed_mins: u64,
+    /// `billed_mins` scaled to a 30-day month.
+    pub monthly_billed_mins: f64,
+    pub rate_per_min_usd: f64,
+    pub monthly_usd: f64,
+    /// False for self-hosted and third-party labels, which cost $0 here.
+    pub mapped: bool,
 }
 
 impl BreakdownReport {
@@ -738,49 +761,12 @@ impl BreakdownReport {
     /// across `self.jobs` so every rendered CLI, Markdown, HTML, CSV, and JSON job table sums to
     /// `gross_monthly_compute_cost_usd` with ZERO 1-cent rounding drift (`H1`).
     pub fn apportioned_job_monthly_costs(&self) -> Vec<f64> {
-        let n = self.jobs.len();
-        if n == 0 {
-            return Vec::new();
-        }
-        let target_cents = (self.gross_monthly_compute_cost_usd.max(0.0) * 100.0).round() as i64;
-        if target_cents <= 0 {
-            return vec![0.0; n];
-        }
         let weights: Vec<f64> = self
             .jobs
             .iter()
             .map(|j| (j.run_compute_cost_usd * j.effective_monthly_runs(self.monthly_runs)).max(0.0))
             .collect();
-        let total_w: f64 = weights.iter().sum();
-        if total_w <= 0.0 {
-            let base = target_cents / (n as i64);
-            let rem = (target_cents % (n as i64)) as usize;
-            return (0..n)
-                .map(|i| ((base + if i < rem { 1 } else { 0 }) as f64) / 100.0)
-                .collect();
-        }
-        let mut floors: Vec<i64> = Vec::with_capacity(n);
-        let mut remainders: Vec<(usize, f64, f64)> = Vec::with_capacity(n);
-        let mut floor_sum: i64 = 0;
-        for (i, &w) in weights.iter().enumerate() {
-            let exact_cents = (target_cents as f64) * (w / total_w);
-            let fl = (exact_cents + 1e-11).floor() as i64;
-            let rem = (exact_cents - (fl as f64)).max(0.0);
-            floors.push(fl);
-            floor_sum += fl;
-            remainders.push((i, rem, w));
-        }
-        let leftover = (target_cents - floor_sum).max(0) as usize;
-        remainders.sort_by(|a, b| {
-            b.1.partial_cmp(&a.1)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal))
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        for &(idx, _, _) in remainders.iter().take(leftover) {
-            floors[idx] += 1;
-        }
-        floors.into_iter().map(|c| norm_zero((c as f64) / 100.0)).collect()
+        hamilton_cents(&weights, self.gross_monthly_compute_cost_usd)
     }
 
     pub fn agent_digest_json(&self) -> String {
@@ -898,15 +884,52 @@ impl BreakdownReport {
         )
     }
 
+    fn measured_rows_json(&self) -> String {
+        self.measured_job_rows
+            .iter()
+            .map(|r| {
+                format!(
+                    "{{\"workflow\": \"{}\", \"name\": \"{}\", \"runner\": \"{}\", \"provider\": \"{}\", \"job_runs\": {}, \"billed_mins\": {}, \"monthly_billed_mins\": {:.2}, \"rate_per_min_usd\": {:.4}, \"monthly_usd\": {:.2}, \"mapped\": {}}}",
+                    json_escape(&r.workflow),
+                    json_escape(&r.name),
+                    json_escape(&r.runner),
+                    json_escape(&r.provider),
+                    r.job_runs,
+                    r.billed_mins,
+                    r.monthly_billed_mins,
+                    r.rate_per_min_usd,
+                    r.monthly_usd,
+                    r.mapped
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The billed headline in words. On a public repo, standard GitHub-hosted runners are free, so only larger runners bill.
+    pub fn billed_display(&self) -> String {
+        if self.effective_tier.starts_with("public-free") {
+            format!(
+                "Billed: ${:.2}/mo (public repo: standard runners free) • List-price value: ${:.2}/mo",
+                self.net_billed_monthly_compute_cost_usd, self.gross_monthly_compute_cost_usd
+            )
+        } else {
+            format!("Net Billed: ${:.2}/mo", self.net_billed_monthly_compute_cost_usd)
+        }
+    }
+
     /// `window`, `monthly_projection_basis`, and `metrics` keys for the compact JSON (empty when not measured).
     fn window_json_tail(&self) -> String {
         match &self.window_metrics {
             None => String::new(),
             Some(m) => format!(
-                ",\n  \"window\": {},\n  \"monthly_projection_basis\": \"{}\",\n  \"metrics\": {}",
+                ",\n  \"window\": {},\n  \"monthly_projection_basis\": \"{}\",\n  \"metrics\": {},\n  \"measured_job_rows\": [{}],\n  \"yaml_jobs_not_run_in_window\": {},\n  \"billed_display\": \"{}\"",
                 m.window.to_json(),
                 m.window.projection_basis(),
-                m.to_json()
+                m.to_json(),
+                self.measured_rows_json(),
+                self.yaml_jobs_not_run_in_window,
+                json_escape(&self.billed_display())
             ),
         }
     }
@@ -4790,49 +4813,172 @@ fn detect_workflow_hygiene_signals(target: &Path) -> WorkflowHygieneSignals {
     sig
 }
 
-/// One synthetic job per measured runner label: `total_billed_mins_all_matrix` and `run_compute_cost_usd` hold the
-/// in-window totals, and `monthly_runs_for_job` carries the 30-day factor, so the provider ledger prices a month.
-/// Labels with no GitHub-hosted catalog rate (self-hosted, third-party microVMs) are returned as unmapped at $0.
+/// Largest-remainder apportionment of `gross_usd` into whole cents, one value per weight, in order. The values sum
+/// to `gross_usd` rounded to cents, so a rendered table never drifts from its headline (`H1`).
+fn hamilton_cents(weights: &[f64], gross_usd: f64) -> Vec<f64> {
+    let n = weights.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let target_cents = (gross_usd.max(0.0) * 100.0).round() as i64;
+    if target_cents <= 0 {
+        return vec![0.0; n];
+    }
+    let total_w: f64 = weights.iter().sum();
+    if total_w <= 0.0 {
+        let base = target_cents / (n as i64);
+        let rem = (target_cents % (n as i64)) as usize;
+        return (0..n)
+            .map(|i| ((base + if i < rem { 1 } else { 0 }) as f64) / 100.0)
+            .collect();
+    }
+    let mut floors: Vec<i64> = Vec::with_capacity(n);
+    let mut remainders: Vec<(usize, f64, f64)> = Vec::with_capacity(n);
+    let mut floor_sum: i64 = 0;
+    for (i, &w) in weights.iter().enumerate() {
+        let exact_cents = (target_cents as f64) * (w / total_w);
+        let fl = (exact_cents + 1e-11).floor() as i64;
+        let rem = (exact_cents - (fl as f64)).max(0.0);
+        floors.push(fl);
+        floor_sum += fl;
+        remainders.push((i, rem, w));
+    }
+    let leftover = (target_cents - floor_sum).max(0) as usize;
+    remainders.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    for &(idx, _, _) in remainders.iter().take(leftover) {
+        floors[idx] += 1;
+    }
+    floors.into_iter().map(|c| norm_zero((c as f64) / 100.0)).collect()
+}
+
+/// One measured job priced at its runner label's catalog rate. `monthly_runs_for_job` carries the 30-day factor, so the
+/// provider ledger prices a month. The flag is false for self-hosted and third-party labels, which cost $0 here.
+fn measured_row(job: &crate::window::MeasuredJob, monthly_factor: f64) -> (ExpandedJobCost, bool) {
+    let sku = resolve_runner_sku(&job.runner);
+    let minutes = job.billed_minutes as f64;
+    let mut row = ExpandedJobCost {
+        workflow_file: job.workflow.clone(),
+        job_id: job.name.clone(),
+        line_start: 0,
+        line_end: 0,
+        matrix_combination_count: job.job_runs,
+        runner_label: job.runner.clone(),
+        provider: sku.provider.to_string(),
+        os: sku.os.to_string(),
+        vcpus: sku.vcpus,
+        est_raw_duration_mins_per_job: 0.0,
+        billed_mins_per_job: minutes,
+        total_billed_mins_all_matrix: minutes,
+        rate_per_min_usd: sku.rate_per_min_usd,
+        run_compute_cost_usd: minutes * sku.rate_per_min_usd,
+        blacksmith_run_cost_usd: 0.0,
+        self_hosted_spot_run_cost_usd: 0.0,
+        has_concurrency_cancel: false,
+        has_timeout_minutes: false,
+        has_sparse_or_shallow_clone: false,
+        uses_cache: false,
+        uploads_artifacts: false,
+        artifact_retention_days: None,
+        monthly_runs_for_job: Some(monthly_factor),
+    };
+    let mapped = sku.provider == "github-actions" && !is_self_hosted_job(&row) && !is_third_party_microvm_job(&row);
+    if !mapped {
+        row.rate_per_min_usd = 0.0;
+        row.run_compute_cost_usd = 0.0;
+    }
+    (row, mapped)
+}
+
+/// Ledger rows for the measured headline: one per mapped measured job. Unmapped runner labels are listed once.
 fn measured_runner_jobs(m: &crate::window::WindowMetrics, monthly_factor: f64) -> (Vec<ExpandedJobCost>, Vec<String>) {
     let mut rows = Vec::new();
-    let mut unmapped = Vec::new();
-    for (label, mins) in m.minutes_by_runner.iter().filter(|(_, mins)| *mins > 0) {
-        let sku = resolve_runner_sku(label);
-        let minutes = *mins as f64;
-        let cost = ((minutes * sku.rate_per_min_usd) * 10000.0).round() / 10000.0;
-        let row = ExpandedJobCost {
-            workflow_file: String::new(),
-            job_id: label.clone(),
-            line_start: 0,
-            line_end: 0,
-            matrix_combination_count: 1,
-            runner_label: label.clone(),
-            provider: sku.provider.to_string(),
-            os: sku.os.to_string(),
-            vcpus: sku.vcpus,
-            est_raw_duration_mins_per_job: 0.0,
-            billed_mins_per_job: minutes,
-            total_billed_mins_all_matrix: minutes,
-            rate_per_min_usd: sku.rate_per_min_usd,
-            run_compute_cost_usd: cost,
-            blacksmith_run_cost_usd: 0.0,
-            self_hosted_spot_run_cost_usd: 0.0,
-            has_concurrency_cancel: false,
-            has_timeout_minutes: false,
-            has_sparse_or_shallow_clone: false,
-            uses_cache: false,
-            uploads_artifacts: false,
-            artifact_retention_days: None,
-            monthly_runs_for_job: Some(monthly_factor),
-        };
-        if sku.provider != "github-actions" || is_self_hosted_job(&row) || is_third_party_microvm_job(&row) {
-            unmapped.push(label.clone());
-            continue;
+    let mut unmapped: Vec<String> = Vec::new();
+    for job in m.jobs.iter().filter(|j| j.billed_minutes > 0) {
+        let (row, mapped) = measured_row(job, monthly_factor);
+        if mapped {
+            rows.push(row);
+        } else if !unmapped.contains(&job.runner) {
+            unmapped.push(job.runner.clone());
         }
-        rows.push(row);
     }
     (rows, unmapped)
 }
+
+/// Measured what-if base (est.): GitHub's billed minutes per runner label, priced at each alternative's catalog rate.
+/// Returns (Blacksmith, self-hosted spot, ARM64 savings) per month.
+fn measured_what_if_monthly(m: &crate::window::WindowMetrics) -> (f64, f64, f64) {
+    let factor = m.monthly_factor();
+    let arm_rate = resolve_runner_sku("ubuntu-24.04-arm").rate_per_min_usd;
+    let (mut blacksmith, mut spot, mut arm64) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for job in m.jobs.iter().filter(|j| j.billed_minutes > 0) {
+        let (_, mapped) = measured_row(job, factor);
+        if !mapped {
+            continue;
+        }
+        let sku = resolve_runner_sku(&job.runner);
+        let mins = job.billed_minutes as f64 * factor;
+        blacksmith += mins * sku.blacksmith_equiv_rate_usd;
+        spot += mins * sku.self_hosted_spot_rate_usd;
+        let x64_linux = sku.os.eq_ignore_ascii_case("linux") && !job.runner.to_ascii_lowercase().contains("arm");
+        if x64_linux {
+            arm64 += mins * (sku.rate_per_min_usd - arm_rate).max(0.0);
+        }
+    }
+    let spot = spot + assumptions::get("self_hosted_vps_base_monthly_usd");
+    let cents = |v: f64| norm_zero((v * 100.0).round() / 100.0);
+    (cents(blacksmith), cents(spot), cents(arm64))
+}
+
+/// Measured per-job table. Monthly cents are apportioned so the rows sum exactly to `gross_usd`, the headline.
+fn measured_job_table(m: &crate::window::WindowMetrics, gross_usd: f64) -> Vec<MeasuredJobRow> {
+    let factor = m.monthly_factor();
+    let priced: Vec<(ExpandedJobCost, bool)> = m.jobs.iter().map(|job| measured_row(job, factor)).collect();
+    let weights: Vec<f64> = priced.iter().map(|(row, _)| row.run_compute_cost_usd * factor).collect();
+    let monthly_usd = hamilton_cents(&weights, gross_usd);
+    priced
+        .into_iter()
+        .zip(monthly_usd)
+        .map(|((row, mapped), usd)| MeasuredJobRow {
+            workflow: row.workflow_file,
+            name: row.job_id,
+            runner: row.runner_label,
+            provider: row.provider,
+            job_runs: row.matrix_combination_count,
+            billed_mins: row.total_billed_mins_all_matrix as u64,
+            monthly_billed_mins: row.total_billed_mins_all_matrix * factor,
+            rate_per_min_usd: row.rate_per_min_usd,
+            monthly_usd: usd,
+            mapped,
+        })
+        .collect()
+}
+
+/// YAML jobs (one per workflow file and job id) with no measured job of the same id or name in the window.
+/// Approximate: GitHub's job names are matched against the YAML job id, ignoring case and punctuation.
+fn count_yaml_jobs_not_run(jobs: &[ExpandedJobCost], m: &crate::window::WindowMetrics) -> usize {
+    let key = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    let measured: Vec<String> = m.jobs.iter().filter(|j| j.job_runs > 0).map(|j| key(&j.name)).collect();
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    let mut not_run = 0;
+    for j in jobs {
+        let id = (j.workflow_file.as_str(), j.job_id.as_str());
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id);
+        let k = key(&j.job_id);
+        if !k.is_empty() && !measured.iter().any(|n| *n == k || n.starts_with(&k)) {
+            not_run += 1;
+        }
+    }
+    not_run
+}
+
 
 pub fn analyze_path(target: &Path, usage_override: Option<UsageConfig>) -> BreakdownReport {
     analyze_path_with_telemetry(target, usage_override, None)
@@ -7789,6 +7935,13 @@ pub fn analyze_path_with_telemetry(
         .map(|t| t.provenance_mode.clone())
         .unwrap_or_else(|| "static_heuristic".to_string());
 
+    // Measured windows: the what-if figures start from the billed minutes by runner label (est.), not the YAML jobs.
+    let (monthly_blacksmith_cost_usd, monthly_self_hosted_spot_cost_usd, arm64_migration_monthly_savings_usd) =
+        match measured {
+            Some(m) => measured_what_if_monthly(m),
+            None => (monthly_blacksmith_cost_usd, monthly_self_hosted_spot_cost_usd, arm64_migration_monthly_savings_usd),
+        };
+
     let cost_components = CostComponentsBreakdown {
         rounding_tax_mins_per_run,
         monthly_rounding_tax_usd,
@@ -8023,6 +8176,8 @@ pub fn analyze_path_with_telemetry(
         window_metrics: active_telemetry.as_ref().and_then(|t| t.window_metrics.clone()),
         headline_basis,
         measured_unmapped_runner_labels,
+        measured_job_rows: measured.map(|m| measured_job_table(m, gross_monthly_compute_cost_usd)).unwrap_or_default(),
+        yaml_jobs_not_run_in_window: measured.map(|m| count_yaml_jobs_not_run(&jobs, m)).unwrap_or(0),
         target_path: target.display().to_string(),
         provenance_mode,
         execution_time_us: elapsed_us,
@@ -8241,11 +8396,12 @@ mod measured_headline_tests {
     const JOBS_JSONL: &str = include_str!("../tests/fixtures/github/pydantic_2026-11-22/pydantic__pydantic__2026-11-22.jobs.jsonl");
     const METRICS_JSON: &str = include_str!("../tests/fixtures/github/pydantic_2026-11-22/pydantic__pydantic.window_1d_2026-11-22.metrics.json");
 
-    /// Rebuilds the window totals from the raw per-job records, using the same rule as the live sync.
-    fn metrics_from_jobs_jsonl() -> WindowMetrics {
+    /// Rebuilds the window totals and per-job rows from the raw job records, using the same rule as the live sync.
+    fn metrics_from_jobs_jsonl(window: ReportWindow, runs: usize) -> WindowMetrics {
         let mut acc = WindowAcc::default();
         for line in JOBS_JSONL.lines().filter(|l| !l.trim().is_empty()) {
             let conclusion = crate::telemetry::parse_str_field(line, "conclusion").unwrap_or_default();
+            acc.jobs_all += 1;
             if conclusion == "skipped" {
                 continue;
             }
@@ -8260,55 +8416,98 @@ mod measured_headline_tests {
                 .and_then(|rest| rest.split(']').next())
                 .unwrap_or("");
             let label = labels.split('"').nth(1).unwrap_or("");
-            acc.add_job(&conclusion, ts("created_at"), ts("started_at"), ts("completed_at"), label);
+            let run = crate::telemetry::parse_num_field(line, "run_id").unwrap_or(0.0) as u64;
+            let workflow = crate::telemetry::parse_str_field(line, "workflow_name").unwrap_or_default();
+            let name = crate::telemetry::parse_str_field(line, "name").unwrap_or_default();
+            acc.add_run_job(
+                &run.to_string(),
+                &workflow,
+                &name,
+                &conclusion,
+                ts("created_at"),
+                ts("started_at"),
+                ts("completed_at"),
+                label,
+            );
         }
-        acc.into_metrics("pydantic/pydantic", ReportWindow::default(), 0, 0, 0)
+        acc.into_metrics("pydantic/pydantic", window, runs, 0, 0)
+    }
+
+    fn pydantic_snapshot(metrics: WindowMetrics, visibility: &str) -> CanonicalTelemetrySnapshot {
+        CanonicalTelemetrySnapshot {
+            provenance_mode: "live_telemetry".to_string(),
+            repo_slug: "pydantic/pydantic".to_string(),
+            visibility: visibility.to_string(),
+            window_days: 1,
+            window_metrics: Some(metrics),
+            ..Default::default()
+        }
     }
 
     #[test]
     fn pydantic_2026_11_22_headline_is_priced_from_measured_minutes() {
-        let metrics = WindowMetrics::from_json_str(METRICS_JSON).expect("metrics fixture parses");
-        let from_jobs = metrics_from_jobs_jsonl();
+        let fixture = WindowMetrics::from_json_str(METRICS_JSON).expect("metrics fixture parses");
+        let metrics = metrics_from_jobs_jsonl(fixture.window.clone(), fixture.runs);
 
-        // The measured block must agree with the per-job records it summarises.
-        assert_eq!(from_jobs.billed_minutes, 449);
+        // The per-job records must agree with the window totals in the evidence file.
         assert_eq!(metrics.billed_minutes, 449);
-        let sorted = |v: &[(String, u64)]| {
-            let mut out: Vec<(String, u64)> = v.iter().filter(|(_, m)| *m > 0).cloned().collect();
-            out.sort();
-            out
-        };
-        assert_eq!(sorted(&from_jobs.minutes_by_runner), sorted(&metrics.minutes_by_runner));
+        assert_eq!(fixture.billed_minutes, 449);
+        assert_eq!(fixture.runs, 12);
+        assert_eq!(metrics.runs_label(), "12 runs (8 with billed jobs)");
+        assert_eq!(metrics.runs_with_billed, Some(8));
+        let job_minutes: u64 = metrics.jobs.iter().map(|j| j.billed_minutes).sum();
+        assert_eq!(job_minutes, 449);
+        // The cache round-trip keeps the per-job rows.
+        let cached = WindowMetrics::from_json_str(&metrics.to_json()).expect("cached metrics parse");
+        assert_eq!(cached.jobs, metrics.jobs);
+        assert_eq!(cached.runs_with_billed, Some(8));
 
-        let target = std::env::temp_dir().join("minici-T65-pydantic-2026-11-22");
-        fs::create_dir_all(&target).expect("temp target dir");
-        let snap = CanonicalTelemetrySnapshot {
-            provenance_mode: "live_telemetry".to_string(),
-            repo_slug: "pydantic/pydantic".to_string(),
-            window_days: 1,
-            window_metrics: Some(metrics.clone()),
-            ..Default::default()
-        };
-        let report = analyze_path_with_telemetry(&target, None, Some(snap));
+        // One workflow file so the report renders; `legacy-job` has no measured run and must be counted, not priced.
+        let target = std::env::temp_dir().join("minici-T67-pydantic-2026-11-22");
+        fs::create_dir_all(target.join(".github/workflows")).expect("temp workflow dir");
+        fs::write(
+            target.join(".github/workflows/ci.yml"),
+            "name: CI\non: [push]\njobs:\n  docs-build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make docs\n  legacy-job:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make legacy\n",
+        )
+        .expect("write workflow fixture");
 
-        // 197 ubuntu-latest + 77 ubuntu-24.04 at $0.006, 75 windows at $0.010, 68 + 32 macOS at $0.062 = $8.594/day.
-        println!(
-            "HEADLINE repo={} window_days={} billed_min={} gross_monthly_usd={:.2} net_monthly_usd={:.2} basis={} unmapped={:?}",
-            metrics.repo,
-            metrics.window.days,
-            metrics.billed_minutes,
-            report.gross_monthly_compute_cost_usd,
-            report.net_billed_monthly_compute_cost_usd,
-            report.headline_basis,
-            report.measured_unmapped_runner_labels
-        );
-        assert_eq!(report.headline_basis, "measured");
-        assert!(report.measured_unmapped_runner_labels.is_empty(), "{:?}", report.measured_unmapped_runner_labels);
+        // Unknown visibility: the plan's free-minute logic applies.
+        let private = analyze_path_with_telemetry(&target, None, Some(pydantic_snapshot(metrics.clone(), "private")));
+        assert_eq!(private.headline_basis, "measured");
+        assert!(private.measured_unmapped_runner_labels.is_empty(), "{:?}", private.measured_unmapped_runner_labels);
         assert!(
-            (report.gross_monthly_compute_cost_usd - 257.82).abs() <= 0.01,
+            (private.gross_monthly_compute_cost_usd - 257.82).abs() <= 0.005,
             "gross ${:.2}/mo, expected $257.82",
-            report.gross_monthly_compute_cost_usd
+            private.gross_monthly_compute_cost_usd
         );
-        assert_eq!(report.monthly_billed_mins, 449.0 * 30.0);
+        assert_eq!(private.monthly_billed_mins, 449.0 * 30.0);
+        assert!(private.net_billed_monthly_compute_cost_usd > 0.0, "private repo keeps free-minute logic");
+        assert!(private.billed_display().starts_with("Net Billed: $"), "{}", private.billed_display());
+
+        // Per-job rows: one per measured job, cents sum exactly to the headline.
+        assert_eq!(private.measured_job_rows.len(), metrics.jobs.len());
+        let row_cents: i64 = private.measured_job_rows.iter().map(|r| (r.monthly_usd * 100.0).round() as i64).sum();
+        assert_eq!(row_cents, 25782);
+        let row_mins: u64 = private.measured_job_rows.iter().map(|r| r.billed_mins).sum();
+        assert_eq!(row_mins, 449);
+        assert_eq!(private.yaml_jobs_not_run_in_window, 1, "legacy-job has no measured run");
+
+        // Public repository: standard runners are free; the list-price value is still shown.
+        let public = analyze_path_with_telemetry(&target, None, Some(pydantic_snapshot(metrics.clone(), "public")));
+        assert_eq!(public.effective_tier, "public-free (unlimited standard runners)");
+        assert!((public.gross_monthly_compute_cost_usd - 257.82).abs() <= 0.005);
+        assert_eq!(public.net_billed_monthly_compute_cost_usd, 0.0);
+        assert_eq!(
+            public.billed_display(),
+            "Billed: $0.00/mo (public repo: standard runners free) • List-price value: $257.82/mo"
+        );
+        let public_cents: i64 = public.measured_job_rows.iter().map(|r| (r.monthly_usd * 100.0).round() as i64).sum();
+        assert_eq!(public_cents, 25782);
+
+        // Printed for the verify script: the measured table as the CLI renders it.
+        println!("MEASURED_TABLE_BEGIN");
+        println!("{}", crate::renderer::render_cli_compact_summary(&public));
+        println!("MEASURED_TABLE_END");
+        println!("PRIVATE_NET_USD={:.2} PUBLIC_NET_USD={:.2}", private.net_billed_monthly_compute_cost_usd, public.net_billed_monthly_compute_cost_usd);
     }
 }
