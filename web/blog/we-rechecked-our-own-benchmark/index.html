@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>We Rechecked Our Own CI Cost Benchmark | MiniCI Engineering</title>
+  <meta name="description" content="We posted CI cost figures that were projections, not measurements. Here is how we checked them against GitHub, GitLab and CircleCI data, what we found, and what we fixed in MiniCI." />
+  <meta name="keywords" content="CI cost benchmark accuracy, GitHub Actions cost calculator, MiniCI, CI/CD FinOps" />
+  <link rel="canonical" href="https://minici.dev/blog/we-rechecked-our-own-benchmark/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="We Rechecked Our Own CI Cost Benchmark" />
+  <meta property="og:description" content="We posted CI cost figures that were projections, not measurements. Here is how we checked them against GitHub, GitLab and CircleCI data, what we found, and what we fixed in MiniCI." />
+  <meta property="og:url" content="https://minici.dev/blog/we-rechecked-our-own-benchmark/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "We Rechecked Our Own CI Cost Benchmark", "description": "We posted CI cost figures that were projections, not measurements. Here is how we checked them against GitHub, GitLab and CircleCI data, what we found, and what we fixed in MiniCI.", "datePublished": "2026-11-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/we-rechecked-our-own-benchmark/", "keywords": "CI cost benchmark accuracy, GitHub Actions cost calculator, MiniCI, CI/CD FinOps"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+    <article>
+      <div style="margin-bottom:8px;">
+        <a href="/blog/" style="font-size:0.86rem;">← Back to Engineering Benchmarks</a>
+      </div>
+      <span class="pill">Accuracy Audit • Our Own Numbers • 2026-11-25 • 4 min read</span>
+      <h1>We Rechecked Our Own Benchmark</h1>
+      <h2>What We Posted</h2>
+<p>Our first GitHub Actions cost benchmark listed monthly dollar figures for ten large open-source repos. Those figures were not measurements. They came from a model: each workflow&#x27;s matrix expanded, multiplied by an assumed PR cadence. We labelled them as if they were measured usage. That was wrong.</p>
+<p>For example, we posted $5,395.87 a month for <code>pydantic/pydantic</code>. A full day measured on GitHub came to $257.82 a month at list price.</p>
+<hr />
+<h2>How We Checked It</h2>
+<p>We compared three sources for the same UTC day:</p>
+<ol><li><strong>What we posted</strong>, the model figures.</li><li><strong>What MiniCI measures</strong>, from a build of this branch run against the provider&#x27;s API.</li><li><strong>What the provider&#x27;s own job data says</strong>, from the GitHub Actions jobs API, GitLab&#x27;s job data, and CircleCI&#x27;s pipeline and job data.</li></ol>
+<p>The third source is the reference. We call it truth.</p>
+<hr />
+<h2>What We Found</h2>
+<ul><li><strong>Five repos could be checked against full-day GitHub data.</strong> The posted figures were off by between −54% and +7,165%.</li><li><strong>On those five, MiniCI matched GitHub&#x27;s billed minutes within 0.36%</strong> and USD within 0.10%.</li><li><strong>Five repos are still not verified.</strong> Our attempts at full-day pulls for <code>huggingface/transformers</code> and <code>vercel/next.js</code> did not finish cleanly, so we did not publish numbers for them.</li></ul>
+<hr />
+<h2>What We Fixed in MiniCI</h2>
+<ul><li><strong>GitHub:</strong> runs past the 1,000-run listing cap are now sharded by time. Never-run <code>cancelled</code> jobs are dropped, matching GitHub&#x27;s usage page.</li><li><strong>GitLab:</strong> pagination was missing, <code>--days</code> was ignored, and skipped and unfinished jobs were handled wrongly. Macos, Windows, and private runners were also mispriced. Rate-limit failures now retry.</li><li><strong>CircleCI:</strong> the walk now goes pipelines → workflows → jobs, with per-job rounding and a documented rate for each resource class. Self-hosted jobs are excluded.</li></ul>
+<hr />
+<h2>The Accuracy We Can Stand Behind</h2>
+<ul><li><strong>GitHub Actions: 30 of 30 comparisons within 1%.</strong> The comparison uses the same run IDs on both sides, sampled at up to 24 runs per repo per window. It is not a full-month comparison.</li><li><strong>GitLab CI: 30 of 30 within 1%,</strong> with a largest error of 0.97%. Some 30-day windows hit GitLab&#x27;s 150-page cap, so both sides are lower bounds for those rows.</li><li><strong>CircleCI: not yet.</strong> Before our fix, an independent check found MiniCI 15% to 26% low on six repos. The fix made three repos exact (gatsby, amphtml, apollo-client). The current CSV has 25 of 30 rows within 1%. The five outside are 7-day windows where the truth is a sample. We are still measuring those.</li><li><strong>Bitbucket Pipelines and Azure Pipelines: in progress.</strong> We have no accuracy numbers to publish yet.</li></ul>
+<hr />
+<h2>Data</h2>
+<ul><li>GitHub Actions: <a href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/accuracy/github.csv"><code>docs/accuracy/github.csv</code></a></li><li>GitLab CI: <a href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/accuracy/gitlab.csv"><code>docs/accuracy/gitlab.csv</code></a></li><li>CircleCI: <a href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/accuracy/circleci.csv"><code>docs/accuracy/circleci.csv</code></a></li><li>Corrected GitHub benchmark: <a href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/blog/data/benchmark-2026-11-25.csv"><code>docs/blog/data/benchmark-2026-11-25.csv</code></a>, with the frozen posted figures in <a href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/blog/data/blog-posted-2026-11-22.csv"><code>docs/blog/data/blog-posted-2026-11-22.csv</code></a></li></ul>
+<p>Read the corrected benchmark post for the full table: <a href="/blog/github-actions-cost-benchmark-10-largest-open-source-repos/">GitHub Actions Cost Benchmark</a>.</p>
+      <div class="cta-box">
+        <div>
+          <strong style="font-size:1.1rem;display:block;margin-bottom:4px;">See What Every Pull Request Costs in &lt; 2 ms</strong>
+          <span style="color:var(--muted);font-size:0.9rem;">Zero external Rust crates • Zero API keys • Sticky GitHub PR Cost Diff + 1-click YAML fixes.</span>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+          <a class="btn" style="background:#1e293b;color:#f8fafc;" href="https://buy.polar.sh/polar_cl_SCcWdjeIJvtwoa3JKBo5ouVXBL0yBv40bzuZr36iPMm">View Plans</a>
+        </div>
+      </div>
+    </article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>
