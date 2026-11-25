@@ -1,0 +1,19 @@
+repo,window,truth_min,minici_min,truth_usd,minici_usd,delta_pct,root_cause,usd_delta_pct,runs_sampled,jobs_truth,jobs_minici
+apache/arrow,1d,1487,1362,45.151,31.8630,-8.41,cancelled jobs omitted from billed minutes; label->SKU mix (see after),-29.43,24,92,91
+cli/cli,1d,128,128,2.352,2.3520,0,none,0,24,56,56
+electron/electron,1d,33,33,0.126,0.2900,0,self-hosted ARC label *-32core priced as GitHub 32-core larger runner,130.16,24,28,28
+godotengine/godot,1d,313,265,4.878,4.0060,-15.34,cancelled jobs omitted from billed minutes; label->SKU mix (see after),-17.88,4,61,52
+neovim/neovim,1d,325,302,7.149,5.9090,-7.08,cancelled jobs omitted from billed minutes; label->SKU mix (see after),-17.35,24,80,78
+numpy/numpy,1d,512,512,5.325,5.4750,0,label->SKU: windows-11-arm $0.008 vs list $0.010; off-platform s390x/ppc64le runners,2.82,24,86,86
+prometheus/prometheus,1d,648,648,4.068,4.0680,0,none,0,23,115,115
+tauri-apps/tauri,1d,187,187,4.182,4.1820,0,none,0,24,50,50
+godotengine/godot,7d,466,466,7.204,7.2040,0,none,0,4,80,80
+cli/cli,7d,127,127,2.378,2.3780,0,none,0,24,49,49
+prometheus/prometheus,7d,649,649,4.074,4.0740,0,none,0,24,116,116
+tauri-apps/tauri,7d,187,187,4.182,4.1820,0,none,0,24,50,50
+pandas-dev/pandas,7d,3680,3483,87.417,83.5670,-5.35,cancelled jobs omitted from billed minutes; label->SKU mix (see after),-4.4,24,193,147
+neovim/neovim,7d,325,302,6.663,5.9090,-7.08,cancelled jobs omitted from billed minutes; label->SKU mix (see after),-11.32,24,80,78
+apache/arrow,7d,1419,1419,36.77,36.7120,0,none,-0.16,24,92,92
+numpy/numpy,7d,749,749,13.199,13.4370,0,label->SKU: windows-11-arm $0.008 vs list $0.010; off-platform s390x/ppc64le runners,1.8,24,92,92
+electron/electron,7d,652,652,13.917,26.4650,0,self-hosted ARC label *-32core priced as GitHub 32-core larger runner,90.16,24,96,96
+duckdb/duckdb,7d,1389,1389,0.12,0.1200,0,none,0,24,145,145

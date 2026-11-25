@@ -3839,24 +3839,6 @@ pub fn run_surgical_optimizer_with_opts(
     let cc_base = &base_report.cost_components;
     let cc_head = &head_report.cost_components;
     // Multiplicative compute compound `1 - prod(1 - r_i)` + uncapped storage savings (`H2`)!
-    let compute_in_place = if base_report.gross_monthly_compute_cost_usd > 0.0 {
-        let g = base_report.gross_monthly_compute_cost_usd;
-        let r_arm = (cc_base.arm64_migration_monthly_savings_usd / g).clamp(0.0, 0.45);
-        let r_cancel = (cc_base.monthly_superseded_run_waste_usd / g).clamp(0.0, 0.50);
-        let r_cache = (cc_base.monthly_unrealized_cache_savings_usd / g).clamp(0.0, 0.70);
-        let compound = 1.0 - (1.0 - r_arm) * (1.0 - r_cancel) * (1.0 - r_cache);
-        (g * compound).min(g * 0.75)
-    } else {
-        0.0
-    };
-    let storage_in_place = if cc_base.configured_retention_days > 14 {
-        (cc_base.monthly_vendor_storage_configured_usd - cc_base.monthly_vendor_storage_14d_usd)
-            .max(0.0)
-    } else {
-        0.0
-    };
-    let in_place_savings = compute_in_place + storage_in_place;
-
     let switching_verdict = if operation == "migrate"
         && (is_ci_platform_target(canonical_target) || canonical_target == "buildkite")
     {
@@ -3931,6 +3913,15 @@ pub fn run_surgical_optimizer_with_opts(
     } else {
         raw_storage_after
     };
+
+    // In-place saving is the verified before/after delta (gross compute + vendor storage),
+    // clamped at zero. It used to be the pre-edit potential, which claimed savings the
+    // applied edits did not produce (e.g. $4.09/mo on a GitLab migrate with zero edits).
+    let compute_saved =
+        (base_report.gross_monthly_compute_cost_usd - head_report.gross_monthly_compute_cost_usd)
+            .max(0.0);
+    let storage_saved = (storage_before - storage_after).max(0.0);
+    let in_place_savings = compute_saved + storage_saved;
 
     OptimizationReceipt {
         operation: operation.to_string(),
@@ -4168,6 +4159,28 @@ jobs:
             assert_eq!(py.status.code(), rs.status.code(), "exit code differs for {}", data);
             assert_eq!(py.stdout, rs.stdout, "stdout differs for {}", data);
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn t23_in_place_saving_is_verified_delta_not_pre_edit_potential() {
+        // The claim must be what the verified before/after diff proves: compute drop plus
+        // storage drop. With no edits applied it must be zero.
+        let dir = t23_fixture("saving", T23_WF, &[]);
+        let r = run_surgical_optimizer(&dir, "migrate", "github-arm64", false);
+        let compute_drop = (-r.verified_diff.delta_monthly_compute_usd).max(0.0);
+        let storage_drop = (r.artifact_storage_before_usd - r.artifact_storage_after_usd).max(0.0);
+        assert!(
+            (r.in_place_shrink_monthly_savings_usd - (compute_drop + storage_drop)).abs() <= 0.011,
+            "claim {} != verified {}",
+            r.in_place_shrink_monthly_savings_usd,
+            compute_drop + storage_drop
+        );
+        let wf_arm = T23_WF.replace("ubuntu-latest", "ubuntu-24.04-arm");
+        fs::write(dir.join(".github/workflows/ci.yml"), wf_arm).unwrap();
+        let r2 = run_surgical_optimizer(&dir, "migrate", "github-arm64", false);
+        assert!(r2.edits.is_empty());
+        assert_eq!(r2.in_place_shrink_monthly_savings_usd, 0.0);
         let _ = fs::remove_dir_all(&dir);
     }
 

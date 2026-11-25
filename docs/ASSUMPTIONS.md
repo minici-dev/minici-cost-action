@@ -50,6 +50,7 @@ Overrides are validated: the key must be known, and the value must be a finite n
 | `runner_arm_vcpu_usd_per_min` | 0.0015 | USD/vCPU-min | catalog.rs third-party Arm runner rate | `--assume runner_arm_vcpu_usd_per_min=N` | `MINICI_ASSUME_RUNNER_ARM_VCPU_USD_PER_MIN` | `runner_arm_vcpu_usd_per_min` | `assumptions.runner_arm_vcpu_usd_per_min` |
 | `free_tier_mins_scale` | 1 | x | catalog.rs free_tier_mins_per_month / paid_team_included_mins | `--assume free_tier_mins_scale=N` | `MINICI_ASSUME_FREE_TIER_MINS_SCALE` | `free_tier_mins_scale` | `assumptions.free_tier_mins_scale` |
 | `vendor_rate_scale` | 1 | x | catalog.rs resolve_runner_sku per-minute SKU rates | `--assume vendor_rate_scale=N` | `MINICI_ASSUME_VENDOR_RATE_SCALE` | `vendor_rate_scale` | `assumptions.vendor_rate_scale` |
+| `gitlab.public_project_cost_factor` | 0.5 | x | telemetry.rs `pull_gitlab_telemetry_csv` with `--public-oss` (billed = list x factor); source `docs/pricing-sources/gitlab-compute-minutes.txt` | `--assume gitlab.public_project_cost_factor=N` | `MINICI_ASSUME_GITLAB.PUBLIC_PROJECT_COST_FACTOR` | `gitlab.public_project_cost_factor` | `assumptions.gitlab.public_project_cost_factor` |
 
 Each MCP cost tool accepts `assumptions` (object of key to number): `minici_breakdown`, `minici_diff`, `minici_permissions`, `minici_anomalies`, `minici_shrink`, `minici_migrate`, `minici_ask`. The MCP response cache is keyed on the footer, so two calls with different overrides never share a cached answer.
 
