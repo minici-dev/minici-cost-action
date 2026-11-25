@@ -2398,8 +2398,8 @@ fn print_subcommand_help(sub: &str) {
              Resolve AWS EC2, GCP Compute Engine, or Azure VM On-Demand & Spot pricing.\n\n\
              OPTIONS:\n\
                --region <REGION>              Cloud region (e.g. us-east-1, sa-east-1, asia-northeast1, westeurope)\n\
-               --live                         Refresh from upstream cloud pricing API when configured\n\
-               --format <table|json>          Output format [default: table]"
+               --live                         Refresh from upstream cloud pricing API when configured; with MINICI_KEY, /v1/cloud/price (2s)\n\
+               --format <table|markdown|json> Output format [default: table]; price_source is 'live', 'cached' or 'est. (static <date>)'"
         ),
         "telemetry" => println!(
             "Usage: minici telemetry pull [OPTIONS]\n\n\
@@ -3943,26 +3943,39 @@ fn main() {
                 i += 1;
             }
             let quote = providers::resolve_cloud_instance_price(&instance, &region, live);
+            let price_source = catalog_remote::price_source_for(&quote.source);
             if format == "json" {
                 println!(
-                    "{{\"cloud\":\"{}\",\"instance_type\":\"{}\",\"region\":\"{}\",\"on_demand_hourly_usd\":{:.4},\"spot_hourly_usd\":{:.4},\"rate_per_min_usd\":{:.5},\"source\":\"{}\"}}",
+                    "{{\"cloud\":\"{}\",\"instance_type\":\"{}\",\"region\":\"{}\",\"on_demand_hourly_usd\":{:.4},\"spot_hourly_usd\":{:.4},\"rate_per_min_usd\":{:.5},\"source\":\"{}\",\"price_source\":\"{}\"}}",
                     quote.vendor,
                     engine::json_escape(&quote.instance_type),
                     engine::json_escape(&quote.region),
                     quote.on_demand_hourly_usd,
                     quote.spot_hourly_usd,
                     quote.on_demand_hourly_usd / 60.0,
-                    quote.source
+                    quote.source,
+                    price_source
+                );
+            } else if format == "markdown" {
+                println!(
+                    "| Instance | Region | On-demand $/hr | $/min | Spot $/hr | price_source |\n|---|---|---|---|---|---|\n| `{}` | {} | ${:.4} | ${:.5} | ${:.4} | {} |",
+                    quote.instance_type,
+                    quote.region,
+                    quote.on_demand_hourly_usd,
+                    quote.on_demand_hourly_usd / 60.0,
+                    quote.spot_hourly_usd,
+                    price_source
                 );
             } else {
                 println!(
-                    "Cloud VM Quote: `{}` ({} • {}) | On-Demand: ${:.4}/hr (${:.5}/min) | Spot: ${:.4}/hr | Source: {}",
+                    "Cloud VM Quote: `{}` ({} • {}) | On-Demand: ${:.4}/hr (${:.5}/min) | Spot: ${:.4}/hr | Price: {} | Source: {}",
                     quote.instance_type,
                     quote.vendor,
                     quote.region,
                     quote.on_demand_hourly_usd,
                     quote.on_demand_hourly_usd / 60.0,
                     quote.spot_hourly_usd,
+                    price_source,
                     quote.source
                 );
             }

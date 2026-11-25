@@ -241,6 +241,72 @@ pub fn inject_metadata(json: &str, cat: &ActiveCatalog) -> String {
     }
 }
 
+/// Paid cloud price route (self-hosted cloud machines), `GET {api}/v1/cloud/price`.
+pub const CLOUD_PRICE_PATH: &str = "/v1/cloud/price";
+pub const CLOUD_PRICE_TIMEOUT_SECS: u64 = 2;
+pub const LIVE_PRICE_SOURCE: &str = "live";
+pub const CACHED_PRICE_SOURCE: &str = "cached";
+
+/// Label for a machine price that is an embedded constant, dated with the embedded catalog.
+pub fn static_price_source() -> String {
+    format!("est. (static {})", EMBEDDED_CATALOG_FETCHED_AT)
+}
+
+/// `price_source` for a `CloudInstanceQuote.source`: live lookups and the route are `live`, the local
+/// hot cache is `cached`, everything else is an embedded constant and labelled as a static estimate.
+pub fn price_source_for(quote_source: &str) -> String {
+    match quote_source {
+        "live_cloud_route" | "live_cloud_graphql" | "live_cloud_iac" => LIVE_PRICE_SOURCE.to_string(),
+        "hot_cache" => CACHED_PRICE_SOURCE.to_string(),
+        _ => static_price_source(),
+    }
+}
+
+/// Extract `"usd_per_hour":<number>` from a `/v1/cloud/price` response body.
+pub fn parse_cloud_price_body(body: &str) -> Option<f64> {
+    let needle = "\"usd_per_hour\":";
+    let rest = body[body.find(needle)? + needle.len()..].trim_start();
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-')))
+        .unwrap_or(rest.len());
+    let usd: f64 = rest[..end].parse().ok()?;
+    (usd.is_finite() && usd > 0.0).then_some(usd)
+}
+
+/// Live USD/hour when entitled and the route answered in time (`fetch` is only called when entitled).
+/// `None` means the caller keeps the embedded estimate.
+pub fn live_cloud_price(entitled: bool, fetch: impl FnOnce() -> Option<String>) -> Option<f64> {
+    if !entitled {
+        return None;
+    }
+    fetch().as_deref().and_then(parse_cloud_price_body)
+}
+
+/// `GET {api_url}/v1/cloud/price` with a 2s budget. The key is sent to curl on stdin (a config
+/// header), never on argv, and is never printed. `None` on any failure.
+pub fn fetch_cloud_price(api_url: &str, key: &str, provider: &str, region: &str, instance_type: &str) -> Option<String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let url = format!("{}{}?provider={}&region={}&instance_type={}", api_url, CLOUD_PRICE_PATH, provider, region, instance_type);
+    let mut child = Command::new("curl")
+        .args(["-fsS", "--max-time", &CLOUD_PRICE_TIMEOUT_SECS.to_string(), "-K", "-", &url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    child
+        .stdin
+        .take()?
+        .write_all(format!("header = \"Authorization: Bearer {}\"\n", key).as_bytes())
+        .ok()?;
+    let out = child.wait_with_output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,6 +394,38 @@ mod tests {
         rescaled.vcpus += 4;
         assert_eq!(remote_rate_in(&cat, &rescaled), None);
         assert_eq!(remote_rate_in(&ActiveCatalog::embedded(), &template), None);
+    }
+
+    #[test]
+    fn static_estimates_are_labelled_with_the_embedded_date() {
+        assert_eq!(static_price_source(), "est. (static 2026-11-24)");
+        assert_eq!(price_source_for("embedded_seed"), "est. (static 2026-11-24)");
+        assert_eq!(price_source_for("cloud_instances_seed_150"), "est. (static 2026-11-24)");
+        assert_eq!(price_source_for("live_cloud_route"), "live");
+        assert_eq!(price_source_for("live_cloud_graphql"), "live");
+        assert_eq!(price_source_for("hot_cache"), "cached");
+    }
+
+    #[test]
+    fn route_body_yields_usd_per_hour_only_when_positive_and_finite() {
+        assert_eq!(parse_cloud_price_body(r#"{"provider":"aws","usd_per_hour":0.34,"cache":"miss"}"#), Some(0.34));
+        assert_eq!(parse_cloud_price_body(r#"{"usd_per_hour": 1.2e-1}"#), Some(0.12));
+        assert_eq!(parse_cloud_price_body(r#"{"usd_per_hour":0}"#), None);
+        assert_eq!(parse_cloud_price_body(r#"{"error":"instance_price_not_found"}"#), None);
+        assert_eq!(parse_cloud_price_body(r#"{"usd_per_hour":"abc"}"#), None);
+    }
+
+    #[test]
+    fn not_entitled_never_calls_the_route_and_keeps_the_static_estimate() {
+        assert_eq!(live_cloud_price(false, || panic!("route must not be called without an entitlement")), None);
+    }
+
+    #[test]
+    fn entitled_route_answer_is_used_and_any_failure_falls_back() {
+        let ok = live_cloud_price(true, || Some(r#"{"usd_per_hour":0.34}"#.to_string()));
+        assert_eq!(ok, Some(0.34));
+        assert_eq!(live_cloud_price(true, || None), None, "timeout or no network");
+        assert_eq!(live_cloud_price(true, || Some(r#"{"error":"upstream_pricing_error"}"#.to_string())), None);
     }
 
     #[test]
