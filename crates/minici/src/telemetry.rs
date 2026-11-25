@@ -60,6 +60,8 @@ pub struct CanonicalTelemetrySnapshot {
     pub job_runtime_labels: Vec<(String, String)>,
     pub job_observed_matrix_counts: Vec<(String, usize)>,
     pub real_phase_shares: Option<[f64; 6]>,
+    /// Totals over the synced window (`--date`/`--window`), in the `metrics.json` shape.
+    pub window_metrics: Option<crate::window::WindowMetrics>,
 }
 
 impl CanonicalTelemetrySnapshot {
@@ -128,7 +130,7 @@ impl CanonicalTelemetrySnapshot {
             .unwrap_or_else(|| "null".to_string());
 
         let eff_win = if self.window_days == 0 { 30 } else { self.window_days };
-        format!(
+        let mut out = format!(
             "{{\n  \"provenance_mode\": \"{}\",\n  \"repo_slug\": \"{}\",\n  \"visibility\": \"{}\",\n  \"window_days\": {},\n  \"synced_at_epoch_s\": {},\n  \"api_calls_used\": {},\n  \"etag_304_hits\": {},\n  \"rate_limit_remaining\": {},\n  \"observed_runs_in_window\": {},\n  \"observed_skipped_noop_runs\": {},\n  \"observed_monthly_runs\": {},\n  \"observed_human_pr_monthly_runs\": {},\n  \"observed_bot_run_share_pct\": {},\n  \"observed_runs_last_7d\": {},\n  \"observed_runs_prev_23d\": {},\n  \"observed_merged_prs_30d\": {},\n  \"observed_deploys_30d\": {},\n  \"observed_active_devs_30d\": {},\n  \"observed_flake_rate_pct\": {},\n  \"observed_p95_queue_wait_sec\": {},\n  \"observed_off_hours_run_share_pct\": {},\n  \"observed_peak_concurrent_jobs\": {},\n  \"observed_cancelled_wasted_mins\": {},\n  \"observed_timed_out_jobs\": {},\n  \"observed_active_caches_count\": {},\n  \"observed_merge_queue_runs\": {},\n  \"observed_cache_active_gb\": {},\n  \"observed_artifact_storage_gb\": {},\n  \"observed_ghcr_storage_gb\": {},\n  \"invoice_gross_usd\": {},\n  \"invoice_discount_usd\": {},\n  \"invoice_net_billed_usd\": {},\n  \"invoice_compute_gross_usd\": {},\n  \"invoice_compute_discount_usd\": {},\n  \"invoice_compute_net_usd\": {},\n  \"median_cpu_util_pct\": {},\n  \"median_ram_util_pct\": {},\n  \"real_phase_shares\": {},\n  \"workflow_monthly_runs\": [{}],\n  \"job_durations_mins\": [{}],\n  \"job_billed_mins\": [{}],\n  \"job_p90_durations_mins\": [{}],\n  \"job_runtime_labels\": [{}],\n  \"job_observed_matrix_counts\": [{}]\n}}\n",
             json_escape(&self.provenance_mode),
             json_escape(&self.repo_slug),
@@ -174,7 +176,12 @@ impl CanonicalTelemetrySnapshot {
             jobs_p90_json,
             labels_json,
             mat_counts_json
-        )
+        );
+        if let Some(m) = &self.window_metrics {
+            out.pop();
+            out.push_str(&format!(",\"window_metrics\":{}}}", m.to_json()));
+        }
+        out
     }
 
     /// Atomic write-rename (`telemetry.lock.json.tmp` -> `telemetry.lock.json`) so concurrent readers never see torn JSON.
@@ -235,7 +242,7 @@ impl CanonicalTelemetrySnapshot {
             repo_slug: parse_str_field(raw, "repo_slug").unwrap_or_default(),
             visibility: parse_str_field(raw, "visibility")
                 .unwrap_or_else(|| "unknown".to_string()),
-            window_days: parse_num_field(raw, "window_days").unwrap_or(30.0).max(1.0) as u32,
+            window_days: parse_num_field(raw, "window_days").unwrap_or(crate::assumptions::get("analysis_window_days")).max(1.0) as u32,
             synced_at_epoch_s: parse_num_field(raw, "synced_at_epoch_s").unwrap_or(0.0) as u64,
             api_calls_used: parse_num_field(raw, "api_calls_used").unwrap_or(0.0) as usize,
             etag_304_hits: parse_num_field(raw, "etag_304_hits").unwrap_or(0.0) as usize,
@@ -277,6 +284,10 @@ impl CanonicalTelemetrySnapshot {
             median_ram_util_pct: parse_num_field(raw, "median_ram_util_pct"),
             workflow_monthly_runs: Vec::new(),
             job_durations_mins: Vec::new(),
+            window_metrics: raw
+                .find("\"window_metrics\":")
+                .and_then(|_| crate::window::json_object_slice(raw, "window_metrics"))
+                .and_then(crate::window::WindowMetrics::from_json_str),
             job_billed_mins: Vec::new(),
             job_p90_durations_mins: Vec::new(),
             job_runtime_labels: Vec::new(),
@@ -471,7 +482,7 @@ fn iter_json_array_objects<'a>(raw: &'a str, key: &str) -> Vec<&'a str> {
     out
 }
 
-fn parse_str_field(raw: &str, key: &str) -> Option<String> {
+pub(crate) fn parse_str_field(raw: &str, key: &str) -> Option<String> {
     let needle = format!("\"{}\":", key);
     let idx = raw.find(&needle)?;
     let rest = raw[idx + needle.len()..].trim_start();
@@ -500,7 +511,7 @@ fn parse_str_field(raw: &str, key: &str) -> Option<String> {
     None
 }
 
-fn parse_num_field(raw: &str, key: &str) -> Option<f64> {
+pub(crate) fn parse_num_field(raw: &str, key: &str) -> Option<f64> {
     let needle = format!("\"{}\":", key);
     let idx = raw.find(&needle)?;
     let rest = raw[idx + needle.len()..].trim_start();
@@ -832,13 +843,32 @@ pub fn sync_github_live_telemetry_window(
     max_runs: usize,
     window_days: u32,
 ) -> Result<CanonicalTelemetrySnapshot, String> {
+    let now_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let win = crate::window::ReportWindow::rolling(window_days, now_epoch);
+    sync_github_live_telemetry_range(repo_or_path, save_dir, max_runs, &win)
+}
+
+/// Job fetches per thread-scope batch, so a 1,000-run window never spawns 1,000 threads at once.
+const JOB_FETCH_BATCH: usize = 16;
+
+/// Syncs live telemetry over an explicit [`crate::window::ReportWindow`] (rolling or absolute UTC dates).
+/// Runs outside `[from, to)` are skipped; totals in `window_metrics` are measured over every in-window run.
+pub fn sync_github_live_telemetry_range(
+    repo_or_path: &str,
+    save_dir: Option<&Path>,
+    max_runs: usize,
+    win: &crate::window::ReportWindow,
+) -> Result<CanonicalTelemetrySnapshot, String> {
     let slug = infer_repo_slug(repo_or_path);
     if slug == "local/workspace" {
         return Err("Cannot infer GitHub `owner/repo` slug; pass `--repo owner/repo`.".to_string());
     }
     let token = discover_github_token_with_keyring(true);
     let tok_ref = token.as_deref();
-    let eff_window_days = window_days.clamp(1, 365);
+    let eff_window_days = win.days.clamp(1, 365);
     let effective_max_runs = if token.is_some() {
         max_runs.clamp(1, 1000)
     } else {
@@ -855,7 +885,8 @@ pub fn sync_github_live_telemetry_window(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let cutoff_window = now_epoch.saturating_sub((eff_window_days as u64) * 86400);
+    let cutoff_window = win.from_epoch;
+    let window_to = win.to_epoch;
 
     let repo_url = format!("https://api.github.com/repos/{}", slug);
     let runs_url_p1 = format!(
@@ -983,6 +1014,23 @@ pub fn sync_github_live_telemetry_window(
         }
     }
 
+    let pagination_complete = hit_cutoff_or_end;
+    let wf_list_resp = github_get_with_etag(
+        &format!("https://api.github.com/repos/{}/actions/workflows?per_page=100", slug),
+        tok_ref,
+    );
+    record_resp(&wf_list_resp);
+    let workflows_list_ok = wf_list_resp.is_some();
+    let (workflows_total, workflows_active) = wf_list_resp
+        .as_ref()
+        .map(|r| {
+            (
+                parse_num_field(&r.body, "total_count").unwrap_or(0.0) as usize,
+                r.body.matches("\"state\":\"active\"").count(),
+            )
+        })
+        .unwrap_or((0, 0));
+
     let visibility = repo_resp
         .as_ref()
         .map(|r| {
@@ -996,6 +1044,7 @@ pub fn sync_github_live_telemetry_window(
         })
         .unwrap_or_else(|| "unknown".to_string());
 
+    let mut truncated_by_cap = false;
     let mut runs_in_window_opt = None;
     let mut skipped_noop_opt = None;
     let mut monthly_runs = None;
@@ -1027,7 +1076,7 @@ pub fn sync_github_live_telemetry_window(
         let mut actors: Vec<String> = Vec::new();
         let mut sha_outcomes: HashMap<(String, String), (bool, bool)> = HashMap::new();
         let mut retry_success_count = 0usize;
-        let mut truncated_by_cap = false;
+        truncated_by_cap = false;
 
         'outer_runs: for body in &all_run_bodies {
             for chunk in body.split("{\"id\":") {
@@ -1041,6 +1090,9 @@ pub fn sync_github_live_telemetry_window(
                 let created_ep_info = parse_str_field(chunk, "created_at")
                     .and_then(|cat| parse_iso8601_utc_epoch(&cat));
                 if let Some((ep, _, _)) = created_ep_info {
+                    if ep >= window_to {
+                        continue;
+                    }
                     if ep < cutoff_window {
                         hit_cutoff_or_end = true;
                         continue;
@@ -1071,9 +1123,8 @@ pub fn sync_github_live_telemetry_window(
                     .to_string();
                 *wf_counts.entry(wf_base.clone()).or_insert(0) += 1;
 
-                let max_job_samples = if token.is_some() { 24 } else { 10 };
                 let wf_sample_cnt = seen_wf_samples.entry(wf_base.clone()).or_insert(0);
-                if !rid.is_empty() && stratified_run_ids.len() < max_job_samples && *wf_sample_cnt < 4 {
+                if !rid.is_empty() && stratified_run_ids.len() < effective_max_runs {
                     *wf_sample_cnt += 1;
                     stratified_run_ids.push((rid, wf_base.clone()));
                 }
@@ -1295,27 +1346,36 @@ pub fn sync_github_live_telemetry_window(
     let mut cancelled_wasted_mins_by_wf: HashMap<String, f64> = HashMap::new();
     let mut timed_out_jobs = 0usize;
     let mut queue_waits_sec: Vec<f64> = Vec::new();
+    let mut win_acc = crate::window::WindowAcc::default();
+    let mut job_fetch_failures = 0usize;
     let mut phase_seconds = [0.0_f64; 6];
 
     if !stratified_run_ids.is_empty() {
-        let job_resps: Vec<(String, String, Option<EtagHttpResponse>)> = std::thread::scope(|s| {
-            let handles: Vec<_> = stratified_run_ids
-                .iter()
-                .map(|(rid, wf_base)| {
-                    let u = format!(
-                        "https://api.github.com/repos/{}/actions/runs/{}/jobs?per_page=100",
-                        slug, rid
-                    );
-                    let wfb = wf_base.clone();
-                    let r_id = rid.clone();
-                    s.spawn(move || (r_id, wfb, github_get_with_etag(&u, tok_ref)))
-                })
-                .collect();
-            handles
-                .into_iter()
-                .filter_map(|h| h.join().ok())
-                .collect()
-        });
+        // Jobs are fetched for every in-window run (not a per-workflow sample) so window totals are complete.
+        let mut job_resps: Vec<(String, String, Option<EtagHttpResponse>)> = Vec::new();
+        for batch in stratified_run_ids.chunks(JOB_FETCH_BATCH) {
+            let part: Vec<(String, String, Option<EtagHttpResponse>)> = std::thread::scope(|s| {
+                let handles: Vec<_> = batch
+                    .iter()
+                    .map(|(rid, wf_base)| {
+                        let u = format!(
+                            "https://api.github.com/repos/{}/actions/runs/{}/jobs?per_page=100",
+                            slug, rid
+                        );
+                        let wfb = wf_base.clone();
+                        let r_id = rid.clone();
+                        s.spawn(move || (r_id, wfb, github_get_with_etag(&u, tok_ref)))
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .filter_map(|h| h.join().ok())
+                    .collect()
+            });
+            job_resps.extend(part);
+        }
+        job_fetch_failures = stratified_run_ids.len().saturating_sub(job_resps.len())
+            + job_resps.iter().filter(|(_, _, r)| r.is_none()).count();
 
         for (rid, wf_base, jr_opt) in job_resps {
             record_resp(&jr_opt);
@@ -1349,6 +1409,7 @@ pub fn sync_github_live_telemetry_window(
                     if !jchunk.contains("\"started_at\":") || !jchunk.contains("\"completed_at\":") {
                         continue;
                     }
+                    win_acc.jobs_all += 1;
                     let conclusion = parse_str_field(jchunk, "conclusion").unwrap_or_default();
                     if matches!(
                         conclusion.as_str(),
@@ -1428,6 +1489,7 @@ pub fn sync_github_live_telemetry_window(
                     let completed = parse_str_field(jchunk, "completed_at")
                         .and_then(|s| parse_iso8601_utc_epoch(&s))
                         .map(|x| x.0);
+                    win_acc.add_job(&conclusion, created, started, completed, &joined_lbl);
                     if let (Some(c), Some(st)) = (created, started) {
                         if st >= c && (st - c) < 7200 {
                             queue_waits_sec.push((st - c) as f64);
@@ -1654,6 +1716,32 @@ pub fn sync_github_live_telemetry_window(
         }
     }
 
+    let mut window = win.clone();
+    let mut partial_reasons: Vec<String> = Vec::new();
+    if !pagination_complete {
+        partial_reasons.push("API page cap reached before window start".to_string());
+    }
+    if truncated_by_cap {
+        partial_reasons.push(format!("run cap of {} reached", effective_max_runs));
+    }
+    if job_fetch_failures > 0 {
+        partial_reasons.push(format!("{} job fetch(es) failed", job_fetch_failures));
+    }
+    if !workflows_list_ok {
+        partial_reasons.push("workflow list unavailable".to_string());
+    }
+    if !partial_reasons.is_empty() {
+        window.mode = "partial".to_string();
+        window.partial_reason = partial_reasons.join("; ");
+    }
+    let window_metrics = win_acc.into_metrics(
+        &slug,
+        window,
+        runs_in_window_opt.unwrap_or(0),
+        workflows_total,
+        workflows_active,
+    );
+
     let snap = CanonicalTelemetrySnapshot {
         provenance_mode: "live_telemetry".to_string(),
         repo_slug: slug,
@@ -1688,6 +1776,7 @@ pub fn sync_github_live_telemetry_window(
         observed_cache_active_gb: cache_gb,
         observed_artifact_storage_gb: artifact_gb,
         observed_ghcr_storage_gb: None,
+        window_metrics: Some(window_metrics),
         invoice_gross_usd: None,
         invoice_discount_usd: None,
         invoice_net_billed_usd: None,
@@ -2869,7 +2958,7 @@ pub fn parse_universal_billing_csv(
     } else {
         ghcr_direct_gb
     };
-    let total_art_gb = (storage_gb_hours / 744.0) + avg_storage_direct;
+    let total_art_gb = (storage_gb_hours / crate::assumptions::get("storage_hours_per_month")) + avg_storage_direct;
     let ghcr_gb = (ghcr_gb_hours / 744.0) + avg_ghcr_direct;
     let mut wf_runs: Vec<(String, f64)> = wf_row_counts
         .into_iter()
