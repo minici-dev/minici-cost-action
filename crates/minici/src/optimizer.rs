@@ -62,7 +62,10 @@ pub struct OptimizationReceipt {
     pub missing_timeouts_before: usize,
     pub missing_timeouts_after: usize,
     pub in_place_shrink_monthly_savings_usd: f64,
+    /// Runner compute saved by the ARM64 edits, re-priced from the edited YAML. 0 when no edit is in the set.
     pub arm64_migration_monthly_savings_usd: f64,
+    /// `measured (...)` when telemetry job minutes priced the edits, else `est. (...)` naming the assumption keys.
+    pub savings_basis: String,
     pub converted_github_workflow_preview: Option<String>,
     pub switching_verdict: Option<(f64, f64, f64, &'static str)>, // (eng_hours, switch_cost_usd, payback_mo, verdict)
 }
@@ -119,7 +122,7 @@ impl OptimizationReceipt {
             .map(|s| format!("\"{}\"", json_escape(s)))
             .unwrap_or_else(|| "null".to_string());
         format!(
-            "{{\n  \"operation\": \"{}\",\n  \"source_platform\": \"{}\",\n  \"target_platform\": \"{}\",\n  \"target_workflow_file\": {},\n  \"applied_to_disk\": {},\n  \"files_modified\": {},\n  \"edits_count\": {},\n  \"suggestions\": [{}],\n  \"artifact_storage_before_usd\": {:.2},\n  \"artifact_storage_after_usd\": {:.2},\n  \"missing_timeouts_before\": {},\n  \"missing_timeouts_after\": {},\n  \"in_place_shrink_monthly_savings_usd\": {:.2},\n  \"arm64_migration_monthly_savings_usd\": {:.2},\n  \"edits\": [{}],\n  \"converted_workflow_preview\": {},\n  \"converted_github_workflow_preview\": {},\n  \"switching_tco\": {},\n  \"verified_diff\": {}\n}}",
+            "{{\n  \"operation\": \"{}\",\n  \"source_platform\": \"{}\",\n  \"target_platform\": \"{}\",\n  \"target_workflow_file\": {},\n  \"applied_to_disk\": {},\n  \"files_modified\": {},\n  \"edits_count\": {},\n  \"suggestions\": [{}],\n  \"artifact_storage_before_usd\": {:.2},\n  \"artifact_storage_after_usd\": {:.2},\n  \"missing_timeouts_before\": {},\n  \"missing_timeouts_after\": {},\n  \"in_place_shrink_monthly_savings_usd\": {:.2},\n  \"arm64_migration_monthly_savings_usd\": {:.2},\n  \"savings_basis\": \"{}\",\n  \"edits\": [{}],\n  \"converted_workflow_preview\": {},\n  \"converted_github_workflow_preview\": {},\n  \"switching_tco\": {},\n  \"verified_diff\": {}\n}}",
             json_escape(&self.operation),
             json_escape(&self.source_platform),
             json_escape(&self.target_platform),
@@ -134,6 +137,7 @@ impl OptimizationReceipt {
             self.missing_timeouts_after,
             self.in_place_shrink_monthly_savings_usd,
             self.arm64_migration_monthly_savings_usd,
+            json_escape(&self.savings_basis),
             edits_json,
             conv_json,
             conv_json,
@@ -185,8 +189,8 @@ impl OptimizationReceipt {
         ));
         if self.operation == "migrate" && self.arm64_migration_monthly_savings_usd > 0.0 {
             out.push_str(&format!(
-                "  • ARM64 Migration : saves ${:.2}/mo (same figure as `breakdown`)\n",
-                self.arm64_migration_monthly_savings_usd
+                "  • ARM64 Migration : saves ${:.2}/mo, re-priced from the edited YAML (basis: {})\n",
+                self.arm64_migration_monthly_savings_usd, self.savings_basis
             ));
         }
         if self.operation == "migrate" && self.edits.is_empty() {
@@ -293,8 +297,8 @@ impl OptimizationReceipt {
                 format!("`{:.1} mo` payback", payback)
             };
             md.push_str(&format!(
-                "- **5-Layer Switching TCO Verdict:** **`{}`** (`{:.1}h` effort, `${:.2}` one-time cost, {} | In-place YAML optimization saves `~${:.2}/mo` immediately)\n",
-                verdict, eng_h, sw_usd, payback_md, self.in_place_shrink_monthly_savings_usd
+                "- **5-Layer Switching TCO Verdict:** **`{}`** (`{:.1}h` effort, `${:.2}` one-time cost, {} | In-place YAML optimization saves `~${:.2}/mo` immediately; basis: {})\n",
+                verdict, eng_h, sw_usd, payback_md, self.in_place_shrink_monthly_savings_usd, self.savings_basis
             ));
         }
         md.push('\n');
@@ -3611,6 +3615,22 @@ fn maybe_invoke_minici_yaml_fixer(target_root: &Path) -> Option<String> {
     None
 }
 
+/// Basis label for the receipt's savings: `measured` when the repo's telemetry lock carries job
+/// minutes, otherwise `est.` naming the assumption keys that set the run count and runner price.
+fn savings_basis_label(base_dir: &Path) -> String {
+    let measured = crate::telemetry::CanonicalTelemetrySnapshot::load_lockfile(base_dir)
+        .map_or(false, |s| !s.job_durations_mins.is_empty());
+    if measured {
+        return "measured (job minutes from .minici/telemetry.lock.json)".to_string();
+    }
+    format!(
+        "est. (no telemetry job minutes; assumptions prs_per_week={}, pushes_per_pr={}, runner_arm_vcpu_usd_per_min={}, see list_assumptions)",
+        crate::assumptions::get("prs_per_week"),
+        crate::assumptions::get("pushes_per_pr"),
+        crate::assumptions::get("runner_arm_vcpu_usd_per_min")
+    )
+}
+
 pub fn run_surgical_optimizer(
     repo_dir: &Path,
     operation: &str, // "shrink" | "migrate"
@@ -4002,6 +4022,13 @@ pub fn run_surgical_optimizer_with_opts(
             .max(0.0);
     let storage_saved = (storage_before - storage_after).max(0.0);
     let in_place_savings = compute_saved + storage_saved;
+    // Only the edited YAML's re-priced compute counts. The pre-edit potential (`cc_base`) is not a
+    // saving, so the ARM64 figure is 0 unless a migrate edit is in the set.
+    let arm64_saved = if operation == "migrate" && !all_edits.is_empty() {
+        (compute_saved * 100.0).round() / 100.0
+    } else {
+        0.0
+    };
 
     OptimizationReceipt {
         operation: operation.to_string(),
@@ -4018,7 +4045,8 @@ pub fn run_surgical_optimizer_with_opts(
         missing_timeouts_before: cc_base.jobs_missing_timeout_minutes_count,
         missing_timeouts_after: cc_head.jobs_missing_timeout_minutes_count,
         in_place_shrink_monthly_savings_usd: ((in_place_savings) * 100.0).round() / 100.0,
-        arm64_migration_monthly_savings_usd: crate::engine::arm64_migration_savings_usd(cc_base),
+        arm64_migration_monthly_savings_usd: arm64_saved,
+        savings_basis: savings_basis_label(&base_dir),
         converted_github_workflow_preview: converted_preview,
         switching_verdict,
     }
@@ -4316,11 +4344,29 @@ jobs:
         let rec = crate::renderer::build_contextual_recommendation(&rep);
         assert!(rec.contains(&format!("ARM64 runners (saves {})", want)), "{}", rec);
         // 2. migrate receipt table + 3. migrate JSON
+        // The receipt prices the edited YAML, not the pre-edit potential: the figure is the
+        // verified compute delta of the applied ARM64 edits, labelled with its basis.
         let mig = run_surgical_optimizer(&dir, "migrate", "github-arm64", false);
-        assert!(mig.render_table().contains(&format!("saves {}", want)));
-        assert_eq!(mig.arm64_migration_monthly_savings_usd, canon);
-        assert!(mig.to_json().contains(&format!("\"arm64_migration_monthly_savings_usd\": {:.2}", canon)));
-        assert!((mig.verified_diff.delta_monthly_compute_usd.abs() - canon).abs() < 0.011);
+        assert!(!mig.edits.is_empty());
+        let post_edit = mig.arm64_migration_monthly_savings_usd;
+        assert!(post_edit > 0.0);
+        assert!((mig.verified_diff.delta_monthly_compute_usd.abs() - post_edit).abs() < 0.011);
+        assert!(mig.render_table().contains(&format!("saves ${:.2}/mo, re-priced from the edited YAML (basis: est. ", post_edit)));
+        assert!(!mig.render_table().contains("same figure as `breakdown`"));
+        assert!(mig.to_json().contains(&format!("\"arm64_migration_monthly_savings_usd\": {:.2}", post_edit)));
+        assert!(mig.to_json().contains("\"savings_basis\": \"est. "));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn savings_zero_without_edits_keeps_est_basis() {
+        let wf = "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-24.04-arm\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n      - run: make test\n";
+        let dir = t23_fixture("sav0", wf, &[]);
+        let mig = run_surgical_optimizer(&dir, "migrate", "github-arm64", false);
+        assert!(mig.edits.is_empty());
+        assert_eq!(mig.arm64_migration_monthly_savings_usd, 0.0);
+        assert!(!mig.render_table().contains("ARM64 Migration"));
+        assert!(mig.savings_basis.starts_with("est. "));
         let _ = fs::remove_dir_all(&dir);
     }
 }
