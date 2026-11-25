@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod engine;
 pub mod jev;
 pub mod optimizer;
+pub mod optimizer_guards;
 pub mod permissions;
 pub mod providers;
 pub mod renderer;
@@ -2327,6 +2328,7 @@ fn print_subcommand_help(sub: &str) {
                --security                     Inject least-privilege GITHUB_TOKEN permissions\n\
                --with-fixer                   Also pin actions to commit SHAs, via the minici-yaml-fixer tool\n\
                --apply, --write               Write verified comment-preserving patches to disk\n\
+               --allow-near                   With --apply, also write NEAR edits (pip->uv, flake8/black->ruff, pre-commit->prek, cargo test->nextest). NOT_EQUIVALENT edits are never written\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
                --format <table|markdown|json> Output format [default: table]"
         ),
@@ -2525,6 +2527,7 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
     let mut rust_tools = sub == "accelerate";
     let mut rust_everywhere = sub == "accelerate";
     let mut apply = false;
+    let mut allow_near = false;
     let mut format = "table".to_string();
     let mut i = 0;
     while i < rest.len() {
@@ -2564,6 +2567,7 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
                 rust_everywhere = true;
             }
             "--apply" | "--write" => apply = true,
+            "--allow-near" => allow_near = true,
             "--suggest-pr" | "--pr-suggestions" => format = "markdown".to_string(),
             "--format" => {
                 if i + 1 < rest.len() {
@@ -2590,6 +2594,7 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
             with_fixer,
             rust_tools,
             rust_everywhere,
+            allow_near,
         },
     );
     let out = match format.as_str() {
@@ -7105,10 +7110,12 @@ jobs:
             optimizer::MigrateOptions {
                 rust_tools: true,
                 rust_everywhere: true,
+                allow_near: true,
                 ..Default::default()
             },
         );
         assert!(receipt.applied_to_disk);
+        assert!(receipt.suggestions.iter().any(|e| e.rule_id == "MINICI-RUST-EVERYWHERE-013"));
         assert!(
             receipt.verified_diff.delta_monthly_compute_usd < 0.0,
             "Expected negative compute delta from Rust CI acceleration, got {:.2}",
@@ -7118,10 +7125,13 @@ jobs:
         let patched = fs::read_to_string(dir.join(".github/workflows/ci.yml")).unwrap();
         assert!(patched.contains("uv pip install --system -r requirements.txt"));
         assert!(patched.contains("uvx ruff check . && uvx ruff format --check ."));
-        assert!(patched.contains("npx --yes @biomejs/biome ci ."));
+        // NOT_EQUIVALENT: eslint/prettier stay; biome is a held-back suggestion even with `--allow-near`.
+        assert!(!patched.contains("@biomejs/biome"));
+        assert!(receipt.suggestions.iter().any(|e| e.rule_id == "MINICI-RUST-012C"));
         assert!(patched.contains("uvx prek run --all-files"));
         assert!(patched.contains("cargo nextest run --workspace && cargo test --doc"));
-        assert!(patched.contains(".minici/rust-everywhere/re_verify_release_manifest/target/release/re_verify_release_manifest --strict"));
+        // NOT_EQUIVALENT: the Python script stays; the Rust rewrite is a held-back suggestion only.
+        assert!(patched.contains("run: python3 scripts/verify_release_manifest.py --strict"));
         // Customer's application code (`src/app.py`) MUST remain untouched!
         assert!(patched.contains("run: python3 src/app.py"));
         assert_eq!(
@@ -7131,23 +7141,7 @@ jobs:
 
         // 3. Compile & execute the generated `.minici/rust-everywhere/re_verify_release_manifest` native Rust binary!
         let gen_manifest = dir.join(".minici/rust-everywhere/re_verify_release_manifest/Cargo.toml");
-        assert!(gen_manifest.is_file(), "Generated rust-everywhere Cargo.toml must exist on disk");
-        let build_status = Command::new("cargo")
-            .args(["build", "--release", "--manifest-path", &gen_manifest.to_string_lossy(), "--quiet"])
-            .status()
-            .expect("cargo build on generated rust-everywhere crate");
-        assert!(build_status.success(), "Generated rust-everywhere crate must compile cleanly in release mode");
-
-        let bin_path = dir.join(".minici/rust-everywhere/re_verify_release_manifest/target/release/re_verify_release_manifest");
-        let run_out = Command::new(&bin_path)
-            .current_dir(&dir)
-            .arg("--strict")
-            .output()
-            .expect("run generated rust-everywhere binary");
-        assert!(run_out.status.success());
-        let stdout_s = String::from_utf8_lossy(&run_out.stdout);
-        // The helper delegates to the original script; it must never print an unconditional pass banner.
-        assert!(!stdout_s.contains("Native Rust CI check passed"));
+        assert!(!gen_manifest.exists(), "NOT_EQUIVALENT: --apply must never write a rust-everywhere crate");
 
         // 4. Strict YAML 1.2 AST check (`Psych.parse_file` via ruby if installed)
         if let Ok(rb) = Command::new("ruby")
