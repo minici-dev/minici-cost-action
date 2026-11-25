@@ -74,11 +74,15 @@ The known lists are short and hand-maintained. Extend them by PR, with a link to
 
 ## Savings figures
 
-- `in_place_shrink_monthly_savings_usd` is the verified compute and storage drop between the base and head reports (T40 rule). It is written by the edit set.
-- `arm64_migration_monthly_savings_usd` is still the pre-edit potential from `engine::arm64_migration_savings_usd`. It is labelled as potential, not verified. It is not yet measured from job minutes after the edit set.
+Both figures are priced from the edited YAML (the head report), not from the pre-edit potential. Only edits in the set count, so with no edit the saving is 0.
+
+- `in_place_shrink_monthly_savings_usd`: the verified compute and storage drop between the base and head reports (T40 rule).
+- `arm64_migration_monthly_savings_usd`: the runner compute the ARM64 (`migrate`) edits save, from the same head report. It is 0 when the set has no migrate edit. The pre-edit potential from `engine::arm64_migration_savings_usd` is still shown by `breakdown`, not by the receipt.
+- `savings_basis` labels both. `measured (...)` when `.minici/telemetry.lock.json` carries job minutes, so the job minutes drive the price. Otherwise `est. (...)` names the assumption keys in use (`prs_per_week`, `pushes_per_pr`, `runner_arm_vcpu_usd_per_min`; see `list_assumptions`).
+- Held-back suggestions are not in the head YAML, so they are not priced. The receipt shows them without a saving.
 
 ## Open questions
 
 - `SHRINK-001` (cancel-in-progress) and `SHRINK-GL1` (`interruptible: true`) cancel superseded runs. That is a behaviour change, arguably `NEAR`. They are `EXACT` for now.
 - The ARM64 `Check` reason is not surfaced in the receipt. Only the job is left on x86.
-- Savings for an applied edit set are not yet measured from job minutes after the edit (T40 rule). The ARM64 figure is still potential.
+- Held-back suggestions (NEAR without `--allow-near`, NOT_EQUIVALENT) are not priced. Pricing them needs a shadow run with those edits applied.
