@@ -1119,6 +1119,28 @@ const EDGE_MEM_SHARES = new Map();
 const EDGE_MEM_ENTITLEMENTS = new Map();
 const EDGE_MEM_LEDGER = new Map();
 
+// Paid routes require D1 + KV. The in-memory Maps above are a test-only store, enabled by an explicit flag.
+function memoryStoreAllowed(env) {
+  return Boolean(env && env.MINICI_ALLOW_MEMORY_STORE === "1");
+}
+
+function cloudStorageReady(env) {
+  return Boolean((env && env.MINICI_D1 && env.MINICI_KV) || memoryStoreAllowed(env));
+}
+
+function cloudStorageUnavailable() {
+  return new Response(
+    JSON.stringify({
+      error: "cloud_storage_not_configured",
+      message: "cloud storage not configured"
+    }),
+    {
+      status: 503,
+      headers: { "content-type": "application/json; charset=utf-8", ...CORS_HEADERS }
+    }
+  );
+}
+
 function planDefaults(planName) {
   const p = String(planName || "starter").toLowerCase();
   if (p === "custom" || p === "team" || p === "enterprise" || p.includes("flex")) {
@@ -1202,7 +1224,14 @@ async function verifyPolarWebhookSignature(request, rawBody, webhookSecret) {
   const expectedB64 = btoa(String.fromCharCode(...new Uint8Array(mac)));
 
   const candidates = sigHeader.split(/\s+/).map((part) => part.replace(/^v1,/, "").trim());
-  return candidates.some((cand) => cand === expectedB64);
+  let ok = false;
+  for (const cand of candidates) {
+    if (cand.length !== expectedB64.length) continue;
+    let diff = 0;
+    for (let i = 0; i < cand.length; i++) diff |= cand.charCodeAt(i) ^ expectedB64.charCodeAt(i);
+    if (diff === 0) ok = true;
+  }
+  return ok;
 }
 
 async function ensureCloudTablesIfD1(env) {
@@ -1263,11 +1292,11 @@ async function ensureCloudTablesIfD1(env) {
 }
 
 async function persistEntitlement(ent, env) {
-  EDGE_MEM_ENTITLEMENTS.set(ent.key_sha256, ent);
+  if (memoryStoreAllowed(env)) EDGE_MEM_ENTITLEMENTS.set(ent.key_sha256, ent);
   if (env && env.MINICI_KV) {
     await env.MINICI_KV.put(`entitlement:${ent.key_sha256}`, JSON.stringify(ent), {
       expirationTtl: 86400
-    }).catch(() => {});
+    });
   }
   if (env && env.MINICI_D1) {
     await ensureCloudTablesIfD1(env);
@@ -1294,8 +1323,7 @@ async function persistEntitlement(ent, env) {
         ent.created_at,
         ent.updated_at
       )
-      .run()
-      .catch(() => {});
+      .run();
   }
 }
 
@@ -1355,7 +1383,7 @@ async function resolveCloudEntitlement(rawKey, env) {
     }
   }
 
-  if (EDGE_MEM_ENTITLEMENTS.has(keyHash)) {
+  if (memoryStoreAllowed(env) && EDGE_MEM_ENTITLEMENTS.has(keyHash)) {
     const mem = EDGE_MEM_ENTITLEMENTS.get(keyHash);
     return mem && mem.status === "active" ? mem : null;
   }
@@ -2026,20 +2054,19 @@ export default {
     // Linear Native Agent API (`actor=app`) & Issue Comment Webhook (`POST /webhooks/linear`)
     if (url.pathname === "/webhooks/linear" && request.method === "POST") {
       const rawBody = await request.text();
-      if (env && env.LINEAR_WEBHOOK_SECRET) {
-        const allowDev = Boolean(env.ALLOW_UNSIGNED_LINEAR_DEV === "true");
-        const sigOk = await verifyLinearWebhookSignature(
-          request,
-          rawBody,
-          env.LINEAR_WEBHOOK_SECRET,
-          allowDev
-        );
-        if (!sigOk) {
-          return new Response(JSON.stringify({ error: "invalid_linear_webhook_signature" }), {
-            status: 401,
-            headers: { "content-type": "application/json; charset=utf-8" }
-          });
-        }
+      // Fail closed: a missing LINEAR_WEBHOOK_SECRET rejects the request unless ALLOW_UNSIGNED_LINEAR_DEV=true
+      const allowDev = Boolean(env && env.ALLOW_UNSIGNED_LINEAR_DEV === "true");
+      const sigOk = await verifyLinearWebhookSignature(
+        request,
+        rawBody,
+        env && env.LINEAR_WEBHOOK_SECRET,
+        allowDev
+      );
+      if (!sigOk) {
+        return new Response(JSON.stringify({ error: "invalid_linear_webhook_signature" }), {
+          status: 401,
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
       }
       let ev = {};
       try {
@@ -2205,10 +2232,15 @@ export default {
     // 2. Polar.sh Webhook (`POST /v1/webhook/polar`) — Automatic $1 / $10 / Custom License Entitlement Sync
     if (url.pathname === "/v1/webhook/polar" && request.method === "POST") {
       const rawBody = await request.text();
-      const allowUnsigned = Boolean(env && env.ALLOW_UNSIGNED_POLAR_DEV === "true");
-      const sigOk = allowUnsigned
-        ? true
-        : await verifyPolarWebhookSignature(request, rawBody, env && env.POLAR_WEBHOOK_SECRET);
+      // Fail closed: no secret configured -> nothing is accepted (no unsigned dev bypass).
+      if (!env || !env.POLAR_WEBHOOK_SECRET) {
+        return new Response(JSON.stringify({ error: "polar_webhook_secret_not_configured" }), {
+          status: 503,
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
+      }
+      if (!cloudStorageReady(env)) return cloudStorageUnavailable();
+      const sigOk = await verifyPolarWebhookSignature(request, rawBody, env.POLAR_WEBHOOK_SECRET);
       if (!sigOk) {
         return new Response(JSON.stringify({ error: "invalid_polar_webhook_signature" }), {
           status: 401,
@@ -2277,7 +2309,8 @@ export default {
       if (!shareId) {
         return new Response("Invalid report ID", { status: 400 });
       }
-      let record = EDGE_MEM_SHARES.get(shareId) || null;
+      if (!cloudStorageReady(env)) return cloudStorageUnavailable();
+      let record = (memoryStoreAllowed(env) && EDGE_MEM_SHARES.get(shareId)) || null;
       if (!record && env && env.MINICI_KV) {
         const kvStr = await env.MINICI_KV.get(`share:${shareId}`).catch(() => null);
         if (kvStr) {
@@ -2325,21 +2358,16 @@ export default {
         .slice("/v1/badge/".length)
         .replace(/\.svg$/i, "")
         .replace(/^\/+|\/+$/g, "");
-      let badgeVal = "audit ready";
-      let badgeColor = "#10b981";
+      if (!cloudStorageReady(env)) return cloudStorageUnavailable();
+      // Figure only from real synced ledger data; otherwise a verified live estimate labelled "est."; else "not synced".
+      let badgeVal = "not synced";
+      let badgeColor = "#9ca3af";
 
       const cutoff30dSec = Math.floor(Date.now() / 1000) - 30 * 86400;
-      const memRows = (EDGE_MEM_LEDGER.get(rawSlug) || []).filter(
-        (r) =>
-          (!r.recorded_at || r.recorded_at >= cutoff30dSec) &&
-          (!r.branch || r.branch === "main" || r.branch === "master")
-      );
       let latestUsd = null;
       let oldestUsd = null;
-      if (memRows.length > 0) {
-        latestUsd = memRows[memRows.length - 1].gross_monthly_usd;
-        oldestUsd = memRows[0].gross_monthly_usd;
-      } else if (env && env.MINICI_D1) {
+      let isEstimate = false;
+      if (env && env.MINICI_D1) {
         const res = await env.MINICI_D1.prepare(
           "SELECT gross_monthly_usd FROM cloud_run_ledger WHERE repo = ?1 AND recorded_at >= ?2 AND branch IN ('main', 'master', '') ORDER BY recorded_at DESC LIMIT 200"
         )
@@ -2351,24 +2379,39 @@ export default {
           latestUsd = Number(pts[0].gross_monthly_usd || 0);
           oldestUsd = Number(pts[pts.length - 1].gross_monthly_usd || latestUsd);
         }
+      } else {
+        const memRows = (EDGE_MEM_LEDGER.get(rawSlug) || []).filter(
+          (r) =>
+            (!r.recorded_at || r.recorded_at >= cutoff30dSec) &&
+            (!r.branch || r.branch === "main" || r.branch === "master")
+        );
+        if (memRows.length > 0) {
+          latestUsd = memRows[memRows.length - 1].gross_monthly_usd;
+          oldestUsd = memRows[0].gross_monthly_usd;
+        }
       }
       if (latestUsd === null && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(rawSlug)) {
+        // Only runs-calibrated data counts as verified; STATIC_TOPOLOGY guesses (star-count activity factors) are never shown.
         const { data } = await getRepoReportThreeLayer(rawSlug, 30, env, ctx, false).catch(() => ({
           data: null
         }));
-        if (data) {
-          latestUsd = Number(data.grossMonthlyUsd || 0);
-          oldestUsd = latestUsd;
+        const est = data ? Number(data.grossMonthlyUsd) : NaN;
+        if (data && Number.isFinite(est) && est > 0 && data.provenanceMode === "LIVE_CALIBRATED") {
+          latestUsd = est;
+          oldestUsd = est;
+          isEstimate = true;
         }
       }
       if (latestUsd !== null) {
         let trendSuffix = "";
-        if (oldestUsd && oldestUsd > 0 && Math.abs(latestUsd - oldestUsd) >= 0.5) {
+        badgeColor = "#10b981";
+        if (!isEstimate && oldestUsd && oldestUsd > 0 && Math.abs(latestUsd - oldestUsd) >= 0.5) {
           const pct = ((latestUsd - oldestUsd) / oldestUsd) * 100.0;
           trendSuffix = ` (${pct >= 0 ? "+" : ""}${pct.toFixed(0)}% 30d)`;
           if (pct > 15) badgeColor = "#f59e0b";
         }
-        badgeVal = `$${latestUsd.toFixed(2)}/mo${trendSuffix}`;
+        badgeVal = `$${latestUsd.toFixed(2)}/mo${isEstimate ? " est." : trendSuffix}`;
+        if (isEstimate) badgeColor = "#6b7280";
       }
 
       return new Response(renderFinOpsBadgeSvg("MiniCI", badgeVal, badgeColor), {
@@ -2382,6 +2425,7 @@ export default {
 
     // 5. Authenticated MiniCI Cloud Endpoints (`/v1/cloud/*` — Starter $1 / Pro $10 / Custom Team Flex)
     if (url.pathname.startsWith("/v1/cloud/")) {
+      if (!cloudStorageReady(env)) return cloudStorageUnavailable();
       const rawKey = extractBearerKey(request);
       const ent = await resolveCloudEntitlement(rawKey, env);
       if (!ent) {
@@ -2465,11 +2509,11 @@ export default {
           created_at: nowSec,
           expires_at: expiresAt
         };
-        EDGE_MEM_SHARES.set(shareId, record);
+        if (memoryStoreAllowed(env)) EDGE_MEM_SHARES.set(shareId, record);
         if (env && env.MINICI_KV) {
           await env.MINICI_KV.put(`share:${shareId}`, JSON.stringify(record), {
-            expirationTtl: ttlSec
-          }).catch(() => {});
+            expirationTtl: Math.max(60, ttlSec)
+          });
         }
         if (env && env.MINICI_D1) {
           await ensureCloudTablesIfD1(env);
@@ -2493,8 +2537,7 @@ export default {
               nowSec,
               expiresAt
             )
-            .run()
-            .catch(() => {});
+            .run();
         }
 
         const baseOrigin = `${url.protocol}//${url.host}`;
@@ -2564,10 +2607,12 @@ export default {
           recorded_at: nowSec
         };
 
-        const memArr = EDGE_MEM_LEDGER.get(repo) || [];
-        memArr.push(entry);
-        if (memArr.length > 60) memArr.shift();
-        EDGE_MEM_LEDGER.set(repo, memArr);
+        if (memoryStoreAllowed(env)) {
+          const memArr = EDGE_MEM_LEDGER.get(repo) || [];
+          memArr.push(entry);
+          if (memArr.length > 60) memArr.shift();
+          EDGE_MEM_LEDGER.set(repo, memArr);
+        }
 
         if (env && env.MINICI_D1) {
           await env.MINICI_D1.prepare(
@@ -2592,8 +2637,7 @@ export default {
               entry.spend_anomaly_active ? 1 : 0,
               nowSec
             )
-            .run()
-            .catch(() => {});
+            .run();
         }
 
         // Pro ($10+) & Custom: Real-time Slack alert when 7d spend velocity anomaly triggers
@@ -2660,7 +2704,7 @@ export default {
       // 5d. `GET /v1/cloud/trends/:owner/:repo` — 30d/365d Cross-Run Ledger (`Starter $1+`)
       if (url.pathname.startsWith("/v1/cloud/trends/") && (request.method === "GET" || request.method === "HEAD")) {
         const repoSlug = url.pathname.slice("/v1/cloud/trends/".length).replace(/^\/+|\/+$/g, "");
-        let points = EDGE_MEM_LEDGER.get(repoSlug) || [];
+        let points = (memoryStoreAllowed(env) && EDGE_MEM_LEDGER.get(repoSlug)) || [];
         if (env && env.MINICI_D1) {
           const cutoff = Math.floor(Date.now() / 1000) - Number(ent.retention_days || 30) * 86400;
           const res = await env.MINICI_D1.prepare(

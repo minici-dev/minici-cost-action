@@ -639,7 +639,7 @@ fn http_get_with_etag_inner(
         "--connect-timeout",
         "2",
         "-m",
-        "6",
+        "30",
         "-H",
         &format!("Accept: {}", accept_header),
         "-H",
@@ -851,6 +851,154 @@ pub fn sync_github_live_telemetry_window(
     sync_github_live_telemetry_range(repo_or_path, save_dir, max_runs, &win)
 }
 
+fn split_run_objects(body: &str) -> Vec<&str> {
+    top_level_objects(body, "workflow_runs")
+}
+
+/// Returns the raw text of every top-level object in the array stored under `key`, using a string-aware
+/// brace walker. Nested objects (`pull_requests[].head.repo`, job `steps[]`) stay inside their parent.
+fn top_level_objects<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
+    iter_json_array_objects(body, key)
+}
+
+/// Raw value text of `key` at depth 1 of the object `obj` (strings keep their quotes), or `None`.
+/// Unlike `parse_str_field`, a nested `"id"`/`"name"` can never be returned.
+fn top_level_field<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
+    let b = obj.as_bytes();
+    let (mut depth, mut i) = (0i32, 0usize);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                let start = i + 1;
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                let tok = &obj[start..i.min(b.len())];
+                i += 1;
+                if depth == 1 && tok == key {
+                    let rest = obj[i.min(b.len())..].trim_start();
+                    if let Some(v) = rest.strip_prefix(':') {
+                        let v = v.trim_start();
+                        let end = if v.starts_with('"') {
+                            let vb = v.as_bytes();
+                            let mut j = 1;
+                            while j < vb.len() && vb[j] != b'"' {
+                                j += if vb[j] == b'\\' { 2 } else { 1 };
+                            }
+                            j + 1
+                        } else {
+                            v.find(|c| c == ',' || c == '}' || c == ']').unwrap_or(v.len())
+                        };
+                        return Some(v[..end.min(v.len())].trim());
+                    }
+                }
+                continue;
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Top-level numeric `id` of a run/job/artifact object as a string, or empty.
+fn top_level_id(obj: &str) -> String {
+    top_level_field(obj, "id")
+        .filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()))
+        .unwrap_or("")
+        .to_string()
+}
+
+/// GitHub caps one runs query at 1000 results (10 pages of 100).
+const RUNS_QUERY_CAP: usize = 1000;
+/// Safety ceiling on runs collected for one window (bounds job-fetch API calls).
+const SHARD_RUN_CEILING: usize = 5000;
+
+#[derive(Debug, Default)]
+struct RunCollection {
+    /// Run objects, de-duplicated by run id, in fetch order.
+    runs: Vec<String>,
+    /// False when any range stayed truncated or a page failed.
+    complete: bool,
+    /// Why `complete` is false.
+    note: String,
+    api_calls: usize,
+}
+
+/// Collects every run created in `[from, to]` (inclusive epoch seconds). `get(from, to, page)` must return the
+/// raw runs-list body (100 per page) for `created=from..to`. A range whose `total_count` exceeds the 1000-run
+/// query cap is split in half recursively, so each fetched range fits; results are merged and de-duplicated
+/// by run id. A single-second range that still exceeds the cap is reported as truncated.
+fn collect_runs_sharded(
+    get: &mut dyn FnMut(u64, u64, usize) -> Option<String>,
+    from: u64,
+    to: u64,
+) -> RunCollection {
+    let mut col = RunCollection { complete: true, ..Default::default() };
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut lost = 0usize;
+    shard_range(get, from, to, &mut col, &mut seen, &mut lost);
+    if lost > 0 {
+        col.complete = false;
+        col.note = format!(
+            "{} run(s) not fetched: a created= range stayed over the {}-run API query cap or a page failed",
+            lost, RUNS_QUERY_CAP
+        );
+    }
+    col
+}
+
+fn shard_range(
+    get: &mut dyn FnMut(u64, u64, usize) -> Option<String>,
+    a: u64,
+    b: u64,
+    col: &mut RunCollection,
+    seen: &mut HashSet<String>,
+    lost: &mut usize,
+) {
+    col.api_calls += 1;
+    let Some(p1) = get(a, b, 1) else {
+        *lost += 1;
+        return;
+    };
+    let total = parse_num_field(&p1, "total_count").unwrap_or(0.0) as usize;
+    if total == 0 {
+        return;
+    }
+    if total > RUNS_QUERY_CAP && b > a {
+        let mid = a + (b - a) / 2;
+        shard_range(get, a, mid, col, seen, lost);
+        shard_range(get, mid + 1, b, col, seen, lost);
+        return;
+    }
+    let fetchable = total.min(RUNS_QUERY_CAP);
+    if total > fetchable {
+        *lost += total - fetchable;
+    }
+    let mut bodies = vec![p1];
+    for page in 2..=((fetchable + 99) / 100) {
+        col.api_calls += 1;
+        match get(a, b, page) {
+            Some(p) => bodies.push(p),
+            None => {
+                *lost += 1;
+                break;
+            }
+        }
+    }
+    for body in &bodies {
+        for obj in top_level_objects(body, "workflow_runs") {
+            let id = top_level_id(obj);
+            if id.is_empty() || seen.insert(id) {
+                col.runs.push(obj.to_string());
+            }
+        }
+    }
+}
+
 /// Job fetches per thread-scope batch, so a 1,000-run window never spawns 1,000 threads at once.
 const JOB_FETCH_BATCH: usize = 16;
 
@@ -869,7 +1017,10 @@ pub fn sync_github_live_telemetry_range(
     let token = discover_github_token_with_keyring(true);
     let tok_ref = token.as_deref();
     let eff_window_days = win.days.clamp(1, 365);
-    let effective_max_runs = if token.is_some() {
+    let sharded = token.is_some() && win.to_epoch != u64::MAX;
+    let effective_max_runs = if sharded {
+        SHARD_RUN_CEILING
+    } else if token.is_some() {
         max_runs.clamp(1, 1000)
     } else {
         max_runs.clamp(1, 100)
@@ -889,9 +1040,15 @@ pub fn sync_github_live_telemetry_range(
     let window_to = win.to_epoch;
 
     let repo_url = format!("https://api.github.com/repos/{}", slug);
+    // Absolute windows ask GitHub for their UTC dates, so busy repos reach the day inside the page cap.
+    let created_q = if window_to == u64::MAX {
+        String::new()
+    } else {
+        format!("&created={}..{}", win.from, win.to)
+    };
     let runs_url_p1 = format!(
-        "https://api.github.com/repos/{}/actions/runs?per_page={}&page=1",
-        slug, per_page
+        "https://api.github.com/repos/{}/actions/runs?per_page={}&page=1{}",
+        slug, per_page, created_q
     );
     let pulls_url = format!(
         "https://api.github.com/repos/{}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1",
@@ -965,10 +1122,36 @@ pub fn sync_github_live_telemetry_range(
     // Multi-page pagination (`page=2..=max_pages`) until we either cover `cutoff_window` or hit `effective_max_runs`!
     let mut all_run_bodies: Vec<String> = Vec::new();
     let mut hit_cutoff_or_end = false;
-    if let Some(r1) = runs_p1_resp {
+    let mut shard_note = String::new();
+    if let (true, Some(r1)) = (sharded, runs_p1_resp.as_ref()) {
+        let seed = r1.body.clone();
+        let (win_from, win_to) = (win.from_epoch, window_to - 1);
+        let col = collect_runs_sharded(
+            &mut |a, b, page| {
+                if (a, b, page) == (win_from, win_to, 1) {
+                    return Some(seed.clone());
+                }
+                let u = format!(
+                    "https://api.github.com/repos/{}/actions/runs?per_page=100&page={}&created={}..{}",
+                    slug, page, iso_utc(a), iso_utc(b)
+                );
+                let r = github_get_with_etag(&u, tok_ref);
+                record_resp(&r);
+                r.map(|x| x.body)
+            },
+            win_from,
+            win_to,
+        );
+        hit_cutoff_or_end = col.complete;
+        if !col.complete {
+            eprintln!("warning: {} window {}..{} is partial: {}", slug, win.from, win.to, col.note);
+            shard_note = col.note.clone();
+        }
+        all_run_bodies.push(format!("{{\"workflow_runs\":[{}]}}", col.runs.join(",")));
+    } else if let Some(r1) = runs_p1_resp {
         let mut oldest_seen = u64::MAX;
         let mut p1_count = 0usize;
-        for c in r1.body.split("{\"id\":") {
+        for c in split_run_objects(&r1.body).iter() {
             if c.contains("\"run_number\":") {
                 p1_count += 1;
                 if let Some(cat) = parse_str_field(c, "created_at") {
@@ -985,14 +1168,14 @@ pub fn sync_github_live_telemetry_range(
         let mut page = 2usize;
         while page <= max_pages && !hit_cutoff_or_end {
             let p_url = format!(
-                "https://api.github.com/repos/{}/actions/runs?per_page=100&page={}",
-                slug, page
+                "https://api.github.com/repos/{}/actions/runs?per_page=100&page={}{}",
+                slug, page, created_q
             );
             let p_resp = github_get_with_etag(&p_url, tok_ref);
             record_resp(&p_resp);
             if let Some(pr) = p_resp {
                 let mut cnt = 0usize;
-                for c in pr.body.split("{\"id\":") {
+                for c in split_run_objects(&pr.body).iter() {
                     if c.contains("\"run_number\":") {
                         cnt += 1;
                         if let Some(cat) = parse_str_field(c, "created_at") {
@@ -1079,7 +1262,7 @@ pub fn sync_github_live_telemetry_range(
         truncated_by_cap = false;
 
         'outer_runs: for body in &all_run_bodies {
-            for chunk in body.split("{\"id\":") {
+            for chunk in split_run_objects(body).iter() {
                 if !chunk.contains("\"run_number\":") {
                     continue;
                 }
@@ -1113,7 +1296,7 @@ pub fn sync_github_live_telemetry_range(
                 }
                 total_runs_parsed += 1;
 
-                let rid: String = chunk.chars().take_while(|c| c.is_ascii_digit()).collect();
+                let rid: String = top_level_id(chunk);
                 let wf_path = parse_str_field(chunk, "path").unwrap_or_default();
                 let wf_base = wf_path
                     .rsplit('/')
@@ -1349,6 +1532,8 @@ pub fn sync_github_live_telemetry_range(
     let mut win_acc = crate::window::WindowAcc::default();
     let mut job_fetch_failures = 0usize;
     let mut phase_seconds = [0.0_f64; 6];
+    // Same-sample audit totals: every executed (non-skipped) job of every attempt, per-job ceil minutes, cancelled included
+    let mut audit = GithubWindowAudit::default();
 
     if !stratified_run_ids.is_empty() {
         // Jobs are fetched for every in-window run (not a per-workflow sample) so window totals are complete.
@@ -1358,10 +1543,7 @@ pub fn sync_github_live_telemetry_range(
                 let handles: Vec<_> = batch
                     .iter()
                     .map(|(rid, wf_base)| {
-                        let u = format!(
-                            "https://api.github.com/repos/{}/actions/runs/{}/jobs?per_page=100",
-                            slug, rid
-                        );
+                        let u = github_jobs_url(&slug, rid, 1);
                         let wfb = wf_base.clone();
                         let r_id = rid.clone();
                         s.spawn(move || (r_id, wfb, github_get_with_etag(&u, tok_ref)))
@@ -1385,10 +1567,7 @@ pub fn sync_github_live_telemetry_range(
                 job_page_bodies.push(jr.body);
                 if first_cnt >= 100 && token.is_some() {
                     for jp in 2..=3 {
-                        let jp_url = format!(
-                            "https://api.github.com/repos/{}/actions/runs/{}/jobs?per_page=100&page={}",
-                            slug, rid, jp
-                        );
+                        let jp_url = github_jobs_url(&slug, &rid, jp);
                         let jp_resp = github_get_with_etag(&jp_url, tok_ref);
                         record_resp(&jp_resp);
                         if let Some(jpr) = jp_resp {
@@ -1405,7 +1584,10 @@ pub fn sync_github_live_telemetry_range(
             }
 
             for jbody in &job_page_bodies {
-                for jchunk in jbody.split("{\"id\":") {
+                audit.add_jobs_body(jbody);
+            }
+            for jbody in &job_page_bodies {
+                for jchunk in top_level_objects(jbody, "jobs") {
                     if !jchunk.contains("\"started_at\":") || !jchunk.contains("\"completed_at\":") {
                         continue;
                     }
@@ -1692,7 +1874,7 @@ pub fn sync_github_live_telemetry_range(
             if let Some(ar) = a_resp {
                 got_any_art_resp = true;
                 let mut page_cnt = 0usize;
-                for achunk in ar.body.split("{\"id\":") {
+                for achunk in top_level_objects(&ar.body, "artifacts") {
                     if !achunk.contains("\"size_in_bytes\":") {
                         continue;
                     }
@@ -1718,7 +1900,9 @@ pub fn sync_github_live_telemetry_range(
 
     let mut window = win.clone();
     let mut partial_reasons: Vec<String> = Vec::new();
-    if !pagination_complete {
+    if !shard_note.is_empty() {
+        partial_reasons.push(shard_note.clone());
+    } else if !pagination_complete {
         partial_reasons.push("API page cap reached before window start".to_string());
     }
     if truncated_by_cap {
@@ -1741,6 +1925,21 @@ pub fn sync_github_live_telemetry_range(
         workflows_total,
         workflows_active,
     );
+
+    if let Some(dir) = save_dir {
+        let ids: Vec<&str> = stratified_run_ids.iter().map(|(r, _)| r.as_str()).collect();
+        let audit = format!(
+            "{{\"repo\":\"{}\",\"window_days\":{},\"sampled_run_ids\":[{}],\"jobs\":{},\"billed_mins\":{:.0},\"usd\":{:.4}}}\n",
+            slug,
+            eff_window_days,
+            ids.join(","),
+            audit.jobs,
+            audit.mins,
+            audit.usd
+        );
+        let _ = fs::create_dir_all(dir.join(".minici"));
+        let _ = fs::write(dir.join(".minici").join("github_window_audit.json"), audit);
+    }
 
     let snap = CanonicalTelemetrySnapshot {
         provenance_mode: "live_telemetry".to_string(),
@@ -1840,43 +2039,67 @@ fn split_top_level_json_objects(body: &str) -> Vec<&str> {
     out
 }
 
-/// GitLab.com SaaS runner description -> (sku label, compute-minute cost factor). Cost factor x $0.01
-/// is the official $/min (https://docs.gitlab.com/ci/pipelines/compute_minutes/). Private / self-managed
-/// runners and jobs without a runner consume no GitLab compute minutes (factor 0).
-fn gitlab_saas_runner_factor(desc: &str) -> (String, f64) {
-    let d = desc.to_lowercase();
-    if let Some(i) = d.find("saas-linux-") {
-        let rest = &d[i + 11..];
-        let size = rest.split('-').next().unwrap_or("small");
-        let arch = if rest.contains("arm64") { "arm64" } else { "amd64" };
-        let base = match size {
-            "small" => 1.0,
-            "medium" => 2.0,
-            "large" => 3.0,
-            "xlarge" => 6.0,
-            "2xlarge" => 12.0,
-            _ => 1.0,
-        };
-        if rest.contains("gpu") {
-            return (format!("saas-linux-{}-{}-gpu-standard", size, arch), 7.0);
-        }
-        return (format!("saas-linux-{}-{}", size, arch), base);
-    }
-    if d.contains("saas-macos-large-m2pro") {
-        return ("saas-macos-large-m2pro".to_string(), 12.0);
-    }
-    if d.contains("saas-macos") {
-        return ("saas-macos-medium-m1".to_string(), 6.0);
-    }
-    if d.contains("saas-windows") {
-        return ("saas-windows-medium-amd64".to_string(), 1.0);
-    }
-    ("self-managed".to_string(), 0.0)
+/// GitLab pull limits. Production values come from `pull_gitlab_telemetry_csv`; tests shrink them.
+#[derive(Clone, Copy)]
+struct GlLimits {
+    /// Keyset `/jobs` pages walked before switching to the per-pipeline walk (`MINICI_GITLAB_MAX_PAGES`).
+    jobs_pages: usize,
+    /// `per_page` for every list endpoint.
+    page_size: usize,
+    /// Offset pages per list query (pipelines in a time range, jobs per pipeline) before splitting or giving up.
+    list_pages: usize,
 }
 
-/// Convert one `/jobs` page into billed CSV rows for jobs created in `[start_ep, end_ep)`.
+/// What one GitLab pull billed, how it fetched the jobs, and what it could not cover.
+pub struct GitlabPull {
+    pub project: String,
+    pub window_days: u32,
+    pub end_day: String,
+    pub rows: usize,
+    pub list_usd: f64,
+    pub effective_usd: f64,
+    pub auth: &'static str,
+    pub method: String,
+    pub public_oss: bool,
+    pub public_cost_factor: f64,
+    pub partial_reasons: Vec<String>,
+    pub csv: PathBuf,
+}
+
+impl GitlabPull {
+    pub fn to_json(&self) -> String {
+        let reasons: Vec<String> = self.partial_reasons.iter().map(|r| format!("\"{}\"", json_escape(r))).collect();
+        format!(
+            "{{\"provider\":\"gitlab-ci\",\"project\":\"{}\",\"window_days\":{},\"end_day\":\"{}\",\"auth\":\"{}\",\"method\":\"{}\",\"jobs\":{},\"list_usd\":{:.4},\"effective_usd\":{:.4},\"public_project\":{{\"declared\":{},\"cost_factor\":{},\"applied\":{},\"source\":\"https://docs.gitlab.com/ci/pipelines/compute_minutes/\"}},\"partial\":{},\"partial_reasons\":[{}],\"csv\":\"{}\"}}",
+            json_escape(&self.project),
+            self.window_days,
+            self.end_day,
+            self.auth,
+            self.method,
+            self.rows,
+            self.list_usd,
+            self.effective_usd,
+            self.public_oss,
+            self.public_cost_factor,
+            self.public_oss,
+            !self.partial_reasons.is_empty(),
+            reasons.join(","),
+            json_escape(&self.csv.display().to_string()),
+        )
+    }
+}
+
+#[derive(Default)]
+struct GlCollected {
+    rows: Vec<String>,
+    method: String,
+    partial_reasons: Vec<String>,
+}
+
+/// Convert one job list page into billed CSV rows for jobs created in `[start_ep, end_ep)`.
+/// `billed_factor` scales list price into the billed column (1.0 unless a public-project factor is declared).
 /// Returns the rows and the oldest `created_at` epoch seen on the page (for the pagination stop test).
-fn gitlab_jobs_page_to_rows(body: &str, project: &str, start_ep: u64, end_ep: u64) -> (Vec<String>, u64) {
+fn gitlab_jobs_page_to_rows(body: &str, project: &str, start_ep: u64, end_ep: u64, billed_factor: f64) -> (Vec<String>, u64) {
     let mut rows = Vec::new();
     let mut oldest_ep = u64::MAX;
     for obj in split_top_level_json_objects(body) {
@@ -1902,40 +2125,247 @@ fn gitlab_jobs_page_to_rows(body: &str, project: &str, start_ep: u64, end_ep: u6
             .filter(|&i| obj[i + 9..].trim_start().starts_with('{'))
             .and_then(|i| parse_str_field(&obj[i..], "description"))
             .unwrap_or_default();
-        let (sku, factor) = gitlab_saas_runner_factor(&runner_desc);
+        let (sku, rate) = crate::catalog::gitlab_saas_list_rate(&runner_desc).unwrap_or(("self-managed", 0.0));
         let mins = (dur_sec / 60.0).ceil();
-        let usd = mins * factor * 0.01;
+        let list = mins * rate;
         rows.push(format!(
             "{},GitLab CI,{},{},{:.4},minutes,{:.4},{:.4}",
-            &created[0..10], project, sku, mins, usd, usd
+            &created[0..10], project, sku, mins, list, list * billed_factor
         ));
     }
     (rows, oldest_ep)
 }
 
-/// Pull GitLab CI jobs for the last `window_days` UTC calendar days (ending today) via the project-wide
-/// `/jobs` endpoint (keyset pagination, `GITLAB_TOKEN` required by GitLab). Each finished job with
-/// duration > 0 is billed `ceil(duration/60)` minutes; skipped/manual/created/running jobs are excluded.
+/// Unix epoch seconds -> `YYYY-MM-DDTHH:MM:SSZ` (civil-from-days, proleptic Gregorian).
+fn iso_utc(ep: u64) -> String {
+    let z = (ep / 86400) as i64 + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let secs = ep % 86400;
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", year, month, day, secs / 3600, secs % 3600 / 60, secs % 60)
+}
+
+/// One GET against the GitLab API. Retries 429/5xx/timeouts with back-off; any other status is final.
+/// Returns (JSON array body, `rel="next"` URL from the response headers when present).
+fn gitlab_http_get(project: &str, url: &str, tok: Option<&str>, hdr_file: &Path) -> Result<(String, Option<String>), String> {
+    let mut last = String::new();
+    for attempt in 1..=6u64 {
+        let mut cmd = Command::new("curl");
+        cmd.args(["-gs", "-m", "90", "-w", "\n%{http_code}", "-D"]).arg(hdr_file);
+        if let Some(t) = tok {
+            cmd.arg("-H").arg(format!("PRIVATE-TOKEN: {}", t));
+        }
+        cmd.arg(url);
+        let out = cmd.output().map_err(|_| format!("Failed to reach GitLab API for {}", project))?;
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let (body, code) = text.rsplit_once('\n').unwrap_or(("", ""));
+        if code == "200" && body.trim_start().starts_with('[') {
+            let hdr = fs::read_to_string(hdr_file).unwrap_or_default();
+            let next = hdr.lines().find_map(|l| {
+                let lower = l.to_lowercase();
+                if !lower.starts_with("link:") || !lower.contains("rel=\"next\"") {
+                    return None;
+                }
+                let s = l.find('<')?;
+                let e = l[s..].find('>')? + s;
+                Some(l[s + 1..e].to_string())
+            });
+            return Ok((body.to_string(), next));
+        }
+        last = format!("HTTP {} {}", code, body.chars().take(120).collect::<String>());
+        if code != "429" && code != "000" && !code.starts_with('5') {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(attempt * 15));
+    }
+    Err(format!("GitLab API for {} failed: {}", project, last.trim()))
+}
+
+/// Pipelines updated in `[lo, hi)`. Returns (pipeline ids, truncated) where truncated means the offset cap was hit.
+fn gitlab_list_pipelines(
+    fetch: &mut dyn FnMut(&str) -> Result<(String, Option<String>), String>,
+    enc: &str,
+    lo: u64,
+    hi: u64,
+    lim: GlLimits,
+) -> Result<(Vec<u64>, bool), String> {
+    let mut ids = Vec::new();
+    for page in 1..=lim.list_pages {
+        let url = format!(
+            "https://gitlab.com/api/v4/projects/{}/pipelines?per_page={}&page={}&updated_after={}&updated_before={}",
+            enc,
+            lim.page_size,
+            page,
+            iso_utc(lo),
+            iso_utc(hi)
+        );
+        let (body, _) = fetch(&url)?;
+        let objs = split_top_level_json_objects(&body);
+        ids.extend(objs.iter().filter_map(|o| parse_num_field(o, "id")).map(|v| v as u64));
+        if objs.len() < lim.page_size {
+            return Ok((ids, false));
+        }
+    }
+    Ok((ids, true))
+}
+
+/// Billed rows for one pipeline's jobs created in `[start_ep, end_ep)`, across all of its job pages.
+fn gitlab_pipeline_jobs(
+    fetch: &mut dyn FnMut(&str) -> Result<(String, Option<String>), String>,
+    project: &str,
+    enc: &str,
+    pipeline_id: u64,
+    start_ep: u64,
+    end_ep: u64,
+    billed_factor: f64,
+    lim: GlLimits,
+) -> Result<Vec<String>, String> {
+    let mut rows = Vec::new();
+    for page in 1..=lim.list_pages {
+        let url = format!(
+            "https://gitlab.com/api/v4/projects/{}/pipelines/{}/jobs?per_page={}&page={}",
+            enc, pipeline_id, lim.page_size, page
+        );
+        let (body, _) = fetch(&url)?;
+        let n = split_top_level_json_objects(&body).len();
+        rows.extend(gitlab_jobs_page_to_rows(&body, project, start_ep, end_ep, billed_factor).0);
+        if n < lim.page_size {
+            return Ok(rows);
+        }
+    }
+    Err(format!("pipeline {} has more than {} job pages", pipeline_id, lim.list_pages))
+}
+
+/// Per-pipeline walk for jobs created in `[start_ep, end_ep)`. A job's pipeline is updated no earlier than the job
+/// is created, so listing pipelines updated in `[start_ep, hi)` finds every such job. Pipeline listings that hit the
+/// offset cap are split in half by `updated_at` until they fit; a single hour that still overflows is marked partial.
+fn gitlab_walk_pipelines(
+    fetch: &mut dyn FnMut(&str) -> Result<(String, Option<String>), String>,
+    project: &str,
+    enc: &str,
+    start_ep: u64,
+    end_ep: u64,
+    hi: u64,
+    billed_factor: f64,
+    lim: GlLimits,
+    got: &mut GlCollected,
+) {
+    let mut seen = HashSet::new();
+    let mut ranges = vec![(start_ep, hi)];
+    while let Some((lo, hi)) = ranges.pop() {
+        let (ids, truncated) = match gitlab_list_pipelines(fetch, enc, lo, hi, lim) {
+            Ok(v) => v,
+            Err(e) => {
+                got.partial_reasons.push(format!("pipelines updated {}..{} unavailable: {}", iso_utc(lo), iso_utc(hi), e));
+                continue;
+            }
+        };
+        if truncated {
+            if hi - lo > 3600 {
+                let mid = lo + (hi - lo) / 2;
+                ranges.push((lo, mid));
+                ranges.push((mid, hi));
+            } else {
+                got.partial_reasons.push(format!(
+                    "more than {} pipelines updated {}..{}; jobs in that hour are missing",
+                    lim.page_size * lim.list_pages,
+                    iso_utc(lo),
+                    iso_utc(hi)
+                ));
+            }
+            continue;
+        }
+        for id in ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            match gitlab_pipeline_jobs(fetch, project, enc, id, start_ep, end_ep, billed_factor, lim) {
+                Ok(rows) => got.rows.extend(rows),
+                Err(e) => got.partial_reasons.push(format!("pipeline {} jobs unavailable: {}", id, e)),
+            }
+        }
+    }
+}
+
+/// Fill `[start_ep, end_ep)`. With a token, walk project-wide `/jobs` newest-first; if that hits the page cap,
+/// the rest comes from the per-pipeline walk. Without a token (`/jobs` answers 401 anonymously), use the walk only.
+fn gitlab_collect(
+    fetch: &mut dyn FnMut(&str) -> Result<(String, Option<String>), String>,
+    project: &str,
+    have_token: bool,
+    start_ep: u64,
+    end_ep: u64,
+    billed_factor: f64,
+    lim: GlLimits,
+    now_ep: u64,
+) -> Result<GlCollected, String> {
+    let enc = project.replace('/', "%2F");
+    let mut got = GlCollected::default();
+    // Jobs created at or after `covered_from` are already in `got.rows`; `[start_ep, covered_from)` is still owed.
+    let mut covered_from = end_ep;
+    let mut methods: Vec<&str> = Vec::new();
+    if have_token {
+        methods.push("project_jobs");
+        let mut url = format!(
+            "https://gitlab.com/api/v4/projects/{}/jobs?per_page={}&pagination=keyset&order_by=id&sort=desc",
+            enc, lim.page_size
+        );
+        let mut pages = 0usize;
+        loop {
+            let (body, next) = fetch(&url)?;
+            pages += 1;
+            let (rows, oldest) = gitlab_jobs_page_to_rows(&body, project, start_ep, end_ep, billed_factor);
+            got.rows.extend(rows);
+            if oldest != u64::MAX && oldest < start_ep {
+                covered_from = start_ep;
+                break;
+            }
+            let Some(next) = next else {
+                covered_from = start_ep;
+                break;
+            };
+            if pages >= lim.jobs_pages {
+                if oldest != u64::MAX {
+                    covered_from = oldest;
+                }
+                break;
+            }
+            url = next;
+        }
+    }
+    if covered_from > start_ep {
+        methods.push("per_pipeline");
+        let hi = now_ep.max(end_ep) + 86400;
+        gitlab_walk_pipelines(fetch, project, &enc, start_ep, covered_from, hi, billed_factor, lim, &mut got);
+    }
+    got.method = methods.join("+");
+    Ok(got)
+}
+
+/// Pull GitLab CI jobs for the last `window_days` UTC calendar days (ending on `end_day`, default today) and write
+/// them as a billing-style CSV. Each finished job with duration > 0 is billed `ceil(duration/60)` minutes at the
+/// catalog's list rate. `public_oss` declares an open-source-program public project: billed = list x the
+/// `gitlab.public_project_cost_factor` assumption (documented 0.5). The list column is always list price.
 pub fn pull_gitlab_telemetry_csv(
     project_id_or_slug: &str,
     window_days: u32,
     end_day: Option<&str>,
+    public_oss: bool,
     out_csv: &Path,
-) -> Result<usize, String> {
-    let encoded = project_id_or_slug.replace('/', "%2F");
-    let max_pages: usize = std::env::var("MINICI_GITLAB_MAX_PAGES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(120);
-    let tok = crate::permissions::discover_provider_token_with_consent(
-        "gitlab",
-        true,
-        "read-only GitLab CI telemetry",
-    );
-    let now_epoch = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+) -> Result<GitlabPull, String> {
+    let lim = GlLimits {
+        jobs_pages: std::env::var("MINICI_GITLAB_MAX_PAGES").ok().and_then(|v| v.parse().ok()).unwrap_or(120),
+        page_size: 100,
+        list_pages: 100,
+    };
+    let tok = crate::permissions::discover_provider_token_with_consent("gitlab", true, "read-only GitLab CI telemetry");
+    let now_epoch = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     // Window = `window_days` UTC calendar days ending on `end_day` (YYYY-MM-DD, default today), inclusive.
     let end_day_idx = end_day
         .and_then(|d| parse_iso8601_utc_epoch(&format!("{}T00:00:00Z", d)))
@@ -1943,71 +2373,44 @@ pub fn pull_gitlab_telemetry_csv(
         .unwrap_or(now_epoch / 86400);
     let start_ep = end_day_idx.saturating_sub(window_days.max(1) as u64 - 1) * 86400;
     let end_ep = (end_day_idx + 1) * 86400;
+    let public_cost_factor = crate::assumptions::get("gitlab.public_project_cost_factor");
+    let billed_factor = if public_oss { public_cost_factor } else { 1.0 };
     let hdr_file = std::env::temp_dir().join(format!("minici_gl_hdr_{}", std::process::id()));
-    let mut url = format!(
-        "https://gitlab.com/api/v4/projects/{}/jobs?per_page=100&pagination=keyset&order_by=id&sort=desc",
-        encoded
-    );
-    let mut rows = vec![
+    let mut fetch = |url: &str| gitlab_http_get(project_id_or_slug, url, tok.as_deref(), &hdr_file);
+    let collected = gitlab_collect(&mut fetch, project_id_or_slug, tok.is_some(), start_ep, end_ep, billed_factor, lim, now_epoch);
+    let _ = fs::remove_file(&hdr_file);
+    let got = collected?;
+
+    let (mut list_usd, mut effective_usd) = (0.0, 0.0);
+    for r in &got.rows {
+        let c: Vec<&str> = r.split(',').collect();
+        list_usd += c[6].parse::<f64>().unwrap_or(0.0);
+        effective_usd += c[7].parse::<f64>().unwrap_or(0.0);
+    }
+    let mut csv_lines = vec![
         "ChargePeriodStart,ServiceName,ResourceName,SkuId,ConsumedQuantity,ConsumedUnit,ListCost,BilledCost".to_string(),
     ];
-    let mut count = 0usize;
-    let mut pages = 0usize;
-    loop {
-        // GitLab answers 429/5xx with a non-JSON-array body under load: back off and retry before giving up.
-        let mut body = String::new();
-        for attempt in 1..=6u64 {
-            let mut cmd = std::process::Command::new("curl");
-            cmd.args(["-gs", "-m", "90", "-D"]).arg(&hdr_file);
-            if let Some(ref t) = tok {
-                cmd.arg("-H").arg(format!("PRIVATE-TOKEN: {}", t));
-            }
-            cmd.arg(&url);
-            let out = cmd
-                .output()
-                .map_err(|_| format!("Failed to reach GitLab Jobs API for {}", project_id_or_slug))?;
-            body = String::from_utf8_lossy(&out.stdout).to_string();
-            if body.trim_start().starts_with('[') {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_secs(attempt * 15));
-        }
-        if !body.trim_start().starts_with('[') {
-            let _ = fs::remove_file(&hdr_file);
-            return Err(format!("GitLab Jobs API for {} returned: {}", project_id_or_slug, body.chars().take(120).collect::<String>()));
-        }
-        pages += 1;
-        let (page_rows, oldest_ep) = gitlab_jobs_page_to_rows(&body, project_id_or_slug, start_ep, end_ep);
-        count += page_rows.len();
-        rows.extend(page_rows);
-        if oldest_ep != u64::MAX && oldest_ep < start_ep {
-            break;
-        }
-        if pages >= max_pages {
-            eprintln!("minici: GitLab pagination capped at {} pages for {}", pages, project_id_or_slug);
-            break;
-        }
-        let hdr = fs::read_to_string(&hdr_file).unwrap_or_default();
-        let next = hdr.lines().find_map(|l| {
-            let lower = l.to_lowercase();
-            if !lower.starts_with("link:") || !lower.contains("rel=\"next\"") {
-                return None;
-            }
-            let s = l.find('<')?;
-            let e = l[s..].find('>')? + s;
-            Some(l[s + 1..e].to_string())
-        });
-        match next {
-            Some(u) => url = u,
-            None => break,
-        }
-    }
-    let _ = fs::remove_file(&hdr_file);
+    csv_lines.extend(got.rows.iter().cloned());
     if let Some(p) = out_csv.parent() {
         let _ = fs::create_dir_all(p);
     }
-    fs::write(out_csv, rows.join("\n") + "\n").map_err(|e| e.to_string())?;
-    Ok(count)
+    fs::write(out_csv, csv_lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+    let pull = GitlabPull {
+        project: project_id_or_slug.to_string(),
+        window_days,
+        end_day: iso_utc(end_day_idx * 86400)[..10].to_string(),
+        rows: got.rows.len(),
+        list_usd,
+        effective_usd,
+        auth: if tok.is_some() { "token" } else { "anonymous" },
+        method: got.method,
+        public_oss,
+        public_cost_factor,
+        partial_reasons: got.partial_reasons,
+        csv: out_csv.to_path_buf(),
+    };
+    fs::write(out_csv.with_extension("summary.json"), pull.to_json()).map_err(|e| e.to_string())?;
+    Ok(pull)
 }
 
 /// CircleCI Insights `reporting-window` for a day count. Insights only offers 24h/7d/30d/60d/90d buckets;
@@ -3009,6 +3412,91 @@ pub fn parse_universal_billing_csv(
     })
 }
 
+/// Jobs-list URL for one run. `filter=all` returns every attempt: GitHub bills re-run attempts too, while the
+/// default `latest` filter silently drops the earlier attempts' minutes.
+pub(crate) fn github_jobs_url(slug: &str, run_id: &str, page: usize) -> String {
+    let base = format!(
+        "https://api.github.com/repos/{}/actions/runs/{}/jobs?per_page=100&filter=all",
+        slug, run_id
+    );
+    if page > 1 {
+        format!("{}&page={}", base, page)
+    } else {
+        base
+    }
+}
+
+/// Window-total audit of the sampled runs' jobs: every attempt (`filter=all`), cancelled included,
+/// per-job ceil minutes (GitHub billing), skipped excluded. Non-GitHub-billed runners add minutes but no USD.
+/// Written to `.minici/github_window_audit.json` for vendor reconciliation.
+#[derive(Default)]
+pub(crate) struct GithubWindowAudit {
+    pub jobs: usize,
+    pub mins: f64,
+    pub usd: f64,
+}
+
+/// True when GitHub bills the job's runner. Excludes `self-hosted`, off-platform fleets (s390x/ppc64le/riscv64)
+/// and custom labels (e.g. an ARC pool named `...-32core`) whose runner_name is not a `GitHub Actions N` /
+/// `Hosted Compute Agent` host: those are self-hosted machines, not GitHub larger runners.
+pub(crate) fn github_job_is_github_billed(labels: &[String], runner_name: &str) -> bool {
+    let low: Vec<String> = labels.iter().map(|l| l.to_ascii_lowercase()).collect();
+    if low.iter().any(|l| l == "self-hosted") {
+        return false;
+    }
+    let joined = low.join("-");
+    if ["s390x", "ppc64le", "riscv64"].iter().any(|a| joined.contains(a)) {
+        return false;
+    }
+    let standard = low
+        .iter()
+        .any(|l| l.starts_with("ubuntu") || l.starts_with("windows") || l.starts_with("macos"));
+    standard
+        || runner_name.starts_with("GitHub Actions")
+        || runner_name.starts_with("Hosted Compute Agent")
+}
+
+impl GithubWindowAudit {
+    pub(crate) fn add_jobs_body(&mut self, body: &str) {
+        for jchunk in body.split("{\"id\":") {
+            if parse_str_field(jchunk, "conclusion").as_deref() == Some("skipped") {
+                continue;
+            }
+            let ep = |k: &str| {
+                parse_str_field(jchunk, k)
+                    .and_then(|s| parse_iso8601_utc_epoch(&s))
+                    .map(|x| x.0)
+            };
+            let (Some(st), Some(co)) = (ep("started_at"), ep("completed_at")) else {
+                continue;
+            };
+            if co <= st || parse_str_field(jchunk, "name").is_none() {
+                continue;
+            }
+            let mins = ((co - st) as f64 / 60.0).ceil();
+            self.jobs += 1;
+            self.mins += mins;
+            let labels: Vec<String> = jchunk
+                .find("\"labels\":[")
+                .and_then(|i| {
+                    let sub = &jchunk[i + 10..];
+                    sub.find(']').map(|e| &sub[..e])
+                })
+                .map(|l| {
+                    l.split(',')
+                        .map(|t| t.trim().trim_matches('"').to_string())
+                        .filter(|t| !t.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let runner = parse_str_field(jchunk, "runner_name").unwrap_or_default();
+            if github_job_is_github_billed(&labels, &runner) {
+                self.usd += mins * resolve_runner_sku(&labels.join("-")).rate_per_min_usd;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     const GL_JOBS_FIXTURE: &str = include_str!("../tests/fixtures/gitlab_jobs_mixed_page.json");
@@ -3023,7 +3511,7 @@ mod tests {
     #[test]
     fn gitlab_jobs_page_ignores_nested_ids_and_bills_ceil_minutes_per_job() {
         // Real graphviz/GDK/eigen jobs: nested runner/pipeline objects carry their own "id" keys.
-        let (rows, _) = gitlab_jobs_page_to_rows(GL_JOBS_FIXTURE, "x/y", GL_DAY_START, GL_DAY_START + 86400);
+        let (rows, _) = gitlab_jobs_page_to_rows(GL_JOBS_FIXTURE, "x/y", GL_DAY_START, GL_DAY_START + 86400, 1.0);
         assert_eq!(rows.len(), 13, "manual + skipped jobs excluded, nested ids not split into jobs");
         let (mins, usd) = gl_sum(&rows);
         assert_eq!(mins, 134.0, "per-job ceil(duration/60), not fractional minutes");
@@ -3032,26 +3520,204 @@ mod tests {
 
     #[test]
     fn gitlab_jobs_page_window_excludes_jobs_outside_range() {
-        let (rows, oldest) = gitlab_jobs_page_to_rows(GL_JOBS_FIXTURE, "x/y", GL_DAY_START + 86400, GL_DAY_START + 2 * 86400);
+        let (rows, oldest) = gitlab_jobs_page_to_rows(GL_JOBS_FIXTURE, "x/y", GL_DAY_START + 86400, GL_DAY_START + 2 * 86400, 1.0);
         assert!(rows.is_empty());
         assert!(oldest < GL_DAY_START + 86400, "oldest created_at drives pagination stop");
     }
 
     #[test]
-    fn gitlab_saas_runner_cost_factors_match_official_table() {
-        let f = |d: &str| gitlab_saas_runner_factor(d);
-        assert_eq!(f("k8s.saas-linux-small-amd64.runners-manager.gitlab.com/default ").1, 1.0);
-        assert_eq!(f("k8s.saas-linux-medium-amd64.runners-manager.gitlab.com/default").1, 2.0);
-        assert_eq!(f("k8s.saas-linux-large-amd64.runners-manager.gitlab.com/default").1, 3.0);
-        assert_eq!(f("k8s.saas-linux-xlarge-amd64.runners-manager.gitlab.com/default").1, 6.0);
-        assert_eq!(f("k8s.saas-linux-2xlarge-amd64.runners-manager.gitlab.com/default").1, 12.0);
-        assert_eq!(f("k8s.saas-linux-medium-arm64.runners-manager.gitlab.com/default"), ("saas-linux-medium-arm64".to_string(), 2.0));
-        assert_eq!(f("blue-1.saas-macos-medium-m1.runners-manager.gitlab.com/default").1, 6.0);
-        assert_eq!(f("blue-1.saas-macos-large-m2pro.runners-manager.gitlab.com/default").1, 12.0);
-        assert_eq!(f("k8s.saas-windows-medium-amd64.runners-manager.gitlab.com").1, 1.0);
-        assert_eq!(f("k8s.saas-linux-medium-amd64-gpu-standard.runners-manager.gitlab.com").1, 7.0);
-        assert_eq!(f("eigen-cpu-builders.gcloud (Pool 001-010)").1, 0.0);
-        assert_eq!(f("").1, 0.0);
+    fn gitlab_saas_list_rates_come_from_the_catalog_table() {
+        // Cost factor x $0.01 per minute, per https://docs.gitlab.com/ci/pipelines/compute_minutes/.
+        let f = |d: &str| crate::catalog::gitlab_saas_list_rate(d).map(|(l, r)| (l, (r / 0.01).round()));
+        assert_eq!(f("k8s.saas-linux-small-amd64.runners-manager.gitlab.com/default "), Some(("saas-linux-small-amd64", 1.0)));
+        assert_eq!(f("k8s.saas-linux-medium-amd64.runners-manager.gitlab.com/default"), Some(("saas-linux-medium-amd64", 2.0)));
+        assert_eq!(f("k8s.saas-linux-large-amd64.runners-manager.gitlab.com/default"), Some(("saas-linux-large-amd64", 3.0)));
+        assert_eq!(f("k8s.saas-linux-xlarge-amd64.runners-manager.gitlab.com/default"), Some(("saas-linux-xlarge-amd64", 6.0)));
+        assert_eq!(f("k8s.saas-linux-2xlarge-amd64.runners-manager.gitlab.com/default"), Some(("saas-linux-2xlarge-amd64", 12.0)));
+        assert_eq!(f("k8s.saas-linux-medium-arm64.runners-manager.gitlab.com/default"), Some(("saas-linux-medium-arm64", 2.0)));
+        assert_eq!(f("blue-1.saas-macos-medium-m1.runners-manager.gitlab.com/default"), Some(("saas-macos-medium-m1", 6.0)));
+        assert_eq!(f("blue-1.saas-macos-large-m2pro.runners-manager.gitlab.com/default"), Some(("saas-macos-large-m2pro", 12.0)));
+        assert_eq!(f("k8s.saas-windows-medium-amd64.runners-manager.gitlab.com"), Some(("saas-windows-medium-amd64", 1.0)));
+        assert_eq!(f("k8s.saas-linux-medium-amd64-gpu-standard.runners-manager.gitlab.com"), Some(("saas-linux-medium-amd64-gpu-standard", 7.0)));
+        assert_eq!(f("eigen-cpu-builders.gcloud (Pool 001-010)"), None);
+        assert_eq!(f(""), None);
+    }
+
+    #[test]
+    fn gitlab_pull_json_reports_list_and_effective_price_with_public_factor() {
+        let pull = GitlabPull {
+            project: "gitlab-org/cli".into(),
+            window_days: 7,
+            end_day: "2026-11-24".into(),
+            rows: 3,
+            list_usd: 1.5,
+            effective_usd: 0.75,
+            auth: "anonymous",
+            method: "per_pipeline".into(),
+            public_oss: true,
+            public_cost_factor: 0.5,
+            partial_reasons: vec!["pipelines updated x..y unavailable: HTTP 503".into()],
+            csv: PathBuf::from(".minici/vendor_telemetry.csv"),
+        };
+        let j = pull.to_json();
+        assert!(j.contains("\"list_usd\":1.5000,\"effective_usd\":0.7500"), "{}", j);
+        assert!(j.contains("\"public_project\":{\"declared\":true,\"cost_factor\":0.5,\"applied\":true"), "{}", j);
+        assert!(j.contains("\"auth\":\"anonymous\",\"method\":\"per_pipeline\""), "{}", j);
+        assert!(j.contains("\"partial\":true,\"partial_reasons\":[\"pipelines updated x..y unavailable: HTTP 503\"]"), "{}", j);
+    }
+
+    #[test]
+    fn iso_utc_round_trips_with_the_parser() {
+        for ep in [0u64, GL_DAY_START, GL_DAY_START + 3599, 1795478400 + 86400 * 400 + 12345] {
+            assert_eq!(parse_iso8601_utc_epoch(&iso_utc(ep)).map(|t| t.0), Some(ep));
+        }
+        assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_utc(GL_DAY_START), "2026-11-24T00:00:00Z");
+    }
+
+    /// Fake GitLab: jobs are 2 per pipeline, pipelines are 1 per 3h, `/jobs` pages hold 2 jobs.
+    fn gl_fake_project(pipelines: usize) -> (Vec<(u64, u64, u64)>, impl Fn(&str) -> Result<(String, Option<String>), String>) {
+        let mut pipes = Vec::new();
+        let mut jobs = Vec::new();
+        for p in 0..pipelines as u64 {
+            let created = GL_DAY_START + p * 3 * 3600;
+            pipes.push((100 + p, created, created + 600));
+            for j in 0..2u64 {
+                jobs.push((1000 + p * 10 + j, created + j * 60));
+            }
+        }
+        let job_obj = |id: u64, created: u64| {
+            format!(
+                "{{\"id\":{},\"status\":\"success\",\"created_at\":\"{}\",\"finished_at\":\"{}\",\"duration\":120,\"runner\":{{\"description\":\"k8s.saas-linux-small-amd64.runners-manager.gitlab.com/default\"}}}}",
+                id,
+                iso_utc(created),
+                iso_utc(created + 150)
+            )
+        };
+        let mut newest_first = jobs.clone();
+        newest_first.sort_by(|a, b| b.1.cmp(&a.1));
+        let pipes_c = pipes.clone();
+        let fake = move |url: &str| -> Result<(String, Option<String>), String> {
+            let q = |key: &str| {
+                let i = url.find(key)? + key.len();
+                Some(url[i..].split('&').next().unwrap_or("").to_string())
+            };
+            if url.contains("/pipelines/") {
+                let id: u64 = url.split("/pipelines/").nth(1).unwrap().split('/').next().unwrap().parse().unwrap();
+                let page: usize = q("&page=").unwrap().parse().unwrap();
+                let size: usize = q("per_page=").unwrap().parse().unwrap();
+                let body: Vec<String> = jobs
+                    .iter()
+                    .filter(|(jid, _)| (jid - 1000) / 10 + 100 == id)
+                    .skip((page - 1) * size)
+                    .take(size)
+                    .map(|(jid, c)| job_obj(*jid, *c))
+                    .collect();
+                return Ok((format!("[{}]", body.join(",")), None));
+            }
+            if url.contains("/pipelines?") {
+                let lo = parse_iso8601_utc_epoch(&q("updated_after=").unwrap()).unwrap().0;
+                let hi = parse_iso8601_utc_epoch(&q("updated_before=").unwrap()).unwrap().0;
+                let page: usize = q("&page=").unwrap().parse().unwrap();
+                let size: usize = q("per_page=").unwrap().parse().unwrap();
+                let hits: Vec<String> = pipes_c
+                    .iter()
+                    .filter(|(_, _, u)| *u >= lo && *u < hi)
+                    .skip((page - 1) * size)
+                    .take(size)
+                    .map(|(id, c, u)| format!("{{\"id\":{},\"created_at\":\"{}\",\"updated_at\":\"{}\",\"user\":{{\"id\":7}}}}", id, iso_utc(*c), iso_utc(*u)))
+                    .collect();
+                return Ok((format!("[{}]", hits.join(",")), None));
+            }
+            // project-wide /jobs, keyset via `cursor=` in our own next-links
+            let cursor: usize = q("cursor=").map(|c| c.parse().unwrap()).unwrap_or(0);
+            let size = 2;
+            let page: Vec<String> = newest_first.iter().skip(cursor * size).take(size).map(|(id, c)| job_obj(*id, *c)).collect();
+            let next = if (cursor + 1) * size < newest_first.len() { Some(format!("{}&cursor={}", url.split("&cursor=").next().unwrap(), cursor + 1)) } else { None };
+            Ok((format!("[{}]", page.join(",")), next))
+        };
+        (pipes, fake)
+    }
+
+    #[test]
+    fn capped_jobs_walk_hands_the_rest_of_the_window_to_the_pipeline_walk_without_loss_or_duplicates() {
+        let (_, fake) = gl_fake_project(8);
+        let lim = GlLimits { jobs_pages: 1, page_size: 2, list_pages: 5 };
+        let mut f = fake;
+        let got = gitlab_collect(&mut f, "g/p", true, GL_DAY_START, GL_DAY_START + 86400, 1.0, lim, GL_DAY_START + 86400 * 3).unwrap();
+        assert_eq!(got.method, "project_jobs+per_pipeline");
+        assert!(got.partial_reasons.is_empty(), "{:?}", got.partial_reasons);
+        // Rows carry only the day, so a double-billed job would show up as an extra row.
+        assert_eq!(got.rows.len(), 16, "8 pipelines x 2 jobs, all inside the window, none twice");
+        let list: f64 = got.rows.iter().map(|r| r.split(',').nth(6).unwrap().parse::<f64>().unwrap()).sum();
+        assert!((list - 16.0 * 2.0 * 0.01).abs() < 1e-9, "2 min x $0.01 per job: {}", list);
+    }
+
+    #[test]
+    fn anonymous_pull_uses_only_the_per_pipeline_walk() {
+        let (_, fake) = gl_fake_project(8);
+        let lim = GlLimits { jobs_pages: 1, page_size: 2, list_pages: 5 };
+        let mut f = |url: &str| -> Result<(String, Option<String>), String> {
+            assert!(!url.contains("/projects/g%2Fp/jobs?"), "anonymous pulls must not call the project /jobs endpoint");
+            fake(url)
+        };
+        let got = gitlab_collect(&mut f, "g/p", false, GL_DAY_START, GL_DAY_START + 86400, 1.0, lim, GL_DAY_START + 86400 * 3).unwrap();
+        assert_eq!(got.method, "per_pipeline");
+        assert!(got.partial_reasons.is_empty());
+        assert_eq!(got.rows.len(), 16);
+    }
+
+    #[test]
+    fn pipelines_overflowing_one_hour_are_marked_partial_not_dropped_silently() {
+        let (_, fake) = gl_fake_project(8);
+        // Pipelines are 3h apart: 2 per listing page and 1 page per query forces halving until each hour holds <= 1.
+        let lim = GlLimits { jobs_pages: 1, page_size: 2, list_pages: 2 };
+        let mut f = fake;
+        let got = gitlab_collect(&mut f, "g/p", false, GL_DAY_START, GL_DAY_START + 86400, 1.0, lim, GL_DAY_START + 86400 * 3).unwrap();
+        assert!(got.partial_reasons.is_empty(), "split by time until it fits: {:?}", got.partial_reasons);
+        assert_eq!(got.rows.len(), 16);
+        let (_, fake2) = gl_fake_project(8);
+        let lim2 = GlLimits { jobs_pages: 1, page_size: 1, list_pages: 1 };
+        let mut burst = |url: &str| -> Result<(String, Option<String>), String> {
+            if url.contains("/pipelines?") {
+                // Every pipeline lands in one hour, so splitting cannot shrink the listing below the cap.
+                let body = format!("[{{\"id\":1,\"updated_at\":\"{}\"}},{{\"id\":2,\"updated_at\":\"{}\"}}]", iso_utc(GL_DAY_START + 60), iso_utc(GL_DAY_START + 120));
+                return Ok((body, None));
+            }
+            fake2(url)
+        };
+        let got2 = gitlab_collect(&mut burst, "g/p", false, GL_DAY_START, GL_DAY_START + 86400, 1.0, lim2, GL_DAY_START + 86400 * 3).unwrap();
+        assert!(got2.partial_reasons.iter().any(|r| r.contains("jobs in that hour are missing")), "{:?}", got2.partial_reasons);
+    }
+
+    #[test]
+    fn github_jobs_url_requests_all_attempts() {
+        assert!(github_jobs_url("o/r", "42", 1).ends_with("/runs/42/jobs?per_page=100&filter=all"));
+        assert!(github_jobs_url("o/r", "42", 2).ends_with("filter=all&page=2"));
+    }
+
+    // Real GitHub job records (godot cancelled Android job, electron ARC 32core + ubuntu-slim, numpy s390x,
+    // numpy ubuntu-24.04, pandas skipped job), 2026-11-24.
+    #[test]
+    fn github_window_audit_matches_vendor_billing() {
+        let body = include_str!("../../../tests/fixtures/github_jobs_audit_page.json");
+        let mut a = GithubWindowAudit::default();
+        a.add_jobs_body(body);
+        // skipped excluded; cancelled (361s -> 7m) counted; ceil per job: 7+2+1+10+5
+        assert_eq!(a.jobs, 5);
+        assert_eq!(a.mins, 25.0);
+        // billed only: ubuntu-26.04 7m + ubuntu-slim 1m @ $0.002 + ubuntu-24.04 5m @ $0.006
+        let expected = 7.0 * resolve_runner_sku("ubuntu-26.04").rate_per_min_usd + 0.002 + 5.0 * 0.006;
+        assert!((a.usd - expected).abs() < 1e-9, "usd {} != {}", a.usd, expected);
+    }
+
+    #[test]
+    fn github_self_hosted_custom_label_is_not_billed_as_larger_runner() {
+        let arc = vec!["electron-arc-centralus-linux-amd64-32core".to_string()];
+        assert!(!github_job_is_github_billed(&arc, "arc-runner-abc12"));
+        assert!(github_job_is_github_billed(&arc, "GitHub Actions 1000123456"));
+        assert!(!github_job_is_github_billed(&["ubuntu-24.04-s390x".to_string()], ""));
+        assert!(github_job_is_github_billed(&["ubuntu-24.04".to_string()], ""));
     }
 
     use super::*;
@@ -3150,6 +3816,105 @@ mod tests {
         assert_eq!(inv4.invoice_gross_usd, Some(0.06));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn split_run_objects_keeps_created_at_after_nested_ids() {
+        // A pull-request run has `{"id":` inside `pull_requests[].head.repo`, before `created_at`.
+        let body = concat!(
+            "{\"total_count\":2,\"workflow_runs\":[",
+            "{\"id\":101,\"name\":\"ci\",\"run_number\":5,\"pull_requests\":[{\"url\":\"u\",\"id\":9,",
+            "\"head\":{\"ref\":\"x\",\"repo\":{\"id\":77,\"node_id\":\"R_1\",\"name\":\"fork\"}}}],",
+            "\"created_at\":\"2026-11-22T10:00:00Z\"},",
+            "{\"id\":102,\"name\":\"ci\",\"run_number\":6,\"created_at\":\"2026-11-23T10:00:00Z\"}]}"
+        );
+        let runs: Vec<&str> = split_run_objects(body)
+            .into_iter()
+            .filter(|c| c.contains("\"run_number\":"))
+            .collect();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(top_level_id(runs[0]), "101");
+        assert_eq!(top_level_id(runs[1]), "102");
+        assert_eq!(parse_str_field(&runs[0], "created_at").as_deref(), Some("2026-11-22T10:00:00Z"));
+        assert_eq!(parse_str_field(&runs[1], "created_at").as_deref(), Some("2026-11-23T10:00:00Z"));
+    }
+
+    #[test]
+    fn top_level_walker_ignores_nested_id_keys_in_jobs_and_artifacts() {
+        let jobs = concat!(
+            "{\"total_count\":2,\"jobs\":[",
+            "{\"steps\":[{\"id\":1,\"name\":\"s\"}],\"id\":501,\"name\":\"a {\\\"id\\\":9} b\",\"started_at\":\"t\",\"completed_at\":\"u\"},",
+            "{\"id\":502,\"runner\":{\"id\":3},\"started_at\":\"t\",\"completed_at\":\"u\"}]}"
+        );
+        let objs = top_level_objects(jobs, "jobs");
+        assert_eq!(objs.len(), 2);
+        assert_eq!(top_level_id(objs[0]), "501");
+        assert_eq!(top_level_id(objs[1]), "502");
+        assert_eq!(top_level_field(objs[0], "completed_at"), Some("\"u\""));
+        // object with no top-level id never borrows a nested one
+        assert_eq!(top_level_id("{\"runner\":{\"id\":3}}"), "");
+    }
+
+    /// Fake runs API: `n` runs at distinct seconds in `[from, from+n)`, 100 per page, capped at 1000 per query.
+    fn fake_runs_api(from: u64, ids: Vec<u64>) -> impl FnMut(u64, u64, usize) -> Option<String> {
+        move |a, b, page| {
+            let hit: Vec<u64> = ids.iter().copied().filter(|t| *t >= a && *t <= b).collect();
+            let start = (page - 1) * 100;
+            let chunk: Vec<String> = hit
+                .iter()
+                .take(1000)
+                .skip(start)
+                .take(100)
+                .map(|t| format!("{{\"id\":{},\"name\":\"ci\",\"run_number\":1,\"head_repository\":{{\"id\":7}}}}", t - from + 1))
+                .collect();
+            Some(format!("{{\"total_count\":{},\"workflow_runs\":[{}]}}", hit.len(), chunk.join(",")))
+        }
+    }
+
+    #[test]
+    fn sharding_splits_windows_over_the_query_cap_and_dedupes() {
+        let from = 1_000_000u64;
+        // 2055 runs, one per 40s, so two halves of the day cannot each fit 1000 but quarters do.
+        let ids: Vec<u64> = (0..2055).map(|i| from + i * 40).collect();
+        let mut api = fake_runs_api(from, ids);
+        let col = collect_runs_sharded(&mut api, from, from + 86_399);
+        assert!(col.complete, "{}", col.note);
+        assert_eq!(col.runs.len(), 2055);
+        let uniq: HashSet<String> = col.runs.iter().map(|r| top_level_id(r)).collect();
+        assert_eq!(uniq.len(), 2055);
+
+        // a run reported by two shards (boundary overlap) is counted once
+        let mut dup = |a: u64, b: u64, page: usize| -> Option<String> {
+            let _ = (a, b);
+            if page > 1 { return None; }
+            Some("{\"total_count\":2,\"workflow_runs\":[{\"id\":5,\"run_number\":1},{\"id\":5,\"run_number\":1}]}".to_string())
+        };
+        let col = collect_runs_sharded(&mut dup, 0, 0);
+        assert_eq!(col.runs.len(), 1);
+    }
+
+    #[test]
+    fn sharding_marks_partial_when_one_second_still_exceeds_cap() {
+        let from = 5_000u64;
+        // 1500 runs all in the same second cannot be split further.
+        let ids: Vec<u64> = vec![from; 1500];
+        let mut api = fake_runs_api(from, ids);
+        let col = collect_runs_sharded(&mut api, from, from + 3599);
+        assert!(!col.complete);
+        assert_eq!(col.runs.len() <= 1000, true);
+        assert!(col.note.contains("500 run(s) not fetched"), "{}", col.note);
+    }
+
+    #[test]
+    fn sharding_marks_partial_when_a_page_fails() {
+        let mut api = |_a: u64, _b: u64, _p: usize| -> Option<String> { None };
+        let col = collect_runs_sharded(&mut api, 0, 10);
+        assert!(!col.complete);
+    }
+
+    #[test]
+    fn iso_utc_formats_created_range_bounds() {
+        assert_eq!(iso_utc(1_795_305_599), "2026-11-21T23:59:59Z");
     }
 
     #[test]
