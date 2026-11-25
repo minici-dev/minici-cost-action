@@ -1141,6 +1141,153 @@ function cloudStorageUnavailable() {
   );
 }
 
+// Pro waitlist (`POST /api/waitlist`). Needs only D1; no KV, no payment provider.
+// The raw client IP is never stored: rate limiting uses a SHA-256 of it.
+const WAITLIST_CI_PROVIDERS = ["github", "gitlab", "circleci", "bitbucket", "aws", "gcp", "azure", "other"];
+const WAITLIST_TEAM_SIZES = ["1", "2-5", "6-20", "21-100", "100+"];
+const WAITLIST_INTERESTS = ["history_trends", "slack_alerts", "pr_comments_org", "multi_repo_dashboard", "budgets", "other"];
+const WAITLIST_RATE_WINDOW_MS = 60 * 60 * 1000;
+const WAITLIST_RATE_MAX = 5;
+const WAITLIST_MAX_BODY_BYTES = 8192;
+let waitlistTableReady = false;
+
+function waitlistJson(status, body, extraHeaders = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...extraHeaders }
+  });
+}
+
+function waitlistUnavailable() {
+  return waitlistJson(503, {
+    error: "waitlist_storage_not_configured",
+    message: "The Pro waitlist is not available on this deployment (D1 database not bound). Your signup was not saved; please try again later."
+  });
+}
+
+async function ensureWaitlistTable(env) {
+  if (waitlistTableReady) return;
+  await env.MINICI_D1.prepare(
+    `CREATE TABLE IF NOT EXISTS waitlist (
+       email TEXT PRIMARY KEY,
+       ci_provider TEXT NOT NULL,
+       team_size TEXT NOT NULL,
+       interests TEXT NOT NULL,
+       other_text TEXT NOT NULL DEFAULT '',
+       ip_hash TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL
+     )`
+  ).run();
+  await env.MINICI_D1.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_waitlist_ip_updated ON waitlist (ip_hash, updated_at)"
+  ).run();
+  waitlistTableReady = true;
+}
+
+function validateWaitlistBody(body) {
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (email.length === 0 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { error: "invalid_email", message: "Enter a valid email address." };
+  }
+  if (!WAITLIST_CI_PROVIDERS.includes(body.ci_provider)) {
+    return { error: "invalid_ci_provider", message: "Choose a CI provider from the list." };
+  }
+  if (!WAITLIST_TEAM_SIZES.includes(body.team_size)) {
+    return { error: "invalid_team_size", message: "Choose a team size from the list." };
+  }
+  if (!Array.isArray(body.interests) || body.interests.some((i) => !WAITLIST_INTERESTS.includes(i))) {
+    return { error: "invalid_interests", message: "Pick only options from the list." };
+  }
+  const interests = [...new Set(body.interests)];
+  if (interests.length === 0) {
+    return { error: "no_interests", message: "Pick at least one thing you would pay for." };
+  }
+  const otherText = typeof body.other_text === "string" ? body.other_text.trim() : "";
+  if (otherText.length > 500) {
+    return { error: "other_text_too_long", message: "Keep the 'other' description under 500 characters." };
+  }
+  return {
+    value: {
+      email,
+      ci_provider: body.ci_provider,
+      team_size: body.team_size,
+      interests,
+      other_text: interests.includes("other") ? otherText : ""
+    }
+  };
+}
+
+async function handleWaitlist(request, env) {
+  if (request.method !== "POST") {
+    return waitlistJson(405, { error: "method_not_allowed", message: "Use POST." }, { allow: "POST" });
+  }
+  // Check the binding first so a missing database is never reported as success.
+  if (!env || !env.MINICI_D1) return waitlistUnavailable();
+
+  const raw = await request.text();
+  if (raw.length > WAITLIST_MAX_BODY_BYTES) {
+    return waitlistJson(413, { error: "body_too_large", message: "Submission is too large." });
+  }
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return waitlistJson(400, { error: "invalid_json", message: "Send the form as JSON." });
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return waitlistJson(400, { error: "invalid_body", message: "Send the form as a JSON object." });
+  }
+  // Honeypot: real users leave the hidden `website` field empty. Bots that fill it are dropped without a write.
+  if (typeof body.website === "string" && body.website.trim() !== "") {
+    return waitlistJson(200, { ok: true, message: "Thanks, you're on the Pro waitlist." });
+  }
+
+  const checked = validateWaitlistBody(body);
+  if (checked.error) return waitlistJson(400, { error: checked.error, message: checked.message });
+  const entry = checked.value;
+
+  await ensureWaitlistTable(env);
+  const ipHash = await sha256Hex(`waitlist:${request.headers.get("cf-connecting-ip") || "unknown"}`);
+  const now = Date.now();
+  const recent = await env.MINICI_D1.prepare(
+    "SELECT COUNT(*) AS n FROM waitlist WHERE ip_hash = ?1 AND updated_at >= ?2"
+  )
+    .bind(ipHash, now - WAITLIST_RATE_WINDOW_MS)
+    .first();
+  if (Number(recent && recent.n) >= WAITLIST_RATE_MAX) {
+    return waitlistJson(
+      429,
+      { error: "rate_limited", message: "Too many signups from this network. Try again in an hour." },
+      { "retry-after": String(Math.ceil(WAITLIST_RATE_WINDOW_MS / 1000)) }
+    );
+  }
+
+  await env.MINICI_D1.prepare(
+    `INSERT INTO waitlist (email, ci_provider, team_size, interests, other_text, ip_hash, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+     ON CONFLICT(email) DO UPDATE SET
+       ci_provider = excluded.ci_provider,
+       team_size = excluded.team_size,
+       interests = excluded.interests,
+       other_text = excluded.other_text,
+       ip_hash = excluded.ip_hash,
+       updated_at = excluded.updated_at`
+  )
+    .bind(
+      entry.email,
+      entry.ci_provider,
+      entry.team_size,
+      JSON.stringify(entry.interests),
+      entry.other_text,
+      ipHash,
+      now
+    )
+    .run();
+
+  return waitlistJson(200, { ok: true, message: "Thanks, you're on the Pro waitlist. We'll email you when Pro opens." });
+}
+
 function planDefaults(planName) {
   const p = String(planName || "starter").toLowerCase();
   if (p === "custom" || p === "team" || p === "enterprise" || p.includes("flex")) {
@@ -2207,6 +2354,11 @@ export default {
         }),
         { headers: { "content-type": "application/json; charset=utf-8" } }
       );
+    }
+
+    // 0. Pro waitlist signup (`POST /api/waitlist`) — stores interest only, never takes payment
+    if (url.pathname === "/api/waitlist") {
+      return handleWaitlist(request, env);
     }
 
     // 1. Smart Polar.sh Checkout Redirects (`/v1/checkout/starter` -> $1, `/pro` -> $10, `/custom` -> Team Flex)
