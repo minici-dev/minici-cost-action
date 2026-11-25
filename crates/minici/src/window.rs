@@ -274,10 +274,13 @@ pub struct MeasuredJob {
 }
 
 impl WindowMetrics {
-    /// True when the headline cost is priced from these measured minutes: a full or sampled window with a length.
-    /// Partial windows keep the static estimate until they are re-synced.
+    /// True when the headline cost is priced from these measured minutes: a full or sampled window with a length,
+    /// and per-job minutes to price. Partial windows, and metrics cached before per-job minutes were stored, keep
+    /// the static estimate until they are re-synced.
     pub fn headline_is_measured(&self) -> bool {
-        matches!(self.window.mode.as_str(), "full" | "sampled") && self.window.days > 0
+        matches!(self.window.mode.as_str(), "full" | "sampled")
+            && self.window.days > 0
+            && (!self.jobs.is_empty() || self.minutes_by_runner.iter().all(|(_, m)| *m == 0))
     }
 
     /// Multiplier that turns in-window totals into a 30-day month.
@@ -813,11 +816,14 @@ mod tests {
         assert_eq!(cached.jobs, m.jobs);
         assert_eq!(cached.runs_with_billed, Some(1));
         // Metrics cached before the field existed: no count is shown, and no job rows.
-        let legacy = WindowMetrics::from_json_str(r#"{"repo":"o/r","runs":3,"minutes_by_runner":{"ubuntu-latest":2}}"#)
-            .expect("legacy metrics parse");
+        let legacy = WindowMetrics::from_json_str(
+            r#"{"repo":"o/r","window":{"mode":"full","days":1},"runs":3,"minutes_by_runner":{"ubuntu-latest":2}}"#,
+        )
+        .expect("legacy metrics parse");
         assert_eq!(legacy.runs_with_billed, None);
         assert_eq!(legacy.runs_label(), "3 runs");
         assert!(legacy.jobs.is_empty());
+        assert!(!legacy.headline_is_measured(), "no per-job minutes to price: keep the static estimate");
     }
 
     #[test]
