@@ -917,6 +917,27 @@ pub fn run_permissions_audit_with_vendor(
     explicit_token: Option<&str>,
     vendor_override: Option<&str>,
 ) -> PermissionsAuditReport {
+    run_permissions_audit_with_token_source(
+        repo_or_path,
+        billing_csv,
+        allow_network,
+        explicit_token,
+        vendor_override,
+        discover_provider_token_with_consent,
+    )
+}
+
+/// Same as [`run_permissions_audit_with_vendor`], but the ambient token lookup is injected
+/// (`discover(provider, allow_network, purpose)`) so callers and tests can control it
+/// without depending on the process environment.
+fn run_permissions_audit_with_token_source(
+    repo_or_path: &str,
+    billing_csv: Option<&Path>,
+    allow_network: bool,
+    explicit_token: Option<&str>,
+    vendor_override: Option<&str>,
+    discover: impl FnOnce(&str, bool, &str) -> Option<String>,
+) -> PermissionsAuditReport {
     let provider = vendor_override
         .and_then(normalize_vendor_override)
         .unwrap_or_else(|| infer_provider_from_input(repo_or_path));
@@ -925,13 +946,7 @@ pub fn run_permissions_audit_with_vendor(
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
-        .or_else(|| {
-            discover_provider_token_with_consent(
-                provider,
-                allow_network,
-                "least-privilege token audit",
-            )
-        });
+        .or_else(|| discover(provider, allow_network, "least-privilege token audit"));
     let token_present = token_opt.is_some();
     let has_csv = billing_csv.map(|p| p.exists()).unwrap_or(false);
     let has_cpu_ram_csv = csv_has_cpu_ram_columns(billing_csv);
@@ -1316,6 +1331,34 @@ pub fn run_permissions_audit_with_vendor(
 mod tests {
     use super::*;
 
+    /// Audit with no ambient provider token, so results never depend on the host's
+    /// `GH_TOKEN` / `GITLAB_TOKEN` / `CIRCLECI_TOKEN` / ... environment variables.
+    fn audit_without_ambient_token(
+        repo_or_path: &str,
+        billing_csv: Option<&Path>,
+        allow_network: bool,
+        explicit_token: Option<&str>,
+    ) -> PermissionsAuditReport {
+        audit_without_ambient_token_with_vendor(repo_or_path, billing_csv, allow_network, explicit_token, None)
+    }
+
+    fn audit_without_ambient_token_with_vendor(
+        repo_or_path: &str,
+        billing_csv: Option<&Path>,
+        allow_network: bool,
+        explicit_token: Option<&str>,
+        vendor_override: Option<&str>,
+    ) -> PermissionsAuditReport {
+        run_permissions_audit_with_token_source(
+            repo_or_path,
+            billing_csv,
+            allow_network,
+            explicit_token,
+            vendor_override,
+            |_, _, _| None,
+        )
+    }
+
     #[test]
     fn test_write_scope_detection_and_all_5_coverage_tiers() {
         let risky = classify_scopes_for_write_risk(&[
@@ -1333,13 +1376,13 @@ mod tests {
         assert!(clean.is_empty());
 
         // Tier 0: Offline static = 33/108 (30.6%)
-        let rep_t0 = run_permissions_audit("local/workspace", None, false, None);
+        let rep_t0 = audit_without_ambient_token("local/workspace", None, false, None);
         assert_eq!(rep_t0.attributes_unlocked, 33);
         assert!((rep_t0.coverage_pct - 30.6).abs() < 0.1);
         assert!(!rep_t0.source_code_access_required);
 
         // Tier 2: Fine-Grained Read PAT = 89/108 (82.4%)
-        let rep_t2 = run_permissions_audit(
+        let rep_t2 = audit_without_ambient_token(
             "owner/repo",
             None,
             false,
@@ -1355,7 +1398,7 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         let gh_csv = tmp.join("gh.csv");
         fs::write(&gh_csv, "date,product,sku,gross_amount,net_amount\n2026-11-01,actions,linux,1.0,1.0\n").unwrap();
-        let rep_t3 = run_permissions_audit(
+        let rep_t3 = audit_without_ambient_token(
             "owner/repo",
             Some(&gh_csv),
             false,
@@ -1366,7 +1409,7 @@ mod tests {
 
         let cci_csv = tmp.join("cci.csv");
         fs::write(&cci_csv, "PROJECT_NAME,MEDIAN_CPU_UTILIZATION_PCT,MAX_RAM_UTILIZATION_PCT,TOTAL_CREDITS\napp,30,50,100\n").unwrap();
-        let rep_cci = run_permissions_audit(
+        let rep_cci = audit_without_ambient_token(
             "https://circleci.com/gh/owner/repo",
             Some(&cci_csv),
             false,
@@ -1380,7 +1423,7 @@ mod tests {
         let wf_dir = tmp.join(".github").join("workflows");
         fs::create_dir_all(&wf_dir).unwrap();
         fs::write(wf_dir.join("ci.yml"), "steps:\n  - uses: minici-dev/minici-cost-action/telemetry-step@v1\n").unwrap();
-        let rep_t4 = run_permissions_audit(
+        let rep_t4 = audit_without_ambient_token(
             tmp.to_str().unwrap(),
             Some(&gh_csv),
             false,
@@ -1390,16 +1433,12 @@ mod tests {
         assert!((rep_t4.coverage_pct - 100.0).abs() < 0.1);
 
         // Vendor override must set provider without treating vendor_override as a token
-        let rep_gl = run_permissions_audit_with_vendor("owner/repo", None, false, None, Some("gitlab-ci"));
+        let rep_gl = audit_without_ambient_token_with_vendor("owner/repo", None, false, None, Some("gitlab-ci"));
         assert_eq!(rep_gl.provider, "gitlab");
-        if env::var("GITLAB_TOKEN").unwrap_or_default().trim().is_empty() {
-            assert!(!rep_gl.token_present);
-        }
-        let rep_bb = run_permissions_audit_with_vendor("owner/repo", None, false, None, Some("bitbucket-pipelines"));
+        assert!(!rep_gl.token_present);
+        let rep_bb = audit_without_ambient_token_with_vendor("owner/repo", None, false, None, Some("bitbucket-pipelines"));
         assert_eq!(rep_bb.provider, "bitbucket");
-        if env::var("BITBUCKET_TOKEN").unwrap_or_default().trim().is_empty() {
-            assert!(!rep_bb.token_present);
-        }
+        assert!(!rep_bb.token_present);
 
         let _ = fs::remove_dir_all(&tmp);
     }
