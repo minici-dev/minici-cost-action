@@ -17,10 +17,21 @@ const ED25519 = { name: "Ed25519" };
 
 export const SOURCE_URLS = {
   github: "https://docs.github.com/en/billing/reference/actions-runner-pricing",
-  aws: "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/CodeBuild/current/index.json"
+  aws: "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/CodeBuild/current/index.json",
+  gcp: "https://cloud.google.com/build/pricing",
+  azure: "https://azure.microsoft.com/en-us/pricing/details/devops/azure-devops-services/",
+  circleciResources: "https://circleci.com/product/features/resource-classes/",
+  circleciPricing: "https://circleci.com/pricing/",
+  gitlabMinutes: "https://docs.gitlab.com/ci/pipelines/compute_minutes/",
+  gitlabPricing: "https://about.gitlab.com/pricing/",
+  bitbucket: "https://www.atlassian.com/software/bitbucket/pricing",
+  blacksmith: "https://www.blacksmith.sh/pricing",
+  warpbuild: "https://www.warpbuild.com/pricing",
+  buildjet: "https://buildjet.com/for-github-actions/docs/about/pricing"
 };
 
 // Source SKU -> embedded catalog `sku_label` (what the CLI looks up). Unmapped SKUs are ignored.
+// Keys are the parser's sku strings: CircleCI `section/size`, GitLab `runner/size`.
 export const SKU_LABEL_MAP = {
   "github-actions": {
     actions_linux: "ubuntu-latest",
@@ -38,7 +49,33 @@ export const SKU_LABEL_MAP = {
     "Build-Min:Linux:g1.small": "BUILD_GENERAL1_SMALL",
     "Build-Min:Linux:g1.medium": "BUILD_GENERAL1_MEDIUM",
     "Build-Min:ARM:g1.small": "BUILD_ARM1_SMALL"
-  }
+  },
+  "gcp-cloud-build": {
+    "e2-standard-2": "cloudbuild-e2-standard-2"
+  },
+  // Parallel-job price ($/month) is not a per-minute rate: the row maps to the label but is never published.
+  "azure-pipelines": {
+    "parallel-job-month": "azure-pipelines-ms-hosted"
+  },
+  circleci: {
+    "(x86) Docker/Medium": "docker-medium",
+    "(x86) Docker/Large": "docker-large",
+    "(Arm) Docker/Medium": "circleci-arm-medium"
+  },
+  "gitlab-ci": {
+    "Linux x86-64/small": "saas-linux-small-amd64",
+    "Linux x86-64/medium": "saas-linux-medium-amd64",
+    "Linux x86-64/large": "saas-linux-large-amd64",
+    "macOS M1/medium": "saas-macos-medium-m1"
+  },
+  bitbucket: {
+    "1x": "bitbucket-1x",
+    "2x": "bitbucket-2x"
+  },
+  // Three microVM vendors share one embedded 2 vCPU x64 SKU; the first vendor in VENDOR_SOURCES that parses wins.
+  blacksmith: { "ubuntu-x64-2vcpu": "third-party-microvm-2vcpu" },
+  warpbuild: { "linux-x86-64-2vcpu": "third-party-microvm-2vcpu" },
+  buildjet: { "buildjet-2vcpu-ubuntu-2204": "third-party-microvm-2vcpu" }
 };
 
 // ---- Parsers ----
@@ -139,12 +176,196 @@ export function parseAwsPriceListJson(doc, fetchedAt, sourceUrl = SOURCE_URLS.aw
   return rows;
 }
 
-/** Rows -> `{ sku_label: usd_per_minute }` using SKU_LABEL_MAP. */
+// ---- Parsers for the other vendors (fixtures in docs/pricing-sources) ----
+
+// Pages are read as `| cell` lines (htmlToCellText output); each line is stripped of the leading `| `.
+const cellLines = (text) => text.split("\n").map((l) => l.trim().replace(/^\|\s*/, "").trim());
+const roundUsd = (n) => Math.round(n * 1e6) / 1e6;
+const minuteRow = (provider, sku, usd, sourceUrl, fetchedAt, extra = {}) => ({
+  provider,
+  sku,
+  unit: "minute",
+  usd: roundUsd(usd),
+  source_url: sourceUrl,
+  fetched_at: fetchedAt,
+  ...extra
+});
+// Every row a new parser returns must map to an embedded SKU; anything else is dropped before the gate.
+const keepMapped = (rows) => rows.filter((r) => SKU_LABEL_MAP[r.provider]?.[r.sku]);
+// First `$rate` line within `span` lines after `from` (`$0.004`, `$0.004 / min`).
+const findRate = (lines, from, span) => {
+  for (let j = from + 1; j <= Math.min(from + span, lines.length - 1); j++) {
+    const m = /^\$(\d+(?:\.\d+)?)(?:\s*\/\s*min)?$/.exec(lines[j]);
+    if (m) return Number(m[1]);
+  }
+  return null;
+};
+
+/** GCP Cloud Build pricing: the `e2-standard-2` row carries its per-minute price in the same table row. */
+export function parseGcpCloudBuildPricing(text, fetchedAt, sourceUrl = SOURCE_URLS.gcp) {
+  const lines = cellLines(text);
+  const i = lines.indexOf("e2-standard-2");
+  const rate = i < 0 ? null : findRate(lines, i, 8);
+  return rate == null ? [] : keepMapped([minuteRow("gcp-cloud-build", "e2-standard-2", rate, sourceUrl, fetchedAt)]);
+}
+
+/** Azure DevOps pricing: `$40 per extra Microsoft-hosted CI/CD parallel job` (USD per job per month, not per minute). */
+export function parseAzurePipelinesPricing(text, fetchedAt, sourceUrl = SOURCE_URLS.azure) {
+  const m = /\$(\d+(?:\.\d+)?) per extra Microsoft-hosted CI\/CD parallel job/.exec(text);
+  if (!m) return [];
+  return keepMapped([
+    { provider: "azure-pipelines", sku: "parallel-job-month", os: "Microsoft-hosted", unit: "parallel_job_month", usd: Number(m[1]), source_url: sourceUrl, fetched_at: fetchedAt }
+  ]);
+}
+
+/** CircleCI pricing: `$15 for every additional 25,000 credits` -> USD per credit (null when absent). */
+export function parseCircleciCreditUsd(text) {
+  const m = /\$(\d+(?:\.\d+)?) for every additional ([\d,]+) credits/.exec(text);
+  return m ? Number(m[1]) / Number(m[2].replace(/,/g, "")) : null;
+}
+
+const CIRCLE_SIZES = new Set(["Small", "Medium", "Medium+", "Large", "X-large", "2 X-large", "2 X-large+"]);
+
+/**
+ * CircleCI resource-classes page: a section header (`(x86) Docker`), then per size `N CPU` and `N credits/min`.
+ * USD/min = credits/min x USD per credit.
+ */
+export function parseCircleciResourceClasses(text, usdPerCredit, fetchedAt, sourceUrl = SOURCE_URLS.circleciResources) {
+  if (!Number.isFinite(usdPerCredit)) return [];
+  const rows = [];
+  let section = null;
+  let size = null;
+  let vcpu = null;
+  for (const line of cellLines(text)) {
+    if (/^(\(.+\)|Linux VM).*(Docker|VM)/.test(line)) {
+      section = line;
+      size = null;
+    } else if (CIRCLE_SIZES.has(line) && section) {
+      size = line;
+      vcpu = null;
+    } else if (/^\d+ CPU$/.test(line) && size) {
+      vcpu = Number(line.split(" ")[0]);
+    } else if (/^\d+(?:\.\d+)? credits\/min$/.test(line) && size) {
+      const credits = Number(line.split(" ")[0]);
+      rows.push(
+        minuteRow("circleci", `${section}/${size}`, credits * usdPerCredit, sourceUrl, fetchedAt, {
+          os: section,
+          arch: /\(Arm\)/.test(section) ? "arm64" : "x86_64",
+          vcpu,
+          credits_per_min: credits
+        })
+      );
+      size = null;
+    }
+  }
+  return keepMapped(rows);
+}
+
+/** GitLab compute-minutes page: `runner | size | cost factor` rows (minutes billed per job minute). */
+export function parseGitlabCostFactors(text) {
+  const lines = cellLines(text);
+  const factors = {};
+  for (let i = 2; i < lines.length; i++) {
+    if (/^\d+(?:\.\d+)?(?: \(Beta\))?$/.test(lines[i])) {
+      const runner = lines[i - 2].replace(/ \(default\)$/, "");
+      factors[`${runner}/${lines[i - 1]}`] = Number(lines[i].replace(/ \(Beta\)$/, ""));
+    }
+  }
+  return factors;
+}
+
+/** GitLab pricing page: `Compute Minutes` / `$10` / `per 1,000 minutes` -> USD per compute minute. */
+export function parseGitlabExtraMinutePrice(text) {
+  const lines = cellLines(text);
+  for (let i = 0; i + 2 < lines.length; i++) {
+    const usd = /^\$(\d+(?:\.\d+)?)$/.exec(lines[i + 1]);
+    const mins = /^per ([\d,]+) minutes/.exec(lines[i + 2]);
+    if (lines[i] === "Compute Minutes" && usd && mins) return Number(usd[1]) / Number(mins[1].replace(/,/g, ""));
+  }
+  return null;
+}
+
+/** GitLab: USD/min = cost factor x USD per compute minute (factor 1 = $0.010/min at $10 per 1,000 minutes). */
+export function parseGitlabComputeRows(minutesText, pricingText, fetchedAt, sourceUrl = SOURCE_URLS.gitlabMinutes) {
+  const perMinute = parseGitlabExtraMinutePrice(pricingText);
+  if (!perMinute) return [];
+  return keepMapped(
+    Object.entries(parseGitlabCostFactors(minutesText)).map(([sku, factor]) =>
+      minuteRow("gitlab-ci", sku, factor * perMinute, sourceUrl, fetchedAt)
+    )
+  );
+}
+
+/**
+ * Bitbucket pricing: `Get 1,000 more minutes ... for $10 a month` -> USD per build minute.
+ * A 2x runner bills 2 build minutes per minute (the page's own example), so 2x = 2 x the base rate.
+ */
+export function parseBitbucketBuildMinutes(text, fetchedAt, sourceUrl = SOURCE_URLS.bitbucket) {
+  const extra = /Get ([\d,]+) more minutes[^$]*\$(\d+(?:\.\d+)?) a month/.exec(text);
+  if (!extra || !/2×\s*runner/.test(text)) return [];
+  const perMinute = Number(extra[2]) / Number(extra[1].replace(/,/g, ""));
+  return keepMapped([
+    minuteRow("bitbucket", "1x", perMinute, sourceUrl, fetchedAt),
+    minuteRow("bitbucket", "2x", perMinute * 2, sourceUrl, fetchedAt)
+  ]);
+}
+
+/** Blacksmith pricing: the Ubuntu x64 card (2 vCPU default) -> `$rate` then `/min`. */
+export function parseBlacksmithPricing(text, fetchedAt, sourceUrl = SOURCE_URLS.blacksmith) {
+  const lines = cellLines(text);
+  const i = lines.indexOf("Ubuntu x64");
+  const rate = i < 0 ? null : findRate(lines, i, 3);
+  return rate == null ? [] : keepMapped([minuteRow("blacksmith", "ubuntu-x64-2vcpu", rate, sourceUrl, fetchedAt)]);
+}
+
+/** WarpBuild pricing: Linux (x86-64) table, `2vCPU, 8GB RAM` row -> `$rate`. */
+export function parseWarpbuildPricing(text, fetchedAt, sourceUrl = SOURCE_URLS.warpbuild) {
+  const lines = cellLines(text);
+  const section = lines.indexOf("Cloud Runners - Linux (x86-64)");
+  const i = section < 0 ? -1 : lines.indexOf("2vCPU, 8GB RAM", section);
+  const rate = i < 0 ? null : findRate(lines, i, 2);
+  return rate == null ? [] : keepMapped([minuteRow("warpbuild", "linux-x86-64-2vcpu", rate, sourceUrl, fetchedAt)]);
+}
+
+/** BuildJet pricing: the `buildjet-2vcpu-ubuntu-2204` runner tag -> `$rate / min`. */
+export function parseBuildjetPricing(text, fetchedAt, sourceUrl = SOURCE_URLS.buildjet) {
+  const lines = cellLines(text);
+  const i = lines.indexOf("buildjet-2vcpu-ubuntu-2204");
+  const rate = i < 0 ? null : findRate(lines, i, 2);
+  return rate == null ? [] : keepMapped([minuteRow("buildjet", "buildjet-2vcpu-ubuntu-2204", rate, sourceUrl, fetchedAt)]);
+}
+
+/**
+ * Every vendor the nightly job reads. `urls` are fetched in order and `parse` gets their texts in the same order.
+ * Live HTML is converted with htmlToCellText; saved fixtures are already in cell form (the conversion is idempotent).
+ */
+export const VENDOR_SOURCES = [
+  { id: "github-actions", urls: [SOURCE_URLS.github], parse: ([t], at) => keepMapped(parseGithubRunnerPricing(htmlToCellText(t), at)) },
+  { id: "aws-codebuild", urls: [SOURCE_URLS.aws], parse: ([t], at) => keepMapped(parseAwsPriceListJson(JSON.parse(t), at)) },
+  { id: "gcp-cloud-build", urls: [SOURCE_URLS.gcp], parse: ([t], at) => parseGcpCloudBuildPricing(htmlToCellText(t), at) },
+  { id: "azure-pipelines", urls: [SOURCE_URLS.azure], parse: ([t], at) => parseAzurePipelinesPricing(htmlToCellText(t), at) },
+  {
+    id: "circleci",
+    urls: [SOURCE_URLS.circleciResources, SOURCE_URLS.circleciPricing],
+    parse: ([r, p], at) => parseCircleciResourceClasses(htmlToCellText(r), parseCircleciCreditUsd(htmlToCellText(p)), at)
+  },
+  {
+    id: "gitlab-ci",
+    urls: [SOURCE_URLS.gitlabMinutes, SOURCE_URLS.gitlabPricing],
+    parse: ([m, p], at) => parseGitlabComputeRows(htmlToCellText(m), htmlToCellText(p), at)
+  },
+  { id: "bitbucket", urls: [SOURCE_URLS.bitbucket], parse: ([t], at) => parseBitbucketBuildMinutes(htmlToCellText(t), at) },
+  { id: "blacksmith", urls: [SOURCE_URLS.blacksmith], parse: ([t], at) => parseBlacksmithPricing(htmlToCellText(t), at) },
+  { id: "warpbuild", urls: [SOURCE_URLS.warpbuild], parse: ([t], at) => parseWarpbuildPricing(htmlToCellText(t), at) },
+  { id: "buildjet", urls: [SOURCE_URLS.buildjet], parse: ([t], at) => parseBuildjetPricing(htmlToCellText(t), at) }
+];
+
+/** Rows -> `{ sku_label: usd_per_minute }` using SKU_LABEL_MAP. Per-minute rows only; the first row wins a label. */
 export function toLabelRates(rows) {
   const rates = {};
   for (const row of rows) {
     const label = SKU_LABEL_MAP[row.provider]?.[row.sku];
-    if (label) rates[label] = row.usd;
+    if (label && row.unit === "minute" && !(label in rates)) rates[label] = row.usd;
   }
   return rates;
 }
@@ -233,31 +454,38 @@ async function readPreviousRates(env) {
 }
 
 /** Runs the nightly CI-vendor catalog job. `fetchImpl` is injectable for tests. */
-export async function runPriceCron(env, { fetchImpl = fetch, now = () => new Date() } = {}) {
+export async function runPriceCron(env, { fetchImpl = fetch, now = () => new Date(), vendors = VENDOR_SOURCES } = {}) {
   const fetchedAt = now().toISOString();
   const rows = [];
-  const sourceErrors = [];
+  const failures = [];
 
-  // A source that answers but parses to zero rows is a failure too: its SKUs then stay held.
-  const collect = (source, parsed) => {
-    if (parsed.length === 0) throw new Error("parse_empty");
-    rows.push(...parsed);
-  };
-  try {
-    collect("github", parseGithubRunnerPricing(htmlToCellText(await fetchText(fetchImpl, SOURCE_URLS.github)), fetchedAt));
-  } catch (err) {
-    sourceErrors.push({ source: "github", error: String(err.message || err) });
-  }
-  try {
-    const doc = JSON.parse(await fetchText(fetchImpl, SOURCE_URLS.aws));
-    collect("aws", parseAwsPriceListJson(doc, fetchedAt));
-  } catch (err) {
-    sourceErrors.push({ source: "aws", error: String(err.message || err) });
+  // A vendor whose page cannot be fetched, or parses to zero rows (or throws), publishes nothing new:
+  // its labels keep the previous rate and it is recorded as fetch_failed / parse_failed.
+  for (const vendor of vendors) {
+    let texts;
+    try {
+      texts = await Promise.all(vendor.urls.map((url) => fetchText(fetchImpl, url)));
+    } catch (err) {
+      failures.push({ vendor: vendor.id, reason: "fetch_failed", error: String(err.message || err) });
+      continue;
+    }
+    let parsed = [];
+    try {
+      parsed = vendor.parse(texts, fetchedAt);
+    } catch {
+      parsed = [];
+    }
+    if (parsed.length === 0) failures.push({ vendor: vendor.id, reason: "parse_failed" });
+    else rows.push(...parsed);
   }
 
   const previous = await readPreviousRates(env);
-  const { publish, review } = sanityGate(previous, toLabelRates(rows));
-  for (const r of sourceErrors) review.push({ label: `source:${r.source}`, previous_usd: null, next_usd: null, reason: "fetch_failed" });
+  const failedLabels = new Set(failures.flatMap((f) => Object.values(SKU_LABEL_MAP[f.vendor] || {})));
+  const gate = sanityGate(previous, toLabelRates(rows));
+  const publish = gate.publish;
+  // A failed vendor's labels are reported once as a source failure, not as "disappeared" SKUs.
+  const review = gate.review.filter((r) => !failedLabels.has(r.label));
+  for (const f of failures) review.push({ label: `source:${f.vendor}`, previous_usd: null, next_usd: null, reason: f.reason });
 
   const ratesJson = JSON.stringify(publish, Object.keys(publish).sort());
   const catalogVersion = `${fetchedAt.slice(0, 10).replace(/-/g, ".")}-${(await sha256Hex(ratesJson)).slice(0, 8)}`;
@@ -269,7 +497,7 @@ export async function runPriceCron(env, { fetchImpl = fetch, now = () => new Dat
     const stmts = [];
     for (const row of rows) {
       const label = SKU_LABEL_MAP[row.provider]?.[row.sku];
-      if (!label) continue;
+      if (!label || row.unit !== "minute") continue;
       const status = review.some((r) => r.label === label) ? "pending" : "published";
       stmts.push(
         env.MINICI_D1.prepare(
@@ -288,7 +516,7 @@ export async function runPriceCron(env, { fetchImpl = fetch, now = () => new Dat
   }
 
   for (const r of review) console.warn(`[price-cron] review ${r.reason}: ${r.label} prev=${r.previous_usd} next=${r.next_usd}`);
-  return { catalog_version: catalogVersion, published: Object.keys(publish).length, review, source_errors: sourceErrors.map((e) => e.source) };
+  return { catalog_version: catalogVersion, published: Object.keys(publish).length, review, source_errors: failures.map((f) => f.vendor) };
 }
 
 // ---- HTTP routes ----
