@@ -126,7 +126,7 @@ docker_driver() { # <out-dir>: host side; writes bin/, fixture/, cells/, summary
   sh "$HERE/os-smoke.sh" fixture "$OUT/fixture" || return 2
   for arch in amd64 arm64; do
     mkdir -p "$OUT/bin/$arch"
-    docker run --rm --platform "linux/$arch" -v "$ROOT:/src:ro" -v "$OUT/bin/$arch:/out" rust:1-alpine \
+    docker run --rm --platform "linux/$arch" -v "$ROOT:/src:ro" -v "$(pwd)/$OUT/bin/$arch:/out" rust:1-alpine \
       sh -c 'cd /src && CARGO_TARGET_DIR=/tmp/target cargo build --locked --release --manifest-path crates/minici/Cargo.toml && cp /tmp/target/release/minici /out/minici' \
       > "$OUT/bin/$arch.build.log" 2>&1 || echo "os-smoke: static build failed for $arch (see $OUT/bin/$arch.build.log)" >&2
   done
@@ -138,7 +138,7 @@ docker_driver() { # <out-dir>: host side; writes bin/, fixture/, cells/, summary
       cell="$OUT/cells/$(echo "$img" | tr ':/' '--')-$arch"
       mkdir -p "$cell"
       docker run --rm --platform "linux/$arch" -e MINICI_VERSION -e "MINICI_SKIP_INSTALL=$skip" \
-        -v "$OUT/bin/$arch/minici:/bin-under-test/minici:ro" -v "$HERE:/smoke:ro" -v "$OUT/fixture:/fixture-src:ro" \
+        -v "$(pwd)/$OUT/bin/$arch/minici:/bin-under-test/minici:ro" -v "$HERE:/smoke:ro" -v "$OUT/fixture:/fixture-src:ro" \
         -v "$cell:/out" "$img" sh /smoke/os-smoke.sh cell /bin-under-test/minici /out /fixture-src > "$cell/docker.log" 2>&1
       rc=$?
       printf '%s\t%s\t%s\t%s\n' "$img" "$arch" "$rc" "$(cat "$cell/result" 2>/dev/null || echo no-result)" >> "$OUT/summary.tsv"
