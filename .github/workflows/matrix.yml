@@ -18,7 +18,7 @@ jobs:
       matrix:
         # macos-14 removed: GitHub rejects its config ('macos-14-arm64-us-default' is not supported); macos-15 jobs can be cancelled
         # while queued ("not acquired by Runner ... after multiple attempts"), which is capacity, not a hang.
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm, ubuntu-24.04-arm, macos-15-intel, macos-15, windows-2022, windows-2025, windows-11-arm]
+        os: [ubuntu-20.04, ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm, ubuntu-24.04-arm, macos-14, macos-15-intel, macos-15, windows-2022, windows-2025, windows-11-arm]
     defaults:
       run:
         shell: bash
