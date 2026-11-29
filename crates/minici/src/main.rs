@@ -2337,11 +2337,12 @@ fn print_subcommand_help(sub: &str) {
         ),
         "accelerate" => println!(
             "Usage: minici accelerate [OPTIONS]\n\n\
-             Swap CI steps to Rust toolchains (uv, ruff, biome, nextest) and, with --apply, optionally convert CI scripts to Rust binaries.\n\
+             Swap CI steps to Rust toolchains (uv, ruff, nextest). biome and CI-script rewrites are suggestion-only.\n\
              Rule IDs: MINICI-RUST-012 (toolchains), MINICI-RUST-EVERYWHERE-013 (script converter).\n\n\
              OPTIONS:\n\
                --path, --repo <DIR_OR_FILE>   Repository directory or workflow YAML [default: .]\n\
-               --apply, --write               Write verified YAML patches + .minici/rust-everywhere/<tool>/ crates to disk\n\
+               --apply, --write               Write verified EXACT YAML patches to disk (NEAR needs --allow-near; NOT_EQUIVALENT is never written)\n\
+               --allow-near                   With --apply, also write NEAR edits (pip->uv, flake8/black->ruff, cargo test->nextest)\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
                --format <table|markdown|json> Output format [default: table]"
         ),
