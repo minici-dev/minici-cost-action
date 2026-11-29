@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.0
+
+- Pure Rust CLI with one binary and no third-party crates; static release builds for Linux, macOS, Windows and Windows ARM64.
+- Cost estimates separate measured numbers (billed minutes from GitHub Actions telemetry) from modelled ones, show their assumptions, and label partial windows.
+- Time window on every report: `--window`, `--date`, `--live`.
+- Assumptions registry: every hardcoded value is listed and overridable.
+- Telemetry for GitHub Actions, GitLab CI, CircleCI, Bitbucket and Azure Pipelines, with per-provider accuracy harnesses.
+- Commands: `breakdown`, `diff`, `comment`, `permissions`, `sync`, `migrate`, `accelerate`, `ask` (any OpenAI-compatible URL, including Ollama), `cloud-price`, `apply`.
+- MCP server (tools with window and assumptions), Claude Code plugin and skill.
+- GitHub App and Slack app: multi-tenant install, with local verification.
+- Known open before release: finishing the Bitbucket and Azure accuracy table (T28, T49), the 18-repo accuracy run (T11), and the OS/arch matrix beyond the current CI targets (T29).
+
 ## 0.9.3
 
 - Linux release binaries are now static musl builds (`minici-linux-x86_64`, `minici-linux-aarch64`). They have no glibc floor, so they run on Alpine, Ubuntu 20.04 and Amazon Linux 2023. The v0.9.2 aarch64 asset needed GLIBC_2.39, and x86_64 failed on glibc 2.31.
