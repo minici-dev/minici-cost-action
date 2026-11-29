@@ -121,8 +121,8 @@ prereqs() {
 }
 
 docker_driver() { # <out-dir>: host side; writes bin/, fixture/, cells/, summary.tsv
+  mkdir -p "$1" || return 2
   OUT=$(cd "$1" && pwd); ROOT=$(cd "$HERE/.." && pwd)
-  mkdir -p "$OUT" || return 2
   sh "$HERE/os-smoke.sh" fixture "$OUT/fixture" || return 2
   for arch in amd64 arm64; do
     mkdir -p "$OUT/bin/$arch"
@@ -134,9 +134,14 @@ docker_driver() { # <out-dir>: host side; writes bin/, fixture/, cells/, summary
   for img in $IMAGES; do
     for arch in amd64 arm64; do
       skip=0
-      case "$img" in busybox*) skip=1 ;; esac
       cell="$OUT/cells/$(echo "$img" | tr ':/' '--')-$arch"
       mkdir -p "$cell"
+      case "$img" in busybox*) skip=1 ;; esac
+      # Official archlinux image has no arm64 manifest, so there is no cell to run.
+      if [ "$img" = archlinux ] && [ "$arch" = arm64 ]; then
+        printf '%s\t%s\tNA\tno-official-arm64-image\n' "$img" "$arch" >> "$OUT/summary.tsv"
+        continue
+      fi
       docker run --rm --platform "linux/$arch" -e MINICI_VERSION -e "MINICI_SKIP_INSTALL=$skip" \
         -v "$OUT/bin/$arch/minici:/bin-under-test/minici:ro" -v "$HERE:/smoke:ro" -v "$OUT/fixture:/fixture-src:ro" \
         -v "$cell:/out" "$img" sh /smoke/os-smoke.sh cell /bin-under-test/minici /out /fixture-src > "$cell/docker.log" 2>&1

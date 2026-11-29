@@ -16,8 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-14 removed: GitHub rejects its config ('macos-14-arm64-us-default' is not supported); macos-15 jobs can be cancelled
-        # while queued ("not acquired by Runner ... after multiple attempts"), which is capacity, not a hang.
+        # macos-14: GitHub rejected its config in run 45425671975 ('macos-14-arm64-us-default' not supported); kept per ticket, expect failure.
+        # macos-15 jobs can be cancelled while queued ("not acquired by Runner ... after multiple attempts"): capacity, not a hang.
         os: [ubuntu-20.04, ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm, ubuntu-24.04-arm, macos-14, macos-15-intel, macos-15, windows-2022, windows-2025, windows-11-arm]
     defaults:
       run:
@@ -38,7 +38,9 @@ jobs:
         env:
           MINICI_INSTALL_DIR: ${{ runner.temp }}/minici-bin
         run: |
-          bash scripts/install.sh
+          bash scripts/install.sh | tee "$RUNNER_TEMP/install.log"
+          # Source fallback would pass via cargo and hide a broken release asset.
+          ! grep -q 'source' "$RUNNER_TEMP/install.log"
           "$MINICI_INSTALL_DIR/minici" --version
       - name: Installer (Windows)
         if: runner.os == 'Windows'
@@ -54,6 +56,7 @@ jobs:
       needs: matrix
       steps:
         - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        - uses: docker/setup-qemu-action@v3
         - name: Docker Smoke
           run: bash scripts/os-smoke.sh docker ${{ runner.temp }}/docker-smoke
         - name: Upload Docker Results
