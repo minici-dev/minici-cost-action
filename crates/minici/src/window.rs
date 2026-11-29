@@ -257,10 +257,10 @@ pub struct WindowMetrics {
 }
 
 impl WindowMetrics {
-    /// True when the headline cost is priced from these measured minutes: a full or sampled window with a length.
-    /// Partial windows keep the static estimate until they are re-synced.
+    /// True when the headline cost is priced from these measured minutes: any window with a known length.
+    /// Partial windows count too; their billed minutes are real and the caption carries the partial reason.
     pub fn headline_is_measured(&self) -> bool {
-        matches!(self.window.mode.as_str(), "full" | "sampled") && self.window.days > 0
+        self.window.days > 0
     }
 
     /// Multiplier that turns in-window totals into a 30-day month.
