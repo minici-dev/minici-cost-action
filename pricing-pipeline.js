@@ -18,8 +18,15 @@ const ED25519 = { name: "Ed25519" };
 export const SOURCE_URLS = {
   github: "https://docs.github.com/en/billing/reference/actions-runner-pricing",
   aws: "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/CodeBuild/current/index.json",
-  gcp: "https://cloud.google.com/build/pricing"
+  gcp: "https://cloud.google.com/build/pricing",
+  circleci: "https://circleci.com/product/features/resource-classes/"
 };
+
+// $15 per 25,000-credit pack (docs/pricing-sources/circleci-pricing.txt). Fixed here, not parsed.
+// shortcut: credit price is a constant, re-check when CircleCI changes the credit pack price.
+export const CIRCLECI_USD_PER_CREDIT = 15 / 25000;
+// Resource-class sections with embedded labels. GPU, Windows, macOS and VM sections are not mapped.
+const CIRCLECI_SECTIONS = { "(x86) Docker": "docker", "(x86) Docker (Gen 2)": "docker-gen2", "(Arm) Docker": "arm" };
 
 // Source SKU -> embedded catalog `sku_label` (what the CLI looks up). Unmapped SKUs are ignored.
 export const SKU_LABEL_MAP = {
@@ -38,10 +45,42 @@ export const SKU_LABEL_MAP = {
   "aws-codebuild": {
     "Build-Min:Linux:g1.small": "BUILD_GENERAL1_SMALL",
     "Build-Min:Linux:g1.medium": "BUILD_GENERAL1_MEDIUM",
-    "Build-Min:ARM:g1.small": "BUILD_ARM1_SMALL"
+    "Build-Min:Linux:g1.large": "BUILD_GENERAL1_LARGE",
+    "Build-Min:Linux:g1.xlarge": "BUILD_GENERAL1_XLARGE",
+    "Build-Min:Linux:g1.2xlarge": "BUILD_GENERAL1_2XLARGE",
+    "Build-Min:ARM:g1.small": "BUILD_ARM1_SMALL",
+    "Build-Min:ARM:g1.medium": "BUILD_ARM1_MEDIUM",
+    "Build-Min:ARM:g1.large": "BUILD_ARM1_LARGE",
+    "Build-Min:ARM:g1.xlarge": "BUILD_ARM1_XLARGE",
+    "Build-Min:ARM:g1.2xlarge": "BUILD_ARM1_2XLARGE",
+    "Build-Min:LinuxGPU:g1.small": "LINUX_GPU_SMALL",
+    "Build-Min:LinuxGPU:g1.large": "LINUX_GPU_LARGE",
+    "Build-Min:Windows:g1.medium": "WINDOWS_MEDIUM",
+    "Build-Min:Windows:g1.large": "WINDOWS_LARGE",
+    "Build-Min:Windows:g1.xlarge": "WINDOWS_XLARGE"
   },
   "gcp-cloud-build": {
     "e2-standard-2": "cloudbuild-e2-standard-2"
+  },
+  circleci: {
+    "docker/Small": "docker-small",
+    "docker/Medium": "docker-medium",
+    "docker/Medium+": "docker-medium+",
+    "docker/Large": "docker-large",
+    "docker/X-large": "docker-xlarge",
+    "docker/2 X-large": "docker-2xlarge",
+    "docker/2 X-large+": "docker-2xlarge+",
+    "docker-gen2/Small": "docker-small.gen2",
+    "docker-gen2/Medium": "docker-medium.gen2",
+    "docker-gen2/Medium+": "docker-medium+.gen2",
+    "docker-gen2/Large": "docker-large.gen2",
+    "docker-gen2/X-large": "docker-xlarge.gen2",
+    "docker-gen2/2 X-large": "docker-2xlarge.gen2",
+    "docker-gen2/2 X-large+": "docker-2xlarge+.gen2",
+    "arm/Medium": "arm.medium",
+    "arm/Large": "arm.large",
+    "arm/X-large": "arm.xlarge",
+    "arm/2 X-large": "arm.2xlarge"
   }
 };
 
@@ -143,7 +182,6 @@ export function parseAwsPriceListJson(doc, fetchedAt, sourceUrl = SOURCE_URLS.aw
   return rows;
 }
 
-/** Rows -> `{ sku_label: usd_per_minute }` using SKU_LABEL_MAP. */
 /** GCP Cloud Build pricing page: `machine | vCPU | RAM GB | $X / 1 minute` cells, one per line. */
 export function parseGcpCloudBuildPricing(text, fetchedAt, sourceUrl = SOURCE_URLS.gcp) {
   // Accepts saved-page lines and htmlToCellText output (leading "|" and blank separator lines).
@@ -166,6 +204,36 @@ export function parseGcpCloudBuildPricing(text, fetchedAt, sourceUrl = SOURCE_UR
   return rows;
 }
 
+/**
+ * CircleCI resource-classes page: a section header line, then per class `size`, `N CPU`, `M GB RAM`,
+ * `X credits/min`. Rows are kept only for the sections in CIRCLECI_SECTIONS.
+ */
+export function parseCircleciResourceClasses(text, fetchedAt, sourceUrl = SOURCE_URLS.circleci) {
+  // Accepts saved-page lines and htmlToCellText output (leading "|" cells).
+  const lines = text.split("\n").map((l) => l.trim().replace(/^(\|\s*)+/, "").trim()).filter((l) => l.length > 0);
+  const rows = [];
+  let section = null;
+  for (let i = 0; i + 3 < lines.length; i++) {
+    if (lines[i] === "CPU") section = CIRCLECI_SECTIONS[lines[i - 1]] ?? null;
+    const credits = /^([\d,]+) credits\/min$/.exec(lines[i + 3]);
+    if (!section || !/^\d+ CPU$/.test(lines[i + 1]) || !/^[\d.]+ GB RAM$/.test(lines[i + 2]) || !credits) continue;
+    rows.push({
+      provider: "circleci",
+      sku: `${section}/${lines[i]}`,
+      os: "linux",
+      arch: section === "arm" ? "arm64" : "x86_64",
+      vcpu: Number(lines[i + 1].split(" ")[0]),
+      ram_gb: parseFloat(lines[i + 2]),
+      unit: "minute",
+      usd: Number((Number(credits[1].replace(/,/g, "")) * CIRCLECI_USD_PER_CREDIT).toFixed(6)),
+      source_url: sourceUrl,
+      fetched_at: fetchedAt
+    });
+  }
+  return rows;
+}
+
+/** Rows -> `{ sku_label: usd_per_minute }` using SKU_LABEL_MAP. */
 export function toLabelRates(rows) {
   const rates = {};
   for (const row of rows) {
@@ -284,6 +352,11 @@ export async function runPriceCron(env, { fetchImpl = fetch, now = () => new Dat
     collect("gcp", parseGcpCloudBuildPricing(htmlToCellText(await fetchText(fetchImpl, SOURCE_URLS.gcp)), fetchedAt));
   } catch (err) {
     sourceErrors.push({ source: "gcp", error: String(err.message || err) });
+  }
+  try {
+    collect("circleci", parseCircleciResourceClasses(htmlToCellText(await fetchText(fetchImpl, SOURCE_URLS.circleci)), fetchedAt));
+  } catch (err) {
+    sourceErrors.push({ source: "circleci", error: String(err.message || err) });
   }
 
   const previous = await readPreviousRates(env);

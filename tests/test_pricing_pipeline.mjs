@@ -83,21 +83,28 @@ const cellsToHtml = (text) =>
     .map((l) => (l.trim().startsWith("|") ? `<tr><td>${l.trim().slice(1).trim()}</td></tr>` : ""))
     .join("")}</table></body></html>`;
 
-// The GCP page is not a table-only page, so every saved line becomes a cell.
-const gcpHtml = () =>
-  `<html><body>${readFixture("docs/pricing-sources/gcp-cloud-build-pricing.txt")
+// Pages that are not table-only: every saved line becomes a cell.
+const linesHtml = (rel) =>
+  `<html><body>${readFixture(rel)
     .split("\n")
     .filter((l) => l.trim())
     .map((l) => `<tr><td>${l.replace(/^\s*\|\s*/, "").trim()}</td></tr>`)
     .join("")}</body></html>`;
 
-function fakeFetch({ github = cellsToHtml(readFixture("docs/pricing-sources/github-actions-runner-pricing.txt")), githubStatus = 200, aws = awsDoc(0.005, 0.0034), gcp = gcpHtml() } = {}) {
+function fakeFetch({
+  github = cellsToHtml(readFixture("docs/pricing-sources/github-actions-runner-pricing.txt")),
+  githubStatus = 200,
+  aws = awsDoc(0.005, 0.0034),
+  gcp = linesHtml("docs/pricing-sources/gcp-cloud-build-pricing.txt"),
+  circleci = linesHtml("docs/pricing-sources/circleci-resource-classes.txt")
+} = {}) {
   return async (url) => {
     if (url === P.SOURCE_URLS.github) {
       return new Response(githubStatus === 200 ? github : "", { status: githubStatus });
     }
     if (url === P.SOURCE_URLS.aws) return new Response(JSON.stringify(aws), { status: 200 });
     if (url === P.SOURCE_URLS.gcp) return new Response(gcp, { status: 200 });
+    if (url === P.SOURCE_URLS.circleci) return new Response(circleci, { status: 200 });
     throw new Error(`unexpected url ${url}`);
   };
 }
@@ -130,11 +137,15 @@ await test("html -> cell text feeds the github parser (tags, entities, scripts d
 
 await test("aws table parser reads the saved CodeBuild price list", () => {
   const rows = P.parseAwsCodeBuildTable(readFixture("docs/pricing-sources/aws-codebuild-price-list-us-east-1.txt"), FETCHED);
-  assert.ok(rows.length >= 3, `expected >=3 build rows, got ${rows.length}`);
+  assert.equal(rows.length, 16, "every Build-Min row; Build-Sec Lambda rows are per second and skipped");
   const arm = rows.find((r) => r.sku === "Build-Min:ARM:g1.small");
   assert.equal(arm.arch, "arm64");
   assert.equal(arm.usd, 0.0034);
-  assert.equal(P.toLabelRates(rows).BUILD_ARM1_SMALL, 0.0034);
+  const byLabel = P.toLabelRates(rows);
+  assert.equal(byLabel.BUILD_ARM1_SMALL, 0.0034);
+  assert.equal(byLabel.BUILD_GENERAL1_XLARGE, 0.0798);
+  assert.equal(byLabel.WINDOWS_XLARGE, 0.16);
+  assert.equal(Object.keys(byLabel).length, 15, "15 mapped CodeBuild labels");
 });
 
 await test("aws price list JSON parser keeps only Build-Min usage types", () => {
@@ -144,6 +155,27 @@ await test("aws price list JSON parser keeps only Build-Min usage types", () => 
     [["Build-Min:ARM:g1.small", 0.0034], ["Build-Min:Linux:g1.small", 0.005]]
   );
   assert.deepEqual(P.toLabelRates(rows), { BUILD_GENERAL1_SMALL: 0.005, BUILD_ARM1_SMALL: 0.0034 });
+});
+
+await test("circleci parser reads the saved resource-class page: 18 mapped classes, GPU/VM/macOS excluded", () => {
+  const saved = readFixture("docs/pricing-sources/circleci-resource-classes.txt");
+  const rows = P.parseCircleciResourceClasses(saved, FETCHED);
+  assert.equal(rows.length, 18);
+  const byLabel = P.toLabelRates(rows);
+  assert.equal(byLabel["docker-small"], 0.003);
+  assert.equal(byLabel["docker-small.gen2"], 0.0036);
+  assert.equal(byLabel["docker-2xlarge+.gen2"], 0.072);
+  assert.equal(byLabel["arm.medium"], 0.0078);
+  assert.equal(byLabel["arm.2xlarge"], 0.0624);
+  assert.equal(Object.keys(byLabel).length, 18);
+  const piped = P.parseCircleciResourceClasses(saved.split("\n").map((l) => `| ${l}`).join("\n"), FETCHED);
+  assert.deepEqual(piped, rows);
+});
+
+await test("every mapped label exists in the embedded Rust catalog", () => {
+  const catalog = readFixture("crates/minici/src/catalog.rs");
+  const labels = Object.values(P.SKU_LABEL_MAP).flatMap((m) => Object.values(m));
+  assert.deepEqual(labels.filter((l) => !catalog.includes(`"${l}"`)), []);
 });
 
 // ---- Sanity gate ----
@@ -206,6 +238,7 @@ await test("cron publishes a signed catalog on first run and writes D1 rows", as
   const payload = JSON.parse(payloadText);
   assert.equal(payload.rates["ubuntu-latest"], 0.006);
   assert.equal(payload.rates.BUILD_ARM1_SMALL, 0.0034);
+  assert.equal(payload.rates["docker-small"], 0.003);
   assert.equal(summary.review.length, 0);
   assert.match(envelope.catalog_version, /^2026\.11\.25-[0-9a-f]{8}$/);
   assert.equal(env.d1Log.ci_skus.length > 0, true);
