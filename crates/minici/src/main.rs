@@ -2239,7 +2239,7 @@ fn print_subcommand_help(sub: &str) {
                --with-fixer                   Delegate 5-Pillar SHA-pinning pass to minici-yaml-fixer\n\
                --apply, --write               Write verified comment-preserving patches to disk\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]"
         ),
         "accelerate" => println!(
             "Usage: minici accelerate [OPTIONS]\n\n\
@@ -2249,7 +2249,7 @@ fn print_subcommand_help(sub: &str) {
                --apply, --write               Write verified YAML patches + .minici/rust-everywhere/<tool>/ crates to disk\n\
                --out-file <FILE>              Write the verified YAML patch to FILE instead of editing in place\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]"
         ),
         "migrate" => println!(
             "Usage: minici migrate [OPTIONS]\n\n\
@@ -2259,7 +2259,7 @@ fn print_subcommand_help(sub: &str) {
                --to, --target <TARGET>        github-arm64, ubuntu-slim, self-hosted, aws-spot, gitlab-ci, circleci, etc.\n\
                --apply, --write               Write verified runner migrations to disk\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]"
         ),
         "catalog" => println!(
             "Usage: minici catalog [list|sync|set|reset] [OPTIONS]\n\n\
@@ -2300,7 +2300,7 @@ fn print_subcommand_help(sub: &str) {
              OPTIONS:\n\
                --path, --repo <PATH_OR_URL>   Repository directory or GitHub slug [default: .]\n\
                --compare-to <REF_OR_PATH>     Optional base Git ref for PR diff questions\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]"
         ),
         "self-update" | "upgrade" => println!(
             "Usage: minici self-update [--install-dir <DIR>] [--quiet]\n\n\
@@ -3585,7 +3585,7 @@ fn main() {
                 i += 1;
             }
             if !matches!(format.as_str(), "table" | "markdown" | "md" | "json") {
-                usage_error(sub, &format!("unknown --format '{}' (use table, markdown, or json)", format));
+                usage_error(sub, &format!("unknown --format '{}' (use table, markdown, md, or json)", format));
             }
             if !path.exists() {
                 usage_error(sub, &format!("path '{}' does not exist", path.display()));
