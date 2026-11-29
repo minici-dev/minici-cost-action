@@ -60,6 +60,32 @@ jobs:
         - name: Docker Smoke
           run: bash scripts/os-smoke.sh docker ${{ runner.temp }}/docker-smoke
         - name: Upload Docker Results
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-smoke-results
+          path: ${{ runner.temp }}/docker-smoke/**
+      - name: Generate COMPAT_MATRIX.md
+        run: |
+          set -e
+          mkdir -p docs
+          echo -e "# Compatibility Matrix\n\n| Target | Arch | Install Method | Commands Pass/Fail | Notes |
+|--------|------|----------------|-------------------|-------|" > docs/COMPAT_MATRIX.md
+          for img in $(cat ${{ runner.temp }}/docker-smoke/summary.tsv | tail -n +2 | awk '{print $1}' | sort -u); do
+            for arch in amd64 arm64; do
+              cell_line=$(grep -F "$img" ${{ runner.temp }}/docker-smoke/summary.tsv | grep -F "$arch" | head -n1)
+              rc=$(echo "$cell_line" | awk '{print $3}')
+              result=$(echo "$cell_line" | awk '{print $4}')
+              result_file=$(find ${{ runner.temp }}/docker-smoke/cells -name result -path "*${img//:/_}*${arch}*" 2>/dev/null | head -n1)
+              if [ -n "$result_file" ]; then
+                cmdinfo=$(grep -E '^cmds=' "$result_file" | cut -d= -f2)
+                install_method=$(grep -E '^install=' "$result_file" | cut -d= -f2)
+              else
+                cmdinfo="N/A"
+                install_method="N/A"
+              fi
+              echo "| $img | $arch | $install_method | $cmdinfo | $result |" >> docs/COMPAT_MATRIX.md
+            done
+          done
           uses: actions/upload-artifact@v4
           with:
             name: docker-smoke-results
