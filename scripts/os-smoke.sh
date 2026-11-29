@@ -9,6 +9,8 @@
 #       In-container driver: prerequisites, installer (unless MINICI_SKIP_INSTALL=1), cmds.
 #   sh scripts/os-smoke.sh docker <out-dir>
 #       Host driver: static musl binaries (amd64, arm64), then every image x arch cell.
+#   sh scripts/os-smoke.sh report <out-dir>
+#       Markdown table (docs/COMPAT_MATRIX.md) from a docker run's summary.tsv and cells.
 # POSIX sh only: runs under busybox ash, dash, bash, and the GitHub Windows bash.
 # Provider tokens are unset for every run so results are offline and deterministic.
 
@@ -95,11 +97,13 @@ cell() { # <minici> <out-dir> [fixture-src]: runs inside a container
     MINICI_INSTALL_DIR=/opt/minici/bin MINICI_VERSION="${MINICI_VERSION:-latest}" bash /smoke/install.sh > "$OUT/install.log" 2>&1
     irc=$?
     inst=FAIL
-    if [ "$irc" -eq 0 ] && /opt/minici/bin/minici --version > "$OUT/installed-version.log" 2>&1; then inst=PASS; fi
+    # A source-build fallback (no release asset for this libc/arch) also exits 0; it is not a pass.
+    if [ "$irc" -eq 0 ] && ! grep -q 'from source' "$OUT/install.log" && /opt/minici/bin/minici --version > "$OUT/installed-version.log" 2>&1; then inst=PASS; fi
   fi
   run_cmds "$BIN" "$OUT/cmds.tsv" "$SRC"
   echo "arch=$(uname -m) installer=$inst rc=$irc cmds=$((TOTALN - FAILN))/$TOTALN" > "$OUT/result"
   cat "$OUT/result"
+  [ "$inst" != FAIL ] && [ "$FAILN" -eq 0 ]
 }
 
 prereqs() {
@@ -131,6 +135,7 @@ docker_driver() { # <out-dir>: host side; writes bin/, fixture/, cells/, summary
       > "$OUT/bin/$arch.build.log" 2>&1 || echo "os-smoke: static build failed for $arch (see $OUT/bin/$arch.build.log)" >&2
   done
   printf 'image\tarch\tdocker_rc\tresult\n' > "$OUT/summary.tsv"
+  BAD=0
   for img in $IMAGES; do
     for arch in amd64 arm64; do
       skip=0
@@ -148,7 +153,36 @@ docker_driver() { # <out-dir>: host side; writes bin/, fixture/, cells/, summary
       rc=$?
       printf '%s\t%s\t%s\t%s\n' "$img" "$arch" "$rc" "$(cat "$cell/result" 2>/dev/null || echo no-result)" >> "$OUT/summary.tsv"
       echo "done $img $arch rc=$rc" >&2
+      [ "$rc" -eq 0 ] || BAD=1
     done
+  done
+  [ "$BAD" -eq 0 ]
+}
+
+report() { # <out-dir>: Markdown rows from summary.tsv and each cell's cmds.tsv
+  OUT=$1
+  echo '# Compatibility Matrix'
+  echo
+  echo '| Target | Arch | Install method | Commands (name:P/F) | Notes |'
+  echo '|---|---|---|---|---|'
+  tail -n +2 "$OUT/summary.tsv" | while read -r img arch rc result; do
+    cell="$OUT/cells/$(echo "$img" | tr ':/' '--')-$arch"
+    cmds=none; fails=""
+    if [ -f "$cell/cmds.tsv" ]; then
+      cmds=$(awk -F'\t' '{printf "%s:%s ", $1, substr($4, 1, 1)}' "$cell/cmds.tsv")
+      fails=$(awk -F'\t' '$4 != "PASS" {printf "%s ", $1}' "$cell/cmds.tsv")
+    fi
+    case "$result" in
+      *installer=PASS*) method="install.sh (release asset)" ;;
+      *installer=FAIL*) method="install.sh (failed)" ;;
+      *installer=SKIP*) method="none (static binary bind-mount)" ;;
+      *) method="none" ;;
+    esac
+    note=""
+    [ "$result" = no-official-arm64-image ] && note="no official arm64 image"
+    [ "$result" = no-result ] && note="cell did not finish, see docker.log"
+    [ -n "$fails" ] && note="$note failing: $fails"
+    echo "| $img | $arch | $method | $cmds| $note |"
   done
 }
 
@@ -157,5 +191,6 @@ case "${1:-}" in
   fixture) make_fixture "${2:?dir}" ;;
   cell) cell "${2:?minici binary}" "${3:?out dir}" "${4:-}" ;;
   docker) docker_driver "${2:?out dir}" ;;
-  *) sed -n '2,11p' "$0" >&2; exit 2 ;;
+  report) report "${2:?out dir}" ;;
+  *) sed -n '2,13p' "$0" >&2; exit 2 ;;
 esac

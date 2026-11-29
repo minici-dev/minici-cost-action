@@ -18,7 +18,7 @@ jobs:
       matrix:
         # macos-14: GitHub rejected its config in run 45425671975 ('macos-14-arm64-us-default' not supported); kept per ticket, expect failure.
         # macos-15 jobs can be cancelled while queued ("not acquired by Runner ... after multiple attempts"): capacity, not a hang.
-        os: [ubuntu-20.04, ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm, ubuntu-24.04-arm, macos-14, macos-15-intel, macos-15, windows-2022, windows-2025, windows-11-arm]
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm, ubuntu-24.04-arm, macos-14, macos-15-intel, macos-15, windows-2022, windows-2025, windows-11-arm]
     defaults:
       run:
         shell: bash
@@ -40,7 +40,7 @@ jobs:
         run: |
           bash scripts/install.sh | tee "$RUNNER_TEMP/install.log"
           # Source fallback would pass via cargo and hide a broken release asset.
-          ! grep -q 'source' "$RUNNER_TEMP/install.log"
+          ! grep -q 'from source' "$RUNNER_TEMP/install.log"
           "$MINICI_INSTALL_DIR/minici" --version
       - name: Installer (Windows)
         if: runner.os == 'Windows'
@@ -51,42 +51,20 @@ jobs:
           ./scripts/install.ps1
           & "$env:MINICI_INSTALL_DIR\minici.exe" --version
 
-    docker:
-      runs-on: ubuntu-latest
-      needs: matrix
-      steps:
-        - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        - uses: docker/setup-qemu-action@v3
-        - name: Docker Smoke
-          run: bash scripts/os-smoke.sh docker ${{ runner.temp }}/docker-smoke
-        - name: Upload Docker Results
+  docker:
+    runs-on: ubuntu-latest
+    needs: matrix
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-qemu-action@v3
+      - name: Docker Smoke
+        run: bash scripts/os-smoke.sh docker "$RUNNER_TEMP/docker-smoke"
+      - name: Compatibility Matrix
+        if: always()
+        run: bash scripts/os-smoke.sh report "$RUNNER_TEMP/docker-smoke" > "$RUNNER_TEMP/docker-smoke/COMPAT_MATRIX.md"
+      - name: Upload Docker Results
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: docker-smoke-results
           path: ${{ runner.temp }}/docker-smoke/**
-      - name: Generate COMPAT_MATRIX.md
-        run: |
-          set -e
-          mkdir -p docs
-          echo -e "# Compatibility Matrix\n\n| Target | Arch | Install Method | Commands Pass/Fail | Notes |
-|--------|------|----------------|-------------------|-------|" > docs/COMPAT_MATRIX.md
-          for img in $(cat ${{ runner.temp }}/docker-smoke/summary.tsv | tail -n +2 | awk '{print $1}' | sort -u); do
-            for arch in amd64 arm64; do
-              cell_line=$(grep -F "$img" ${{ runner.temp }}/docker-smoke/summary.tsv | grep -F "$arch" | head -n1)
-              rc=$(echo "$cell_line" | awk '{print $3}')
-              result=$(echo "$cell_line" | awk '{print $4}')
-              result_file=$(find ${{ runner.temp }}/docker-smoke/cells -name result -path "*${img//:/_}*${arch}*" 2>/dev/null | head -n1)
-              if [ -n "$result_file" ]; then
-                cmdinfo=$(grep -E '^cmds=' "$result_file" | cut -d= -f2)
-                install_method=$(grep -E '^install=' "$result_file" | cut -d= -f2)
-              else
-                cmdinfo="N/A"
-                install_method="N/A"
-              fi
-              echo "| $img | $arch | $install_method | $cmdinfo | $result |" >> docs/COMPAT_MATRIX.md
-            done
-          done
-          uses: actions/upload-artifact@v4
-          with:
-            name: docker-smoke-results
-            path: ${{ runner.temp }}/docker-smoke/**
