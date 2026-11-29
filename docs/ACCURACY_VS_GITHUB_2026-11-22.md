@@ -1,34 +1,35 @@
-# MiniCI accuracy vs GitHub Actions usage, 2026-11-22 (UTC)
+# Accuracy vs GitHub UI 2026-11-22
 
-Ground truth: `headline` column of the evidence `manifest.csv` (GitHub Actions usage page, 22/11/2026 to 22/11/2026, UTC, no filters). Truth jobs = UI "Total job runs", which excludes skipped jobs.
+Window: 2026-11-22 to 2026-11-22, UTC, `minici breakdown --date 2026-11-22 --tz UTC --max-runs 1000`.
+Truth: `manifest.csv` `headline` (GitHub UI "Total minutes" / "Total job runs").
 
-minici numbers: the 1-day window metrics files `gh-actions-evidence/live/<owner__repo>.window_1d_2026-11-22.metrics.json` (`billed_minutes`, `job_runs`). A fresh live run was not made in this pass; the live Bash call was refused by the permission system (see the results file).
+| Repo | Truth minutes | Minici minutes | % error | Truth jobs | Minici jobs |
+|------|---------------|----------------|---------|------------|-------------|
+| supabase/supabase | 1398 | 1404 | +0.4% | 748 | 777 |
+| freeCodeCamp/freeCodeCamp | 56 | 56 | 0.0% | 13 | 13 |
+| microsoft/vscode | 12599 | 12572 | -0.2% | 2731 | 2745 |
+| pydantic/pydantic | 449 | 449 | 0.0% | 120 | 120 |
+| ggml-org/llama.cpp | 38431 | 17176 | -55.3% | 3566 | 1636 |
+| denoland/deno | 95 | 95 | 0.0% | 10 | 10 |
 
-## Result
+## Errors above 5%
 
-| repo | truth minutes | minici minutes | % error | truth jobs | minici jobs | status |
-|---|---:|---:|---:|---:|---:|---|
-| pydantic/pydantic | 449 | 449 | 0.0% | 120 | 120 | exact |
-| denoland/deno | 95 | 95 | 0.0% | 10 | 10 | exact |
-| freeCodeCamp/freeCodeCamp | 56 | 56 | 0.0% | 13 | 13 | exact |
-| microsoft/vscode | 12599 | 12608 | +0.07% | 2731 | 2761 | jobs +1.1%, within 5% |
-| supabase/supabase | 1398 | 1403 | +0.36% | 748 | 776 | jobs +3.7%, within 5% |
-| ggml-org/llama.cpp | 38431 | 5772 | -85.0% | 3566 | 562 | **OPEN: window file is a `sampled_00-06Z` slice** |
+- **llama.cpp (-55%): run cap, not billing math.** The day has more runs than the 1000-run cap. Minici sets `partial` with "API page cap reached before window start". The cap counts skipped and no-op runs too: 766 runs were counted, so about 234 of the 1000 were skipped (inferred from the cap check in `telemetry.rs`). Fix: query the Actions runs API in hourly `created=` slices. Not done in this ticket.
 
-## llama.cpp (-85%): not a full-day number
+## Notes on smaller gaps
 
-- The window file's `window.mode` is `sampled_00-06Z`, not `full`. It covers only 00:00-06:00 UTC, and it reports 2055 runs. The UI total covers the whole day.
-- No code in `crates/minici/src` writes a `sampled_` mode. The current code marks an incomplete window as `partial` ("API page cap reached before window start"), so this file was not produced by the current CLI.
-- The current code still has a real limit. Live sync is capped at 1000 runs and 10 pages (`telemetry.rs`, `max_pages`), and llama.cpp had 2055 runs that day. A full-day figure needs hourly `created=` sharding, which is a feature change. It was not made here because it cannot be verified without a live run.
+- **supabase jobs (+3.9%)**: minici 777 vs UI 748. The per-job file gives 776 non-skipped jobs and 1403 billed minutes, so the UI job count is 28 below the per-job count even after skipped jobs are excluded. Minutes are within 0.4%.
+- **vscode**: the per-job file has three interleaved GitHub "Server Error" bodies, so the per-job cross-check is incomplete. Per-job non-skipped gives 2758 jobs and 12608 minutes, and minici is within 0.2% of the UI headline.
 
-## Other notes
+## Per-job cross-check (non-skipped jobs, billed = sum of ceil(seconds/60))
 
-- pydantic: `jobs_all` is 178 in the window file (skipped jobs included). `job_runs` is 120 (skipped excluded), which matches the UI.
-- supabase: the jobs file has 923 jobs, 147 skipped, leaving 776. That equals minici's `job_runs`. The UI shows 748, a 28-job gap. Reruns (81 jobs with `run_attempt` >= 2) and cancelled jobs (67) do not account for it. Cause not confirmed.
-- Timezone: every window is UTC on both sides, so there is no offset error.
-- Rounding: billed minutes use per-job `ceil(seconds/60)`.
+| Repo | Jobs | Billed min |
+|------|------|------------|
+| supabase | 776 | 1403 |
+| freeCodeCamp | 13 | 56 |
+| vscode | 2758 (3 error pages skipped) | 12608 |
+| pydantic | 120 | 449 |
+| llama.cpp | 562 (sampled 00-06Z file only) | 5772 |
+| deno | 10 | 95 |
 
-## Open items
-
-- llama.cpp: run a full-day live sync, or add hourly sharding, then regenerate the llama row.
-- supabase: confirm the UI's job-run definition for the 28-job gap.
+Five of six repos match the UI on minutes within 0.4%. llama.cpp stays open for the run-cap reason above.
