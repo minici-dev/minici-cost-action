@@ -114,8 +114,8 @@ PASS_COUNT=$((PASS_COUNT + 1))
 
 # Gate 8: Live MCP Server JSON-RPC 2.0 Stdio Protocol Verification (8 Tools)
 echo -n "⏳ [Gate 8/9] Verifying Live MCP Server JSON-RPC 2.0 Stdio Handshake (8 Tools)... "
-MCP_OUT=$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"minici_breakdown"}}\n{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"minici_permissions"}}\n{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"minici_ask","arguments":{"question":"What is our monthly CI cost?"}}}\n' | "$BIN" mcp --path "$REPO_ROOT")
-echo "$MCP_OUT" | grep -q '"protocolVersion":"2024-11-05"' || { echo "❌ FAIL: MCP initialize failed"; exit 1; }
+MCP_OUT=$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"minici_breakdown"}}\n{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"minici_permissions"}}\n{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"minici_ask","arguments":{"question":"What is our monthly CI cost?"}}}\n' | "$BIN" mcp --path "$REPO_ROOT")
+echo "$MCP_OUT" | grep -q '"protocolVersion":"2025-03-26"' || { echo "❌ FAIL: MCP initialize did not echo negotiated 2025-03-26"; exit 1; }
 echo "$MCP_OUT" | grep -q '"name":"minici_breakdown"' || { echo "❌ FAIL: MCP tools/list missing minici_breakdown"; exit 1; }
 echo "$MCP_OUT" | grep -q '"name":"minici_shrink"' || { echo "❌ FAIL: MCP tools/list missing minici_shrink"; exit 1; }
 echo "$MCP_OUT" | grep -q '"name":"minici_migrate"' || { echo "❌ FAIL: MCP tools/list missing minici_migrate"; exit 1; }
