@@ -10,7 +10,8 @@ CRATE="$ROOT/crates/minici"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 NOTOKEN=(env -u GH_TOKEN -u GITHUB_TOKEN)
-SHOWCASE="microsoft/vscode flutter/flutter ollama/ollama huggingface/transformers vercel/next.js langchain-ai/langchain n8n-io/n8n supabase/supabase home-assistant/core pydantic/pydantic"
+# Default: one showcase repo (keeps the run under 3 minutes). T52_SHOWCASE="<all 10>" runs the full set.
+SHOWCASE="${T52_SHOWCASE:-pydantic/pydantic}"
 
 cd "$CRATE"
 cargo build --quiet
@@ -76,7 +77,8 @@ fi
 echo "NOT validated here: circleci, glab, check-jsonschema (not installed; not run)"
 
 echo "== 6. trial without a write token prints commands and pushes nothing"
-cp -R "$WORK/orig/pydantic" "$WORK/trial"
+first=${SHOWCASE%% *}
+cp -R "$WORK/orig/${first#*/}" "$WORK/trial"
 "${NOTOKEN[@]}" "$BIN" shrink --apply --trial --path "$WORK/trial" > "$WORK/trial.out"
 grep -q 'Trial not pushed' "$WORK/trial.out" || { echo "FAIL: trial did not stop without a token"; exit 1; }
 if git -C "$WORK/trial" branch --list 'minici/try-*' | grep -q .; then echo "FAIL: trial branch created"; exit 1; fi

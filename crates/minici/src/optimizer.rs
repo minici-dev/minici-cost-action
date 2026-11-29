@@ -1146,33 +1146,6 @@ fn fnv1a_hex64(bytes: &[u8]) -> String {
     format!("{:016x}", h)
 }
 
-fn extract_quoted_literals_after(src: &str, marker: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = src;
-    while let Some(pos) = rest.find(marker) {
-        let after = &rest[pos + marker.len()..];
-        let trimmed = after.trim_start();
-        if let Some(q) = trimmed.chars().next() {
-            if q == '"' || q == '\'' {
-                let inner = &trimmed[1..];
-                if let Some(end) = inner.find(q) {
-                    let val = inner[..end].trim();
-                    if !val.is_empty()
-                        && val.len() < 120
-                        && !val.contains('\\')
-                        && !val.contains('"')
-                        && !out.iter().any(|existing: &String| existing == val)
-                    {
-                        out.push(val.to_string());
-                    }
-                }
-            }
-        }
-        rest = after;
-    }
-    out
-}
-
 fn collect_recursive_files(dir: &Path, base: &Path, out: &mut Vec<(PathBuf, String)>) {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
