@@ -466,7 +466,7 @@ pub(crate) fn slack_fourth_field(label_wait: &str, wait_val: String, r: &Breakdo
 /// One entry per input behind an estimate: (label, value, how to change it).
 pub(crate) fn assumption_rows(r: &BreakdownReport) -> Vec<(String, String, String)> {
     let region = std::env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
-    vec![
+    let mut rows = vec![
         (
             "Runs / month".to_string(),
             format!(
@@ -489,7 +489,16 @@ pub(crate) fn assumption_rows(r: &BreakdownReport) -> Vec<(String, String, Strin
             "fixed model constant; --dev-hourly-rate 0 removes it".to_string(),
         ),
         ("Region".to_string(), region, "--region <REGION>".to_string()),
-    ]
+    ];
+    if r.headline_basis == "measured" {
+        // What-if figures start from measured minutes, but the alternative runner rates are catalog estimates.
+        rows.push((
+            "What-if (ARM64, Blacksmith, spot)".to_string(),
+            "est. (measured billed minutes per runner label x alternative catalog rate)".to_string(),
+            "catalog rates; not measured".to_string(),
+        ));
+    }
+    rows
 }
 
 pub(crate) fn render_assumptions_text(r: &BreakdownReport) -> String {
