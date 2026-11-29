@@ -10,6 +10,7 @@ name = "minici"
 path = "src/main.rs"
 
 [dependencies]
+serde_yaml = "0.9.34"
 
 [profile.release]
 opt-level = 3
@@ -18,4 +19,3 @@ codegen-units = 1
 strip = true
 
 [dev-dependencies]
-serde_yaml = "0.9.34"

@@ -4,7 +4,7 @@
 //! - `MINICI_SHOWCASE_ORIGINAL`: copies of the showcase repos before `--apply`
 //! - `MINICI_SHOWCASE_PATCHED`: the same repos after `minici accelerate --apply --allow-near` and `shrink --apply`
 //!
-//! `scripts/T52.verify.sh` sets both and also runs `actionlint` / `yamllint`.
+//! `results/T52.verify.sh` sets both for one showcase repo and also runs `actionlint` / `yamllint`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

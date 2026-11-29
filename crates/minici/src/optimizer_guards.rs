@@ -31,9 +31,9 @@ impl Equivalence {
 /// Equivalence class of a rule id. Shrink and migrate config edits are `EXACT` by default.
 pub fn equivalence_of(rule_id: &str) -> Equivalence {
     match rule_id {
-        "MINICI-RUST-012A" | "MINICI-RUST-012B" | "MINICI-RUST-012D" | "MINICI-RUST-012E" => {
-            Equivalence::Near
-        }
+        // SHRINK-001 and SHRINK-GL1 cancel superseded runs and cap job time: a behaviour change.
+        "MINICI-RUST-012A" | "MINICI-RUST-012B" | "MINICI-RUST-012D" | "MINICI-RUST-012E" | "MINICI-SHRINK-001"
+        | "MINICI-SHRINK-GL1" => Equivalence::Near,
         "MINICI-RUST-012C" | "MINICI-RUST-EVERYWHERE-013" => Equivalence::NotEquivalent,
         _ => Equivalence::Exact,
     }
@@ -336,7 +336,9 @@ mod tests {
         assert_eq!(equivalence_of("MINICI-RUST-012D"), Equivalence::Near);
         assert_eq!(equivalence_of("MINICI-RUST-012E"), Equivalence::Near);
         assert_eq!(equivalence_of("MINICI-RUST-EVERYWHERE-013"), Equivalence::NotEquivalent);
-        assert_eq!(equivalence_of("MINICI-SHRINK-001"), Equivalence::Exact);
+        assert_eq!(equivalence_of("MINICI-SHRINK-001"), Equivalence::Near);
+        assert_eq!(equivalence_of("MINICI-SHRINK-GL1"), Equivalence::Near);
+        assert_eq!(equivalence_of("MINICI-SHRINK-002"), Equivalence::Exact);
     }
 
     #[test]

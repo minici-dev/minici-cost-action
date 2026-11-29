@@ -33,7 +33,7 @@ The "Skipped when" column for shrink and migrate rules is taken from the code wh
 
 | Rule | Class | Trigger | Edit | Skipped when |
 |---|---|---|---|---|
-| `MINICI-SHRINK-001` | EXACT (see open questions) | Workflow has no `concurrency` block | Adds `concurrency` with cancel-in-progress for superseded PR pushes. | Not audited. |
+| `MINICI-SHRINK-001` | NEAR | Workflow has no `concurrency` block, and triggers on PR or push | Adds `concurrency` with cancel-in-progress for superseded PR pushes. Cancelling a superseded run is a behaviour change. | Not `--allow-near` (held back as a suggestion). |
 | `MINICI-SHRINK-002` | EXACT | Job has no `timeout-minutes` | Adds a timeout sized from measured p90 job minutes, or a default. | Not audited. |
 | `MINICI-SHRINK-003` | EXACT | `actions/checkout` without `fetch-depth`/`sparse-checkout`/`filter` and the job does not use git history | Adds `fetch-depth: 1` and `filter: blob:none`. | Job uses git history (`job_uses_git_history`). |
 | `MINICI-SHRINK-004` | EXACT | `actions/upload-artifact` with `retention-days` above 7 | Sets `retention-days: 7`. | Not audited. |
@@ -44,7 +44,7 @@ The "Skipped when" column for shrink and migrate rules is taken from the code wh
 | `MINICI-SHRINK-009` | EXACT | Rust toolchain step with no cache | Adds `Swatinem/rust-cache@v2` after the toolchain step. | Not audited. |
 | `MINICI-SEC-006` | EXACT | Workflow with no top-level `permissions` (`--security`) | Adds `permissions: contents: read`. | Not in `--security` mode. |
 | `MINICI-SEC-PINACT` | EXACT | `--with-fixer` | Runs `minici-yaml-fixer` to pin actions to SHAs. | Fixer not installed. |
-| `MINICI-SHRINK-GL1` | EXACT (see open questions) | GitLab job with no `interruptible` / `timeout` / `GIT_DEPTH` | Sets `interruptible: true`, `timeout: 30m`, `GIT_DEPTH: "1"`. | Not audited. |
+| `MINICI-SHRINK-GL1` | NEAR | GitLab pipeline with no `interruptible` / `timeout` / `GIT_DEPTH` | Sets `interruptible: true`, `timeout: 30m`, `GIT_DEPTH: "1"`. `interruptible` cancels superseded runs and `timeout` caps job time. | Not `--allow-near` (held back as a suggestion). `GIT_DEPTH` is skipped when the job uses git history. |
 | `MINICI-SHRINK-GL2` | EXACT | GitLab `artifacts:expire_in` longer than 7 days | Sets `expire_in: 7 days`. | Not audited. |
 | `MINICI-SHRINK-BB1` | EXACT | Bitbucket step with no `max-time` / `clone.depth` | Adds `max-time: 30` and `clone.depth: 1`. | Not audited. |
 | `MINICI-SHRINK-CCI1` | EXACT | CircleCI step with no `no_output_timeout` | Adds `no_output_timeout: 15m`. | Not audited. |
@@ -72,13 +72,28 @@ Applies to `MINICI-MIGRATE-001` and the other migrate runner rules. It classifie
 
 The known lists are short and hand-maintained. Extend them by PR, with a link to the vendor's arm64 documentation.
 
+## Validation before writing
+
+Every file that `--apply` or `--out-file` would write goes through `optimizer_validate::check_edit` first (`optimizer.rs`, before `pending_writes` is written). A file that fails keeps its original text; the other files are still written. Each run prints one `Validation` line per file in the receipt.
+
+- Existing file: parse both texts. The edited file must keep every top-level key (only `concurrency` and `permissions` may be added), every job name and every comment line. Then the provider tool (`actionlint` for `.github/`, `circleci config validate -` for `.circleci/`) must not report more findings than the original. Then `yamllint` must not report new `(syntax)` or `(key-duplicates)` errors. Style findings (`line-length`, `truthy`, `document-start`) are not gated, because the customer's file already has them.
+- New file (migrate output): must parse, and the provider tool and `yamllint` must report no syntax errors.
+- Not validated: a missing tool is printed as `NOT validated`, never as ok. Not wired yet: `check-jsonschema` with the SchemaStore schemas, `glab ci lint`, and the Bitbucket, Azure, CodeBuild and Cloud Build schemas. Those files pass the parse and key checks only.
+
 ## Savings figures
 
-- `in_place_shrink_monthly_savings_usd` is the verified compute and storage drop between the base and head reports (T40 rule). It is written by the edit set.
-- `arm64_migration_monthly_savings_usd` is still the pre-edit potential from `engine::arm64_migration_savings_usd`. It is labelled as potential, not verified. It is not yet measured from job minutes after the edit set.
+- `in_place_shrink_monthly_savings_usd` is the compute and storage drop that the cost model gives between the base and head YAML. It is shown as `est.`. It is a static estimate of the edited YAML against the base run, not a measured figure.
+- `arm64_migration_monthly_savings_usd` is the pre-edit potential from `engine::arm64_migration_savings_usd`. It is labelled as potential, not verified.
+- The measured figure is the trial: `minici apply --trial` pushes the edits to a draft PR on `minici/try-<sha>`, waits for that run, and reports job minutes before (base branch) and after (trial run). See below.
+
+## Trial (`minici apply --trial`)
+
+Opt-in. Needs `--apply` and a write token (`GH_TOKEN` or `GITHUB_TOKEN`; only the presence is checked). Steps: create `minici/try-<short-sha>`, commit the edited workflow files, push that branch, open a draft PR (`gh pr create --draft`), wait for its CI run, then report pass or fail and job minutes before and after. It never pushes to `main` or `master`. Without a write token it prints the exact commands and changes nothing.
 
 ## Open questions
 
-- `SHRINK-001` (cancel-in-progress) and `SHRINK-GL1` (`interruptible: true`) cancel superseded runs. That is a behaviour change, arguably `NEAR`. They are `EXACT` for now.
+- `SHRINK-002` (`timeout-minutes`) and `SHRINK-GL1` (`timeout: 30m`) can kill a job that runs longer than the default. The timeout is sized from measured p90 job minutes when that data exists, but the default case is not checked. `SHRINK-002` is still `EXACT`.
 - The ARM64 `Check` reason is not surfaced in the receipt. Only the job is left on x86.
-- Savings for an applied edit set are not yet measured from job minutes after the edit (T40 rule). The ARM64 figure is still potential.
+- Measured savings for an applied edit set come from the trial run only. Without a trial, savings are an `est.` figure.
+- Validation is per file, not per edit. If one edit in a file fails, the whole file's edit set is dropped.
+- `validation_notes` is in the table output only. It is not in the JSON or the PR markdown yet.
