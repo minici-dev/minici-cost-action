@@ -83,12 +83,21 @@ const cellsToHtml = (text) =>
     .map((l) => (l.trim().startsWith("|") ? `<tr><td>${l.trim().slice(1).trim()}</td></tr>` : ""))
     .join("")}</table></body></html>`;
 
-function fakeFetch({ github = cellsToHtml(readFixture("docs/pricing-sources/github-actions-runner-pricing.txt")), githubStatus = 200, aws = awsDoc(0.005, 0.0034) } = {}) {
+// The GCP page is not a table-only page, so every saved line becomes a cell.
+const gcpHtml = () =>
+  `<html><body>${readFixture("docs/pricing-sources/gcp-cloud-build-pricing.txt")
+    .split("\n")
+    .filter((l) => l.trim())
+    .map((l) => `<tr><td>${l.replace(/^\s*\|\s*/, "").trim()}</td></tr>`)
+    .join("")}</body></html>`;
+
+function fakeFetch({ github = cellsToHtml(readFixture("docs/pricing-sources/github-actions-runner-pricing.txt")), githubStatus = 200, aws = awsDoc(0.005, 0.0034), gcp = gcpHtml() } = {}) {
   return async (url) => {
     if (url === P.SOURCE_URLS.github) {
       return new Response(githubStatus === 200 ? github : "", { status: githubStatus });
     }
     if (url === P.SOURCE_URLS.aws) return new Response(JSON.stringify(aws), { status: 200 });
+    if (url === P.SOURCE_URLS.gcp) return new Response(gcp, { status: 200 });
     throw new Error(`unexpected url ${url}`);
   };
 }
@@ -139,7 +148,22 @@ await test("aws price list JSON parser keeps only Build-Min usage types", () => 
 
 // ---- Sanity gate ----
 
-await test("gate holds >25% moves and disappearing SKUs, publishes the rest", () => {
+await test("gcp parser reads the saved Cloud Build pricing page, with or without cell-text pipes", () => {
+  const saved = readFixture("docs/pricing-sources/gcp-cloud-build-pricing.txt");
+  const rows = P.parseGcpCloudBuildPricing(saved, FETCHED);
+  const byLabel = P.toLabelRates(rows);
+  assert.equal(byLabel["cloudbuild-e2-standard-2"], 0.006);
+  assert.deepEqual(
+    rows.find((r) => r.sku === "e2-medium"),
+    { provider: "gcp-cloud-build", sku: "e2-medium", vcpu: 1, ram_gb: 4, unit: "minute", usd: 0.003, source_url: P.SOURCE_URLS.gcp, fetched_at: FETCHED }
+  );
+  // Quick-start "Yes" free-tier row has no "/ 1 minute" rate and must not parse.
+  assert.equal(rows.filter((r) => r.sku === "e2-standard-2").length, 1);
+  const piped = P.parseGcpCloudBuildPricing(saved.split("\n").map((l) => `| ${l}`).join("\n"), FETCHED);
+  assert.deepEqual(piped, rows);
+});
+
+await test("gate holds >25% moves and disappearing SKUs, publishes the rest",() => {
   const prev = { a: 0.01, b: 0.02, c: 0.05, d: 0.1 };
   const next = { a: 0.0124, b: 0.02 * 1.4, c: 0.05 * 1.1, e: 0.3 };
   const { publish, review } = P.sanityGate(prev, next);

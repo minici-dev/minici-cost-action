@@ -17,7 +17,8 @@ const ED25519 = { name: "Ed25519" };
 
 export const SOURCE_URLS = {
   github: "https://docs.github.com/en/billing/reference/actions-runner-pricing",
-  aws: "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/CodeBuild/current/index.json"
+  aws: "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/CodeBuild/current/index.json",
+  gcp: "https://cloud.google.com/build/pricing"
 };
 
 // Source SKU -> embedded catalog `sku_label` (what the CLI looks up). Unmapped SKUs are ignored.
@@ -38,6 +39,9 @@ export const SKU_LABEL_MAP = {
     "Build-Min:Linux:g1.small": "BUILD_GENERAL1_SMALL",
     "Build-Min:Linux:g1.medium": "BUILD_GENERAL1_MEDIUM",
     "Build-Min:ARM:g1.small": "BUILD_ARM1_SMALL"
+  },
+  "gcp-cloud-build": {
+    "e2-standard-2": "cloudbuild-e2-standard-2"
   }
 };
 
@@ -140,6 +144,28 @@ export function parseAwsPriceListJson(doc, fetchedAt, sourceUrl = SOURCE_URLS.aw
 }
 
 /** Rows -> `{ sku_label: usd_per_minute }` using SKU_LABEL_MAP. */
+/** GCP Cloud Build pricing page: `machine | vCPU | RAM GB | $X / 1 minute` cells, one per line. */
+export function parseGcpCloudBuildPricing(text, fetchedAt, sourceUrl = SOURCE_URLS.gcp) {
+  // Accepts saved-page lines and htmlToCellText output (leading "|" and blank separator lines).
+  const lines = text.split("\n").map((l) => l.trim().replace(/^(\|\s*)+/, "").trim()).filter((l) => l.length > 0);
+  const rows = [];
+  for (let i = 0; i + 3 < lines.length; i++) {
+    const rate = /^\$(\d+(?:\.\d+)?) \/ 1 minute$/.exec(lines[i + 3]);
+    if (!/^[a-z]\d-[a-z0-9-]+$/.test(lines[i]) || !/^\d+$/.test(lines[i + 1]) || !/^\d+$/.test(lines[i + 2]) || !rate) continue;
+    rows.push({
+      provider: "gcp-cloud-build",
+      sku: lines[i],
+      vcpu: Number(lines[i + 1]),
+      ram_gb: Number(lines[i + 2]),
+      unit: "minute",
+      usd: Number(rate[1]),
+      source_url: sourceUrl,
+      fetched_at: fetchedAt
+    });
+  }
+  return rows;
+}
+
 export function toLabelRates(rows) {
   const rates = {};
   for (const row of rows) {
@@ -253,6 +279,11 @@ export async function runPriceCron(env, { fetchImpl = fetch, now = () => new Dat
     collect("aws", parseAwsPriceListJson(doc, fetchedAt));
   } catch (err) {
     sourceErrors.push({ source: "aws", error: String(err.message || err) });
+  }
+  try {
+    collect("gcp", parseGcpCloudBuildPricing(htmlToCellText(await fetchText(fetchImpl, SOURCE_URLS.gcp)), fetchedAt));
+  } catch (err) {
+    sourceErrors.push({ source: "gcp", error: String(err.message || err) });
   }
 
   const previous = await readPreviousRates(env);
