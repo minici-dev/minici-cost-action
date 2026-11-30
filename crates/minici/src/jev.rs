@@ -742,9 +742,9 @@ pub fn answer_natural_language_finops_query(
             }
             (
                 format!(
-                    "Gross CI compute is `${:.2}/mo` (`${:.2}/mo` net billed • `${:.2}`/merged PR), driven primarily by `{}` (`{:.1}%` top-workflow share).",
+                    "Gross CI compute is `${:.2}/mo` (`{}` • `${:.2}`/merged PR), driven primarily by `{}` (`{:.1}%` top-workflow share).",
                     rep.gross_monthly_compute_cost_usd,
-                    rep.net_billed_monthly_compute_cost_usd,
+                    rep.billed_display(),
                     cc.cost_per_merged_pr_usd,
                     top_job_desc,
                     cc.top_workflow_cost_share_pct
@@ -767,13 +767,13 @@ pub fn answer_natural_language_finops_query(
             let cc = &rep.cost_components;
             (
                 format!(
-                    "`{}` runs `{}` workflow(s) (`{}` expanded jobs, `{:.1}m` billed/run) at `${:.2}/mo` gross (`${:.2}/mo` net billed on `{}`) + `${:.2}/mo` developer wait.",
+                    "`{}` runs `{}` workflow(s) (`{}` expanded jobs, `{:.1}m` billed/run) at `${:.2}/mo` gross (`{}` on `{}`) + `${:.2}/mo` developer wait.",
                     rep.target_path,
                     rep.total_workflows,
                     rep.total_expanded_matrix_jobs,
                     rep.billed_mins_per_run,
                     rep.gross_monthly_compute_cost_usd,
-                    rep.net_billed_monthly_compute_cost_usd,
+                    rep.billed_display(),
                     rep.effective_tier,
                     rep.monthly_dev_wait_cost_usd
                 ),

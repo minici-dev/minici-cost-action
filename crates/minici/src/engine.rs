@@ -8688,6 +8688,8 @@ mod measured_headline_tests {
         );
         let public_cents: i64 = public.measured_job_rows.iter().map(|r| (r.monthly_usd * 100.0).round() as i64).sum();
         assert_eq!(public_cents, 25782);
+        // What-if figures are labelled as estimates in measured mode.
+        assert!(crate::renderer::assumption_rows(&public).iter().any(|r| r.1.starts_with("est.")));
 
         // Printed for the verify script: the measured table as the CLI renders it.
         println!("MEASURED_TABLE_BEGIN");
