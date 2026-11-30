@@ -2217,6 +2217,11 @@ fn assumption_flag(pair: &str) {
     }
 }
 
+fn usage_error(sub: &str, msg: &str) -> ! {
+    eprintln!("⚠️ minici {sub}: {msg}\n   Run `minici {sub} --help` for usage.");
+    std::process::exit(2);
+}
+
 fn parse_non_negative_finite_f64(raw: &str, flag_name: &str, default_val: f64) -> f64 {
     match raw.trim().parse::<f64>() {
         Ok(v) if v.is_finite() && v >= 0.0 => v,
@@ -2331,7 +2336,7 @@ fn print_subcommand_help(sub: &str) {
                --apply, --write               Write verified comment-preserving patches to disk\n\
                --allow-near                   With --apply, also write NEAR edits (pip->uv, flake8/black->ruff, pre-commit->prek, cargo test->nextest). NOT_EQUIVALENT edits are never written\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]"
         ),
         "apply" => println!(
             "Usage: minici apply [OPTIONS]\n\n\
@@ -2356,8 +2361,9 @@ fn print_subcommand_help(sub: &str) {
              OPTIONS:\n\
                --path, --repo <DIR_OR_FILE>   Repository directory or workflow YAML [default: .]\n\
                --apply, --write               Write verified YAML patches + .minici/rust-everywhere/<tool>/ crates to disk\n\
+               --out-file <FILE>              Write the verified YAML patch to FILE instead of editing in place\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]"
         ),
         "migrate" => println!(
             "Usage: minici migrate [OPTIONS]\n\n\
@@ -2367,7 +2373,7 @@ fn print_subcommand_help(sub: &str) {
                --to, --target <TARGET>        github-arm64, ubuntu-slim, self-hosted, aws-spot, gitlab-ci, circleci, or bitbucket\n\
                --apply, --write               Write verified runner migrations to disk\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]"
         ),
         "catalog" => println!(
             "Usage: minici catalog [list|sync|set|reset] [OPTIONS]\n\n\
@@ -2417,7 +2423,7 @@ fn print_subcommand_help(sub: &str) {
              OPTIONS:\n\
                --path, --repo <PATH_OR_URL>   Repository directory or GitHub slug [default: .]\n\
                --compare-to <REF_OR_PATH>     Optional base Git ref for PR diff questions\n\
-               --format <table|markdown|json> Output format [default: table]\n\
+               --format <table|markdown|json|md> Output format [default: table]\n\
                --llm-url <BASE_URL>           OpenAI-compatible base URL (opt-in; env MINICI_LLM_URL)\n\
                --llm-model <MODEL>            Model name for the LLM endpoint (env MINICI_LLM_MODEL)"
         ),
@@ -2556,6 +2562,15 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
     let mut win_args = window::WindowArgs::default();
     let mut i = 0;
     while i < rest.len() {
+        if i + 1 >= rest.len()
+            && matches!(
+                rest[i].as_str(),
+                "--path" | "--repo" | "--from" | "--source" | "--target" | "--to" | "--out" | "--out-file" | "--format"
+                    | "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz"
+            )
+        {
+            usage_error(sub, &format!("{} needs a value", rest[i]));
+        }
         match rest[i].as_str() {
             "--path" | "--repo" => {
                 if i + 1 < rest.len() {
@@ -2610,9 +2625,15 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
             arg if !arg.starts_with('-') => {
                 target_mode = arg.to_string();
             }
-            _ => {}
+            _ => usage_error(sub, &format!("unknown option '{}'", rest[i])),
         }
         i += 1;
+    }
+    if !matches!(format.as_str(), "table" | "markdown" | "md" | "json") {
+        usage_error(sub, &format!("unknown --format '{}' (use table, markdown, md, or json)", format));
+    }
+    if !path.exists() {
+        usage_error(sub, &format!("path '{}' does not exist", path.display()));
     }
     let telemetry = explicit_window_telemetry(&path, &win_args, live, format == "json");
     let plan = optimizer::run_surgical_optimizer_with_opts(
