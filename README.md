@@ -41,9 +41,7 @@ MiniCI estimates what each Pull Request adds to your CI/CD bill and developer wa
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }
 - uses: minici-dev/minici-cost-action@v1
-  with:
-    compare-to: origin/${{ github.base_ref }}
-    post-pr-comment: "true"
+  with: { compare-to: "origin/${{ github.base_ref }}", post-pr-comment: "true" }
 ```
 
 Give the job `pull-requests: write` so the sticky comment can be posted.
