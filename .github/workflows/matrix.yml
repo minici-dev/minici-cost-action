@@ -16,9 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-14 removed: GitHub rejects its config ('macos-14-arm64-us-default' is not supported); macos-15 jobs can be cancelled
-        # while queued ("not acquired by Runner ... after multiple attempts"), which is capacity, not a hang.
-        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm, ubuntu-24.04-arm, macos-15-intel, macos-15, windows-2022, windows-2025, windows-11-arm]
+        # macos-14: GitHub rejected its config in run 45425671975 ('macos-14-arm64-us-default' not supported); kept per ticket, expect failure.
+        # macos-15 jobs can be cancelled while queued ("not acquired by Runner ... after multiple attempts"): capacity, not a hang.
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-22.04-arm, ubuntu-24.04-arm, macos-14, macos-15-intel, macos-15, windows-2022, windows-2025, windows-11-arm]
     defaults:
       run:
         shell: bash
@@ -30,30 +30,50 @@ jobs:
           ext=""
           [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
           echo "MINICI_BIN=$PWD/crates/minici/target/release/minici$ext" >> "$GITHUB_ENV"
-      - name: Version
-        run: '"$MINICI_BIN" --version'
-      - name: Help
-        run: '"$MINICI_BIN" --help'
-      - name: Offline command on sample workflow
+      # Same command list as the Docker cells (scripts/os-smoke.sh): every subcommand on a fixture repo, offline.
+      - name: Subcommands
         run: |
-          sample="$(mktemp -d)"
-          printf '%s\n' 'name: sample' 'on: push' 'jobs:' '  test:' '    runs-on: ubuntu-latest' '    steps:' '      - run: echo hi' > "$sample/ci.yml"
-          "$MINICI_BIN" shrink --path "$sample/ci.yml"
+          rc=0
+          bash scripts/os-smoke.sh cmds "$MINICI_BIN" "$RUNNER_TEMP/os-smoke.tsv" || rc=$?
+          cat "$RUNNER_TEMP/os-smoke.tsv"
+          exit $rc
       - name: Installer (unix)
         if: runner.os != 'Windows'
         env:
           MINICI_INSTALL_DIR: ${{ runner.temp }}/minici-bin
         run: |
-          bash scripts/install.sh
+          bash scripts/install.sh | tee "$RUNNER_TEMP/install.log"
+          # Source fallback would pass via cargo and hide a broken release asset.
+          ! grep -q 'from source' "$RUNNER_TEMP/install.log"
           "$MINICI_INSTALL_DIR/minici" --version
-      # Windows: install.sh rejects MINGW/MSYS and points to scripts/install.ps1; the installer step is unix-only here.
+      - name: Installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MINICI_INSTALL_DIR: ${{ runner.temp }}\minici-bin
+        run: |
+          ./scripts/install.ps1
+          & "$env:MINICI_INSTALL_DIR\minici.exe" --version
 
-  self-test:
+  docker:
     runs-on: ubuntu-latest
+    needs: matrix
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Invoke MiniCI Cost Action (Self-Test)
-        uses: ./
+      - uses: docker/setup-qemu-action@v3
+      - name: Docker Smoke
+        run: bash scripts/os-smoke.sh docker "$RUNNER_TEMP/docker-smoke"
+      - name: Compatibility Matrix
+        if: always()
+        run: bash scripts/os-smoke.sh report "$RUNNER_TEMP/docker-smoke"
+      - name: Copy Compat Matrix to docs
+        if: always()
+        run: |
+          mkdir -p docs
+          cp "$RUNNER_TEMP/docker-smoke/COMPAT_MATRIX.md" docs/COMPAT_MATRIX.md
+      - name: Upload Docker Results
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          path: "."
-          tier: "paid"
+          name: docker-smoke-results
+          path: ${{ runner.temp }}/docker-smoke/**
