@@ -137,11 +137,15 @@ await test("html -> cell text feeds the github parser (tags, entities, scripts d
 
 await test("aws table parser reads the saved CodeBuild price list", () => {
   const rows = P.parseAwsCodeBuildTable(readFixture("docs/pricing-sources/aws-codebuild-price-list-us-east-1.txt"), FETCHED);
-  assert.ok(rows.length >= 3, `expected >=3 build rows, got ${rows.length}`);
+  assert.equal(rows.length, 16, "every Build-Min row; Build-Sec Lambda rows are per second and skipped");
   const arm = rows.find((r) => r.sku === "Build-Min:ARM:g1.small");
   assert.equal(arm.arch, "arm64");
   assert.equal(arm.usd, 0.0034);
-  assert.equal(P.toLabelRates(rows).BUILD_ARM1_SMALL, 0.0034);
+  const byLabel = P.toLabelRates(rows);
+  assert.equal(byLabel.BUILD_ARM1_SMALL, 0.0034);
+  assert.equal(byLabel.BUILD_GENERAL1_XLARGE, 0.0798);
+  assert.equal(byLabel.WINDOWS_XLARGE, 0.16);
+  assert.equal(Object.keys(byLabel).length, 15, "15 mapped CodeBuild labels");
 });
 
 await test("aws price list JSON parser keeps only Build-Min usage types", () => {
@@ -153,9 +157,41 @@ await test("aws price list JSON parser keeps only Build-Min usage types", () => 
   assert.deepEqual(P.toLabelRates(rows), { BUILD_GENERAL1_SMALL: 0.005, BUILD_ARM1_SMALL: 0.0034 });
 });
 
+await test("circleci parser reads the saved resource-class page: 18 mapped classes, GPU/VM/macOS excluded", () => {
+  const saved = readFixture("docs/pricing-sources/circleci-resource-classes.txt");
+  const credit = P.parseCircleciCreditUsd(readFixture("docs/pricing-sources/circleci-pricing.txt"));
+  const rows = P.parseCircleciResourceClasses(saved, credit, FETCHED);
+  assert.equal(rows.length, 18);
+  const byLabel = P.toLabelRates(rows);
+  assert.equal(byLabel["docker-small"], 0.003);
+  assert.equal(byLabel["docker-small.gen2"], 0.0036);
+  assert.equal(byLabel["docker-2xlarge+.gen2"], 0.072);
+  assert.equal(byLabel["circleci-arm-medium"], 0.0078);
+  assert.equal(byLabel["arm.2xlarge"], 0.0624);
+  assert.equal(Object.keys(byLabel).length, 18);
+  const piped = P.parseCircleciResourceClasses(saved.split("\n").map((l) => `| ${l}`).join("\n"), credit, FETCHED);
+  assert.deepEqual(piped, rows);
+});
+
+await test("every mapped label exists in the embedded Rust catalog", () => {
+  const catalog = readFixture("crates/minici/src/catalog.rs");
+  const labels = Object.values(P.SKU_LABEL_MAP).flatMap((m) => Object.values(m));
+  assert.deepEqual(labels.filter((l) => !catalog.includes(`"${l}"`)), []);
+});
+
 // ---- Sanity gate ----
 
-await test("gate holds >25% moves and disappearing SKUs, publishes the rest", () => {
+await test("gcp parser reads the saved Cloud Build pricing page, with or without cell-text pipes", () => {
+  const saved = readFixture("docs/pricing-sources/gcp-cloud-build-pricing.txt");
+  const rows = P.parseGcpCloudBuildPricing(saved, FETCHED);
+  const byLabel = P.toLabelRates(rows);
+  assert.equal(byLabel["cloudbuild-e2-standard-2"], 0.006);
+  assert.equal(rows.length, 1, "only the mapped e2-standard-2 row is kept");
+  const unpiped = P.parseGcpCloudBuildPricing(saved.split("\n").map((l) => l.replace(/^\s*\|\s*/, "")).join("\n"), FETCHED);
+  assert.deepEqual(unpiped, rows);
+});
+
+await test("gate holds >25% moves and disappearing SKUs, publishes the rest",() => {
   const prev = { a: 0.01, b: 0.02, c: 0.05, d: 0.1 };
   const next = { a: 0.0124, b: 0.02 * 1.4, c: 0.05 * 1.1, e: 0.3 };
   const { publish, review } = P.sanityGate(prev, next);
@@ -198,6 +234,7 @@ await test("cron publishes a signed catalog on first run and writes D1 rows", as
   const payload = JSON.parse(payloadText);
   assert.equal(payload.rates["ubuntu-latest"], 0.006);
   assert.equal(payload.rates.BUILD_ARM1_SMALL, 0.0034);
+  assert.equal(payload.rates["docker-small"], 0.003);
   assert.equal(summary.review.length, 0);
   assert.match(envelope.catalog_version, /^2026\.11\.25-[0-9a-f]{8}$/);
   assert.equal(env.d1Log.ci_skus.length > 0, true);

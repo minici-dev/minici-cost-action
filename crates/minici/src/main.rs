@@ -189,6 +189,76 @@ fn mcp_tools_json() -> String {
     MCP_TOOLS_TEMPLATE.replace("__WINDOW__", MCP_WINDOW_PROPS)
 }
 
+// Rejects values the tool would otherwise ignore or misread, so an agent never acts on an answer to a question it did not ask.
+fn mcp_validate_args(tool: &str, raw: &str, target: &Path) -> Result<(), String> {
+    if let Some(p) = extract_json_str(raw, "path") {
+        if !Path::new(&p).exists() && !is_owner_repo_slug(&p) {
+            return Err(format!("unknown path '{}': use an existing local directory or a public owner/repo", p));
+        }
+    }
+    mcp_window_args(raw).resolve(now_epoch_s()).map(|_| ())?;
+    match tool {
+        "minici_diff" => {
+            if let Some(r) = extract_json_str(raw, "compare_to") {
+                let is_ref = Command::new("git")
+                    .arg("-C")
+                    .arg(target)
+                    .args(["rev-parse", "--verify", "--quiet", &r])
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                if !Path::new(&r).exists() && !is_ref {
+                    return Err(format!("unknown ref '{}': not a git ref in {} and not an existing path", r, target.display()));
+                }
+            }
+        }
+        "minici_permissions" => {
+            if let Some(v) = extract_json_str(raw, "vendor") {
+                if permissions::normalize_vendor_override(&v).is_none() {
+                    return Err(format!("unknown vendor '{}': use github, gitlab-ci, circleci or bitbucket", v));
+                }
+            }
+        }
+        "minici_migrate" => {
+            if let Some(f) = extract_json_str(raw, "from") {
+                if permissions::normalize_vendor_override(&f).is_none() {
+                    return Err(format!("unknown from '{}': use github-actions, gitlab-ci, circleci or bitbucket", f));
+                }
+            }
+            if let Some(t) = extract_json_str(raw, "target").or_else(|| extract_json_str(raw, "to")) {
+                if !mcp_known_target(&t) {
+                    return Err(format!("unknown target '{}': use github-arm64, ubuntu-slim, self-hosted, aws-spot, gitlab-ci, circleci or bitbucket", t));
+                }
+            }
+        }
+        "minici_ask" => {
+            let question = extract_json_str(raw, "question").or_else(|| extract_json_str(raw, "query"));
+            if question.map_or(true, |q| q.trim().is_empty()) {
+                return Err("minici_ask needs a non-empty 'question'".to_string());
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn is_owner_repo_slug(p: &str) -> bool {
+    match p.split_once('/') {
+        Some((owner, repo)) => !owner.is_empty() && !owner.starts_with('.') && !repo.is_empty() && !repo.contains('/') && !p.contains(char::is_whitespace),
+        None => false,
+    }
+}
+
+// Named modes the optimizer switches on; any other target must resolve to a priced SKU in the catalog.
+fn mcp_known_target(t: &str) -> bool {
+    const NAMED: &[&str] = &[
+        "ubuntu-arm64", "github-arm64", "arm64", "ubuntu-24.04-arm", "ubuntu-slim", "slim", "blacksmith", "high-speed",
+        "warpbuild", "buildjet", "depot", "namespace", "runs-on", "runson", "aws-spot", "gcp-spot", "azure-spot",
+        "self-hosted", "aws-ec2", "codebuild-github-runner", "codebuild-runner", "gitlab-ci", "circleci", "bitbucket",
+    ];
+    NAMED.contains(&t) || t == "ubuntu-latest" || catalog::resolve_runner_sku(t).sku_label != "ubuntu-latest"
+}
+
 pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
@@ -227,7 +297,14 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
             let target_arg = extract_json_str(trimmed, "path")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| default_path.to_path_buf());
-            let want_compact = !(trimmed.contains("\"compact\":false") || trimmed.contains("\"compact\": false"));
+            if let Err(e) = mcp_validate_args(&tool_name, trimmed, &target_arg) {
+                let text = engine::json_escape(&format!("{{\"error\":\"{}\"}}", engine::json_escape(&e)));
+                return Some(format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{}\"}}],\"isError\":true}}}}",
+                    id, text
+                ));
+            }
+            let want_compact =!(trimmed.contains("\"compact\":false") || trimmed.contains("\"compact\": false"));
             let mut is_error = false;
             let payload_json = match tool_name.as_str() {
                 "minici_diff" => {
@@ -1323,7 +1400,8 @@ fn scaffold_init_hooks(target: &Path) -> (PathBuf, PathBuf, PathBuf) {
         let pre_commit = git_dir.join("hooks").join("pre-commit");
         if !pre_commit.exists() {
             let _ = fs::create_dir_all(git_dir.join("hooks"));
-            let hook_sh = "#!/usr/bin/env sh\n# MiniCI non-blocking (< 2 ms) pre-commit CI cost delta guard\nif command -v minici >/dev/null 2>&1; then\n  minici diff --path . --compare-to HEAD || true\nfi\nexit 0\n";
+            // Judges the staged snapshot (index export), not the working tree, so unstaged workflows don't leak into the verdict.
+            let hook_sh = "#!/usr/bin/env sh\n# MiniCI non-blocking pre-commit CI cost delta guard\nif command -v minici >/dev/null 2>&1; then\n  d=$(mktemp -d) || exit 0\n  git checkout-index -a --prefix=\"$d/\" && minici diff --path \"$d\" --compare-to HEAD || true\n  rm -rf \"$d\"\nfi\nexit 0\n";
             if fs::write(&pre_commit, hook_sh).is_ok() {
                 #[cfg(unix)]
                 {
@@ -2217,11 +2295,6 @@ fn assumption_flag(pair: &str) {
     }
 }
 
-fn usage_error(sub: &str, msg: &str) -> ! {
-    eprintln!("⚠️ minici {sub}: {msg}\n   Run `minici {sub} --help` for usage.");
-    std::process::exit(2);
-}
-
 fn parse_non_negative_finite_f64(raw: &str, flag_name: &str, default_val: f64) -> f64 {
     match raw.trim().parse::<f64>() {
         Ok(v) if v.is_finite() && v >= 0.0 => v,
@@ -2367,13 +2440,23 @@ fn print_subcommand_help(sub: &str) {
         ),
         "migrate" => println!(
             "Usage: minici migrate [OPTIONS]\n\n\
-             Evaluate or apply verified runner and platform migrations, with a cost payback verdict.\n\n\
+             Evaluate or apply verified runner and platform migrations, with a cost payback verdict.\n\
+             Dry-run by default: nothing is written unless --apply is given.\n\n\
              OPTIONS:\n\
                --path, --repo <DIR_OR_FILE>   Repository directory or workflow YAML [default: .]\n\
-               --to, --target <TARGET>        github-arm64, ubuntu-slim, self-hosted, aws-spot, gitlab-ci, circleci, or bitbucket\n\
+               --to, --target <TARGET>        Runner or platform to migrate to [default: arm64]\n\
+                                              Runner: github-arm64, ubuntu-slim, self-hosted, aws-spot\n\
+                                              Platform: gitlab-ci, circleci, azure-pipelines, bitbucket,\n\
+                                                        buildkite, jenkins, aws-codebuild, gcp-cloud-build\n\
+               --from, --source <VENDOR>      Source vendor, when auto-detection is not enough\n\
+               --out, --out-file <FILE>       Write the converted workflow to FILE instead of in place\n\
+               --allow-near                   With --apply, also write NEAR edits\n\
                --apply, --write               Write verified runner migrations to disk\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json|md> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]\n\n\
+             EXAMPLES:\n\
+               minici migrate --path . --to gitlab-ci\n\
+               minici migrate --path .github/workflows/ci.yml --to github-arm64 --apply"
         ),
         "catalog" => println!(
             "Usage: minici catalog [list|sync|set|reset] [OPTIONS]\n\n\
@@ -2387,8 +2470,12 @@ fn print_subcommand_help(sub: &str) {
         "cloud-price" => println!(
             "Usage: minici cloud-price <INSTANCE_TYPE> [OPTIONS]\n\n\
              Resolve AWS EC2, GCP Compute Engine, or Azure VM On-Demand & Spot pricing.\n\n\
+             EXAMPLE:\n\
+               minici cloud-price c7g.2xlarge --region us-east-1\n\n\
              OPTIONS:\n\
+               --instance <INSTANCE_TYPE>     Same as the positional <INSTANCE_TYPE>\n\
                --region <REGION>              Cloud region (e.g. us-east-1, sa-east-1, asia-northeast1, westeurope)\n\
+                                              [default: $AWS_REGION, else us-east-1]\n\
                --live                         Refresh from upstream cloud pricing API when configured; with MINICI_KEY, /v1/cloud/price (2s)\n\
                --format <table|markdown|json> Output format [default: table]; price_source is 'live', 'cached' or 'est. (static <date>)'"
         ),
@@ -2562,14 +2649,15 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
     let mut win_args = window::WindowArgs::default();
     let mut i = 0;
     while i < rest.len() {
-        if i + 1 >= rest.len()
-            && matches!(
-                rest[i].as_str(),
-                "--path" | "--repo" | "--from" | "--source" | "--target" | "--to" | "--out" | "--out-file" | "--format"
-                    | "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz"
-            )
-        {
-            usage_error(sub, &format!("{} needs a value", rest[i]));
+        let takes_value = matches!(
+            rest[i].as_str(),
+            "--path" | "--repo" | "--from" | "--source" | "--target" | "--to" | "--out" | "--out-file" | "--format"
+                | "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz"
+                | "--prs-per-week" | "--pushes-per-pr" | "--dev-hourly-rate"
+        );
+        if takes_value && i + 1 >= rest.len() {
+            eprintln!("⚠️ minici: option '{}' needs a value (see `minici {} --help`)", rest[i], sub);
+            std::process::exit(2);
         }
         match rest[i].as_str() {
             "--path" | "--repo" => {
@@ -2622,18 +2710,47 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
                     i += 1;
                 }
             }
+            // Legacy assumption flags: main() already registered their value, so only skip it here.
+            "--prs-per-week" | "--pushes-per-pr" | "--dev-hourly-rate" => i += 1,
             arg if !arg.starts_with('-') => {
                 target_mode = arg.to_string();
             }
-            _ => usage_error(sub, &format!("unknown option '{}'", rest[i])),
+            other => {
+                eprintln!("⚠️ minici: unknown option '{}' (see `minici {} --help`)", other, sub);
+                std::process::exit(2);
+            }
         }
         i += 1;
     }
-    if !matches!(format.as_str(), "table" | "markdown" | "md" | "json") {
-        usage_error(sub, &format!("unknown --format '{}' (use table, markdown, md, or json)", format));
-    }
     if !path.exists() {
-        usage_error(sub, &format!("path '{}' does not exist", path.display()));
+        eprintln!(
+            "⚠️ minici: path '{}' does not exist (pass a repository directory or workflow YAML with --path)",
+            path.display()
+        );
+        std::process::exit(2);
+    }
+    if !matches!(format.as_str(), "table" | "json" | "markdown" | "md") {
+        eprintln!("⚠️ minici: unknown --format '{}' (use table, markdown, md, or json)", format);
+        std::process::exit(2);
+    }
+    if sub == "migrate" {
+        const MIGRATE_TARGETS: &[&str] = &[
+            "github-arm64", "ubuntu-arm64", "ubuntu-24.04-arm", "arm64", "ubuntu-slim", "slim",
+            "self-hosted", "aws-ec2", "aws-spot", "spot", "gcp-spot", "azure-spot",
+            "gitlab-ci", "gitlab", "circleci", "azure-pipelines", "azure", "azure-devops",
+            "gcp-cloud-build", "gcp", "cloudbuild", "cloud-build", "aws-codebuild", "codebuild",
+            "codebuild-github-runner", "github-actions", "github", "bitbucket", "bitbucket-pipelines",
+            "buildkite", "jenkins", "blacksmith", "high-speed", "warpbuild", "buildjet", "depot",
+            "namespace", "runs-on", "runson", "macos-m2pro", "macos-arm64", "security",
+        ];
+        if !MIGRATE_TARGETS.contains(&target_mode.trim().to_ascii_lowercase().as_str()) {
+            eprintln!(
+                "⚠️ minici: unknown migration target '{}'. Use one of: {}",
+                target_mode,
+                MIGRATE_TARGETS.join(", ")
+            );
+            std::process::exit(2);
+        }
     }
     let telemetry = explicit_window_telemetry(&path, &win_args, live, format == "json");
     let plan = optimizer::run_surgical_optimizer_with_opts(
@@ -3955,32 +4072,50 @@ fn main() {
         }
 
         "cloud-price" => {
-            let mut instance = "c7g.xlarge".to_string();
+            let mut instance: Option<String> = None;
             let mut region = env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
             let mut live = false;
             let mut format = "table".to_string();
             let mut i = 0;
             while i < rest.len() {
-                match rest[i].as_str() {
-                    "--region" => {
-                        if i + 1 < rest.len() {
-                            region = rest[i + 1].clone();
-                            i += 1;
+                let flag = rest[i].as_str();
+                match flag {
+                    "--instance" | "--region" | "--format" => {
+                        if i + 1 >= rest.len() || rest[i + 1].starts_with("--") {
+                            eprintln!("❌ `{}` needs a value. See `minici cloud-price --help`.", flag);
+                            std::process::exit(1);
                         }
+                        match flag {
+                            "--instance" => instance = Some(rest[i + 1].clone()),
+                            "--region" => region = rest[i + 1].clone(),
+                            _ => format = rest[i + 1].clone(),
+                        }
+                        i += 1;
                     }
                     "--live" => live = true,
-                    "--format" => {
-                        if i + 1 < rest.len() {
-                            format = rest[i + 1].clone();
-                            i += 1;
-                        }
+                    arg if !arg.starts_with('-') => instance = Some(arg.to_string()),
+                    other => {
+                        eprintln!("❌ Unknown option `{}` for `minici cloud-price`. See `minici cloud-price --help`.", other);
+                        std::process::exit(1);
                     }
-                    arg if !arg.starts_with('-') => instance = arg.to_string(),
-                    _ => {}
                 }
                 i += 1;
             }
+            let Some(instance) = instance else {
+                eprintln!("❌ Missing instance type, e.g. `minici cloud-price c7g.xlarge --region us-east-1`.");
+                std::process::exit(1);
+            };
+            if format != "table" && format != "json" && format != "markdown" {
+                eprintln!("❌ Invalid --format `{}` (expected `table`, `markdown` or `json`).", format);
+                std::process::exit(1);
+            }
             let quote = providers::resolve_cloud_instance_price(&instance, &region, live);
+            if quote.source == "estimated_family_rate" {
+                eprintln!(
+                    "ℹ️ `{}` is not in the embedded catalog; the prices below are an estimate from the per-vCPU family rate.",
+                    quote.instance_type
+                );
+            }
             let price_source = catalog_remote::price_source_for(&quote.source);
             if format == "json" {
                 println!(
@@ -5073,6 +5208,35 @@ jobs:
         assert!(handle_mcp_jsonrpc_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#, &tmp)
             .unwrap()
             .contains(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn test_mcp_rejects_bad_arguments_per_tool() {
+        let tmp = std::env::temp_dir().join("minici_mcp_args_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".github/workflows")).unwrap();
+        let p = tmp.display();
+        // (tool, one bad argument, expected error fragment, one good argument)
+        let cases: Vec<(&str, String, &str, String)> = vec![
+            ("minici_breakdown", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", format!(r#"{{"path":"{}"}}"#, p)),
+            ("minici_diff", r#"{"compare_to":"no-such-ref"}"#.into(), "unknown ref", format!(r#"{{"compare_to":"{}"}}"#, p)),
+            ("minici_sync_live", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", r#"{"path":"owner/repo"}"#.into()),
+            ("minici_permissions", r#"{"vendor":"nonsense"}"#.into(), "unknown vendor", r#"{"vendor":"gitlab-ci"}"#.into()),
+            ("minici_anomalies", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", format!(r#"{{"path":"{}"}}"#, p)),
+            ("minici_shrink", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", format!(r#"{{"path":"{}"}}"#, p)),
+            ("minici_migrate", r#"{"target":"no-such-runner"}"#.into(), "unknown target", r#"{"target":"ubuntu-slim"}"#.into()),
+            ("minici_ask", r#"{"path":"/no/such/dir","question":"x"}"#.into(), "unknown path", r#"{"question":"How much?"}"#.into()),
+            ("minici_ask", r#"{"path":"."}"#.into(), "non-empty 'question'", r#"{"question":"How much?"}"#.into()),
+            ("list_assumptions", r#"{"window":"400d"}"#.into(), "", r#"{"window":"30d"}"#.into()),
+        ];
+        for (tool, bad, expect, good) in &cases {
+            let req = |args: &str| {
+                format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{}","arguments":{}}}}}"#, tool, args)
+            };
+            let resp = handle_mcp_jsonrpc_line(&req(bad), &tmp).unwrap();
+            assert!(resp.contains("\"isError\":true") && resp.contains(expect), "{} bad arg not rejected: {}", tool, resp);
+            assert!(mcp_validate_args(tool, good, &tmp).is_ok(), "{} good arg rejected", tool);
+        }
     }
 
     #[test]
@@ -6809,6 +6973,7 @@ jobs:
         assert!(dir.join(".vscode/mcp.json").is_file());
         assert!(dir.join(".cursor/mcp.json").is_file());
         assert!(dir.join(".git/hooks/pre-commit").is_file());
+        assert!(fs::read_to_string(dir.join(".git/hooks/pre-commit")).unwrap().contains("checkout-index"));
         assert!(dir.join(".agents/skills/minici-cost/SKILL.md").is_file());
         assert!(dir.join(".agents/skills/minici-cost/agents/openai.yaml").is_file());
         assert!(dir.join(".claude/skills/minici-cost/SKILL.md").is_file());

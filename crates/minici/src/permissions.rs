@@ -875,7 +875,7 @@ fn format_probe_status(code: u16) -> String {
     }
 }
 
-fn normalize_vendor_override(v: &str) -> Option<&'static str> {
+pub(crate) fn normalize_vendor_override(v: &str) -> Option<&'static str> {
     let low = v.trim().to_ascii_lowercase();
     match low.as_str() {
         "github" | "github-actions" | "gh" => Some("github"),
@@ -1356,6 +1356,10 @@ mod tests {
 
     #[test]
     fn test_write_scope_detection_and_all_5_coverage_tiers() {
+        // Tier counts assume no ambient provider token; clear them so a dev or CI shell can't skew the test.
+        for var in ["GITHUB_TOKEN", "GH_TOKEN", "MINICI_GITHUB_TOKEN", "GITLAB_TOKEN", "CIRCLE_TOKEN", "BITBUCKET_TOKEN"] {
+            env::remove_var(var);
+        }
         let risky = classify_scopes_for_write_risk(&[
             "repo".to_string(),
             "workflow".to_string(),

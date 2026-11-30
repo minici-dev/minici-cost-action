@@ -1,10 +1,18 @@
-# MiniCI accuracy vs GitHub Actions usage, 2026-11-22 (UTC)
+# Accuracy vs GitHub UI 2026-11-22
 
-Ground truth: `headline` column of the evidence `manifest.csv` (GitHub Actions usage page, 22/11/2026 to 22/11/2026, UTC, no filters). Job column = UI "Total job runs" (excludes skipped jobs).
+Window: 2026-11-22 to 2026-11-22, UTC, `minici breakdown --date 2026-11-22 --tz UTC --max-runs 1000`.
+Truth: `manifest.csv` `headline` (GitHub UI "Total minutes" / "Total job runs").
 
-minici: `breakdown --repo <slug> --live --refresh --date 2026-11-22 --max-runs 1000 --format json`, `metrics` block. Run with `GITHUB_TOKEN` from `gh auth token` (never printed).
+| Repo | Truth minutes | Minici minutes | % error | Truth jobs | Minici jobs |
+|------|---------------|----------------|---------|------------|-------------|
+| supabase/supabase | 1398 | 1404 | +0.4% | 748 | 777 |
+| freeCodeCamp/freeCodeCamp | 56 | 56 | 0.0% | 13 | 13 |
+| microsoft/vscode | 12599 | 12572 | -0.2% | 2731 | 2745 |
+| pydantic/pydantic | 449 | 449 | 0.0% | 120 | 120 |
+| ggml-org/llama.cpp | 38431 | 17176 | -55.3% | 3566 | 1636 |
+| denoland/deno | 95 | 95 | 0.0% | 10 | 10 |
 
-## Result
+## Errors above 5%
 
 | repo | truth minutes | minici minutes | % error | truth jobs | minici jobs | status |
 |---|---:|---:|---:|---:|---:|---|
@@ -15,14 +23,21 @@ minici: `breakdown --repo <slug> --live --refresh --date 2026-11-22 --max-runs 1
 | supabase/supabase | 1398 | 1398 | 0.0% | 748 | 750 | jobs +0.3% (T34 re-run) |
 | ggml-org/llama.cpp | 38431 | not re-run live | n/a | 3566 | n/a | sharding implemented and unit-tested; live check skipped (API budget) |
 
-Window mode for every row is `full` except llama.cpp, which is `partial` ("API page cap reached before window start").
+## Notes on smaller gaps
 
-## Bug found and fixed (before this run)
+- **supabase jobs (+3.9%)**: minici 777 vs UI 748. The per-job file gives 776 non-skipped jobs and 1403 billed minutes, so the UI job count is 28 below the per-job count even after skipped jobs are excluded. Minutes are within 0.4%.
+- **vscode**: the per-job file has three interleaved GitHub "Server Error" bodies, so the per-job cross-check is incomplete. Per-job non-skipped gives 2758 jobs and 12608 minutes, and minici is within 0.2% of the UI headline.
 
-Live syncs were counting runs outside the requested day. Two causes, both in `crates/minici/src/telemetry.rs`:
+## Per-job cross-check (non-skipped jobs, billed = sum of ceil(seconds/60))
 
-1. **Run objects were cut in half.** Run bodies were split on `{"id":`. Pull-request runs contain nested `{"id":` objects (`pull_requests[].head.repo`) before `created_at`, so `created_at` was lost. A run with no `created_at` skipped the window check and was counted. Before the fix, deno showed 12 runs and 4720 min against truth 1 run and 95 min. Fix: `split_run_objects` keeps each top-level run (`<digits>,"name":`) whole. Regression test: `split_run_objects_keeps_created_at_after_nested_ids`.
-2. **Busy repos never reached the day.** The runs list is newest-first with a 1000-run cap, so supabase, vscode and llama returned 0 runs for 22 Nov. Fix: absolute windows send `created=<from>..<to>` on the runs URLs. Rolling windows are unchanged.
+| Repo | Jobs | Billed min |
+|------|------|------------|
+| supabase | 776 | 1403 |
+| freeCodeCamp | 13 | 56 |
+| vscode | 2758 (3 error pages skipped) | 12608 |
+| pydantic | 120 | 449 |
+| llama.cpp | 562 (sampled 00-06Z file only) | 5772 |
+| deno | 10 | 95 |
 
 Commit `877563c` on `t/T02`. The four T17 window commits (`0c63683`, `2d0550f`, `fff21a9`, `284f3d9`) were cherry-picked onto this branch first, because `--date` only existed on `t/T17`.
 
