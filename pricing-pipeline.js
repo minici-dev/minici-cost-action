@@ -48,7 +48,19 @@ export const SKU_LABEL_MAP = {
   "aws-codebuild": {
     "Build-Min:Linux:g1.small": "BUILD_GENERAL1_SMALL",
     "Build-Min:Linux:g1.medium": "BUILD_GENERAL1_MEDIUM",
-    "Build-Min:ARM:g1.small": "BUILD_ARM1_SMALL"
+    "Build-Min:Linux:g1.large": "BUILD_GENERAL1_LARGE",
+    "Build-Min:Linux:g1.xlarge": "BUILD_GENERAL1_XLARGE",
+    "Build-Min:Linux:g1.2xlarge": "BUILD_GENERAL1_2XLARGE",
+    "Build-Min:ARM:g1.small": "BUILD_ARM1_SMALL",
+    "Build-Min:ARM:g1.medium": "BUILD_ARM1_MEDIUM",
+    "Build-Min:ARM:g1.large": "BUILD_ARM1_LARGE",
+    "Build-Min:ARM:g1.xlarge": "BUILD_ARM1_XLARGE",
+    "Build-Min:ARM:g1.2xlarge": "BUILD_ARM1_2XLARGE",
+    "Build-Min:LinuxGPU:g1.small": "LINUX_GPU_SMALL",
+    "Build-Min:LinuxGPU:g1.large": "LINUX_GPU_LARGE",
+    "Build-Min:Windows:g1.medium": "WINDOWS_MEDIUM",
+    "Build-Min:Windows:g1.large": "WINDOWS_LARGE",
+    "Build-Min:Windows:g1.xlarge": "WINDOWS_XLARGE"
   },
   "gcp-cloud-build": {
     "e2-standard-2": "cloudbuild-e2-standard-2"
@@ -58,9 +70,24 @@ export const SKU_LABEL_MAP = {
     "parallel-job-month": "azure-pipelines-ms-hosted"
   },
   circleci: {
+    "(x86) Docker/Small": "docker-small",
     "(x86) Docker/Medium": "docker-medium",
+    "(x86) Docker/Medium+": "docker-medium+",
     "(x86) Docker/Large": "docker-large",
-    "(Arm) Docker/Medium": "circleci-arm-medium"
+    "(x86) Docker/X-large": "docker-xlarge",
+    "(x86) Docker/2 X-large": "docker-2xlarge",
+    "(x86) Docker/2 X-large+": "docker-2xlarge+",
+    "(x86) Docker (Gen 2)/Small": "docker-small.gen2",
+    "(x86) Docker (Gen 2)/Medium": "docker-medium.gen2",
+    "(x86) Docker (Gen 2)/Medium+": "docker-medium+.gen2",
+    "(x86) Docker (Gen 2)/Large": "docker-large.gen2",
+    "(x86) Docker (Gen 2)/X-large": "docker-xlarge.gen2",
+    "(x86) Docker (Gen 2)/2 X-large": "docker-2xlarge.gen2",
+    "(x86) Docker (Gen 2)/2 X-large+": "docker-2xlarge+.gen2",
+    "(Arm) Docker/Medium": "circleci-arm-medium",
+    "(Arm) Docker/Large": "arm.large",
+    "(Arm) Docker/X-large": "arm.xlarge",
+    "(Arm) Docker/2 X-large": "arm.2xlarge"
   },
   "gitlab-ci": {
     "Linux x86-64/small": "saas-linux-small-amd64",
