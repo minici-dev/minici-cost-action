@@ -40,9 +40,13 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 echo "⏳ Downloading ${ASSET} from ${REPO} (${VERSION})..."
+# MINICI_ASSET_DIR installs from local assets, so a candidate build can be tested before a release exists.
+fetch() {
+  if [ -n "${MINICI_ASSET_DIR:-}" ]; then cp "${MINICI_ASSET_DIR}/$1" "$2"; else curl -fsSL "${BASE_URL}/$1" -o "$2"; fi
+}
 INSTALLED_PREBUILT=0
-if curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMP_DIR}/minici" 2>/dev/null \
-  && curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${TMP_DIR}/SHA256SUMS.txt" 2>/dev/null; then
+if fetch "${ASSET}" "${TMP_DIR}/minici" 2>/dev/null \
+  && fetch "SHA256SUMS.txt" "${TMP_DIR}/SHA256SUMS.txt" 2>/dev/null; then
   EXPECTED="$(grep " ${ASSET}\$" "${TMP_DIR}/SHA256SUMS.txt" | awk '{print $1}' || true)"
   if [ -z "$EXPECTED" ]; then
     echo "❌ Release asset ${ASSET} missing from SHA256SUMS.txt! Refusing unverified binary."
@@ -70,6 +74,9 @@ if curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMP_DIR}/minici" 2>/dev/null \
 fi
 
 if [ "$INSTALLED_PREBUILT" = "0" ]; then
+  for tool in git cargo; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "❌ No usable prebuilt binary and '$tool' is missing for the source fallback. Install $tool, or use the release asset for your glibc." >&2; exit 1; }
+  done
   echo "⚙️ Verified release asset + SHA256SUMS.txt not yet cached; compiling std-only Rust binary from source..."
   git init -q "${TMP_DIR}/src"
   git -C "${TMP_DIR}/src" fetch --depth 1 "https://github.com/${REPO}.git" "${SOURCE_REF}"
