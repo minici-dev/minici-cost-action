@@ -2361,13 +2361,23 @@ fn print_subcommand_help(sub: &str) {
         ),
         "migrate" => println!(
             "Usage: minici migrate [OPTIONS]\n\n\
-             Evaluate or apply verified runner and platform migrations, with a cost payback verdict.\n\n\
+             Evaluate or apply verified runner and platform migrations, with a cost payback verdict.\n\
+             Dry-run by default: nothing is written unless --apply is given.\n\n\
              OPTIONS:\n\
                --path, --repo <DIR_OR_FILE>   Repository directory or workflow YAML [default: .]\n\
-               --to, --target <TARGET>        github-arm64, ubuntu-slim, self-hosted, aws-spot, gitlab-ci, circleci, or bitbucket\n\
+               --to, --target <TARGET>        Runner or platform to migrate to [default: arm64]\n\
+                                              Runner: github-arm64, ubuntu-slim, self-hosted, aws-spot\n\
+                                              Platform: gitlab-ci, circleci, azure-pipelines, bitbucket,\n\
+                                                        buildkite, jenkins, aws-codebuild, gcp-cloud-build\n\
+               --from, --source <VENDOR>      Source vendor, when auto-detection is not enough\n\
+               --out, --out-file <FILE>       Write the converted workflow to FILE instead of in place\n\
+               --allow-near                   With --apply, also write NEAR edits\n\
                --apply, --write               Write verified runner migrations to disk\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json> Output format [default: table]\n\n\
+             EXAMPLES:\n\
+               minici migrate --path . --to gitlab-ci\n\
+               minici migrate --path .github/workflows/ci.yml --to github-arm64 --apply"
         ),
         "catalog" => println!(
             "Usage: minici catalog [list|sync|set|reset] [OPTIONS]\n\n\
@@ -2556,6 +2566,16 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
     let mut win_args = window::WindowArgs::default();
     let mut i = 0;
     while i < rest.len() {
+        let takes_value = matches!(
+            rest[i].as_str(),
+            "--path" | "--repo" | "--from" | "--source" | "--target" | "--to" | "--out" | "--out-file" | "--format"
+                | "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz"
+                | "--prs-per-week" | "--pushes-per-pr" | "--dev-hourly-rate"
+        );
+        if takes_value && i + 1 >= rest.len() {
+            eprintln!("⚠️ minici: option '{}' needs a value (see `minici {} --help`)", rest[i], sub);
+            std::process::exit(2);
+        }
         match rest[i].as_str() {
             "--path" | "--repo" => {
                 if i + 1 < rest.len() {
@@ -2607,12 +2627,47 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
                     i += 1;
                 }
             }
+            // Legacy assumption flags: main() already registered their value, so only skip it here.
+            "--prs-per-week" | "--pushes-per-pr" | "--dev-hourly-rate" => i += 1,
             arg if !arg.starts_with('-') => {
                 target_mode = arg.to_string();
             }
-            _ => {}
+            other => {
+                eprintln!("⚠️ minici: unknown option '{}' (see `minici {} --help`)", other, sub);
+                std::process::exit(2);
+            }
         }
         i += 1;
+    }
+    if !path.exists() {
+        eprintln!(
+            "⚠️ minici: path '{}' does not exist (pass a repository directory or workflow YAML with --path)",
+            path.display()
+        );
+        std::process::exit(2);
+    }
+    if !matches!(format.as_str(), "table" | "json" | "markdown" | "md") {
+        eprintln!("⚠️ minici: unknown --format '{}' (use table, json, or markdown)", format);
+        std::process::exit(2);
+    }
+    if sub == "migrate" {
+        const MIGRATE_TARGETS: &[&str] = &[
+            "github-arm64", "ubuntu-arm64", "ubuntu-24.04-arm", "arm64", "ubuntu-slim", "slim",
+            "self-hosted", "aws-ec2", "aws-spot", "spot", "gcp-spot", "azure-spot",
+            "gitlab-ci", "gitlab", "circleci", "azure-pipelines", "azure", "azure-devops",
+            "gcp-cloud-build", "gcp", "cloudbuild", "cloud-build", "aws-codebuild", "codebuild",
+            "codebuild-github-runner", "github-actions", "github", "bitbucket", "bitbucket-pipelines",
+            "buildkite", "jenkins", "blacksmith", "high-speed", "warpbuild", "buildjet", "depot",
+            "namespace", "runs-on", "runson", "macos-m2pro", "macos-arm64", "security",
+        ];
+        if !MIGRATE_TARGETS.contains(&target_mode.trim().to_ascii_lowercase().as_str()) {
+            eprintln!(
+                "⚠️ minici: unknown migration target '{}'. Use one of: {}",
+                target_mode,
+                MIGRATE_TARGETS.join(", ")
+            );
+            std::process::exit(2);
+        }
     }
     let telemetry = explicit_window_telemetry(&path, &win_args, live, format == "json");
     let plan = optimizer::run_surgical_optimizer_with_opts(
