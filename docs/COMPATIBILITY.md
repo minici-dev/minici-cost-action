@@ -1,6 +1,6 @@
 # MiniCI Compatibility
 
-Verification status per client. Tested on macOS (Darwin 24.1.0) with Claude Code 2.1.309. The Claude Code, MCP and plugin checks were re-run on 2026-11-29 against a `minici` debug build of `t/T20` merged with `t/T17` (which includes `t/T15`); the server reports `serverInfo.version` 0.9.0. The Agent SDK examples were last run on 2026-11-24 with `claude-agent-sdk` 0.2.188 (Python) and `@anthropic-ai/claude-agent-sdk` 0.3.331 (TypeScript). They were not re-run on 2026-11-29 because the Python package is not installed on the test machine.
+Verification status per client. Tested on macOS (Darwin 24.1.0) with Claude Code 2.1.309. The Claude Code, MCP, plugin and Agent SDK checks were re-run on 2026-11-30 against a `minici` debug build of `t/T20` merged with `t/T17` (which includes `t/T15`); the server reports `serverInfo.version` 0.9.0. Agent SDK versions: `claude-agent-sdk` 0.2.189 (Python, installed in a scratch venv) and `@anthropic-ai/claude-agent-sdk` 0.3.332 (TypeScript, installed in a scratch directory). Claude Desktop was not run.
 
 ## Claude
 
@@ -18,11 +18,11 @@ Verification status per client. Tested on macOS (Darwin 24.1.0) with Claude Code
 | 2025-11-25 | 2025-06-18 |
 | (none) | 2025-06-18 |
 
-`tools/list` schemas validate under JSON Schema draft 2020-12 (`Draft202012Validator.check_schema`).
+`tools/list` schemas validate under JSON Schema draft 2020-12 (`Draft202012Validator.check_schema`, jsonschema 4.26.0, 2026-11-30: all 9 valid).
 
 Window and assumptions params (T15/T17), 9 tools:
 
-- `window` (`days`) is advertised on `minici_breakdown` and `minici_sync_live`. Both handlers read it.
+- The window keys (`window`, `days`, `date`, `since`, `until`, `tz`) are advertised on `minici_breakdown` and `minici_sync_live`. Both handlers read them through `mcp_window_args`.
 - `minici_diff` no longer advertises a window. Its handler ignored `window`, `days`, `date`, `since`, `until` and `tz`: two calls with `days` 7 and 90 returned the same cached result. A windowed diff needs base and head analysis windowed. That is a follow-up.
 - `assumptions` is advertised on the 7 cost tools (`minici_breakdown`, `minici_diff`, `minici_permissions`, `minici_anomalies`, `minici_shrink`, `minici_migrate`, `minici_ask`). `mcp_tools_list_exposes_assumptions_on_cost_tools` pins that set. `minici_sync_live` and `list_assumptions` do not advertise it.
 - The ticket's "every tool exposes window + assumptions" is not met. Seven tools have no window param because they do not read a window. Advertising one would be a no-op. Open question.
@@ -41,7 +41,7 @@ Project scope (writes `.mcp.json`, shared with the team):
 claude mcp add --scope project minici -- minici mcp --path .
 ```
 
-Verified 2026-11-29: user scope added in an isolated `CLAUDE_CONFIG_DIR`. Project scope in a scratch directory wrote `.mcp.json` with `type: stdio`. `claude mcp list` shows the project entry as `Pending approval` until a user approves it in an interactive `claude` session.
+Verified 2026-11-30: user scope added in an isolated `CLAUDE_CONFIG_DIR`, and `claude mcp list` reported `minici ... ✔ Connected`. Project scope in a scratch directory wrote `.mcp.json` with `type: stdio`. On 2026-11-29, `claude mcp list` showed the project entry as `Pending approval` until a user approved it in an interactive `claude` session.
 
 Caveat: inside this repo, `.mcp.json` already defines `minici`, so `claude mcp list` reports it in two scopes. Remove one of them.
 
@@ -60,7 +60,7 @@ claude -p --mcp-config mcp.json --strict-mcp-config \
 {"mcpServers":{"minici":{"command":"minici","args":["mcp","--path","/abs/path/to/repo"]}}}
 ```
 
-Result on 2026-11-29, run with `mcp.json` pointing at the built debug binary: `subtype: success`, `is_error: false`, `result: DONE`, `num_turns: 3`, no permission denials, `total_cost_usd` 0.0031. Earlier run on 2026-11-24: cost $0.104.
+Result on 2026-11-30, run with `mcp.json` pointing at the built debug binary: `subtype: success`, `is_error: false`, `result: DONE`, `num_turns: 3`, no permission denials, `total_cost_usd` 0.0054. A `stream-json` re-run (cost 0.0029) showed the `mcp__minici__minici_breakdown` tool_use event. Earlier runs: 2026-11-29 cost $0.0031; 2026-11-24 cost $0.104.
 
 ### Claude Desktop
 
@@ -80,7 +80,7 @@ Not run: Claude Desktop is not installed on the test machine. If Desktop cannot 
 
 ### Claude Agent SDK
 
-Python (`claude-agent-sdk` 0.2.188). Verified run: `minici` connected, `success`, `DONE`, cost $0.0064.
+Python (`claude-agent-sdk` 0.2.189). Verified 2026-11-30: `minici` connected, `success`, `DONE`, cost $0.0102.
 
 ```python
 import anyio
@@ -111,7 +111,7 @@ async def main() -> None:
 anyio.run(main)
 ```
 
-TypeScript (`@anthropic-ai/claude-agent-sdk` 0.3.331). Verified run: `minici` connected, `success`, `DONE`, cost $0.0019.
+TypeScript (`@anthropic-ai/claude-agent-sdk` 0.3.332). Verified 2026-11-30: `minici` connected, `success`, `DONE`, cost $0.0018.
 
 ```js
 import { query } from "@anthropic-ai/claude-agent-sdk";
@@ -142,10 +142,10 @@ Both runs used a `minici` symlink on PATH pointing at the merged debug build. `m
 
 ### Plugin, skill and hooks
 
-- `claude plugin validate <repo>` validates `.claude-plugin/marketplace.json` and reports `success: true`. `claude plugin validate .claude-plugin/plugin.json --json` validates the plugin itself: `success: true`, no errors. The safety scan and policy review are not part of that command.
-- `skills/minici-cost/SKILL.md` frontmatter has only `name` and `description`. `name` matches the directory. `description` includes the "Use this skill whenever..." trigger (checked 2026-11-29).
+- `claude plugin validate .` reports "Validation passed" on 2026-11-30, with no findings. `claude plugin validate .claude-plugin/plugin.json --json` validates the plugin itself: `success: true`, no errors or warnings. The safety scan and policy review are not part of that command.
+- `skills/minici-cost/SKILL.md` frontmatter has only `name` and `description`. `name` matches the directory. `description` includes the "Use this skill whenever..." trigger (checked 2026-11-30).
 - The plugin ships no hooks of its own. `init-hooks` writes two:
-  - PreToolUse (`Edit|Write|MultiEdit`): `minici breakdown --path . --hook pre-tool-use`. 0.018 s wall time on macOS (2026-11-29, debug build).
-  - PostToolUse (`Edit|Write|MultiEdit`): `minici diff --path . --compare-to HEAD`. 0.090 s on macOS (2026-11-29, debug build).
+  - PreToolUse (`Edit|Write|MultiEdit`): `minici breakdown --path . --hook pre-tool-use`. 0.01 s wall time on macOS (2026-11-30, debug build).
+  - PostToolUse (`Edit|Write|MultiEdit`): `minici diff --path . --compare-to HEAD`. 0.09 s on macOS (2026-11-30, debug build).
   - Both are under the 200 ms budget. Both commands are plain argv with no shell syntax, so they should run on Windows if `minici` is on PATH. Windows not tested.
 - Windows gap: `skills/minici-cost/scripts/ensure_minici.sh` is bash-only (`#!/usr/bin/env bash`, `set -euo pipefail`). `SKILL.md` tells the agent to run it with `bash`. There is no PowerShell counterpart.
