@@ -2338,6 +2338,7 @@ mod tests {
 
     #[test]
     fn test_vendor_precedence_and_scaling() {
+        let _guard = crate::assumptions::SCOPE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let bb = resolve_runner_sku("bitbucket-16x");
         assert_eq!(bb.provider, "bitbucket");
         assert_eq!(bb.vcpus, 32);

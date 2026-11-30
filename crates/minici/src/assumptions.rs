@@ -247,6 +247,10 @@ pub fn list_json() -> String {
     format!("{{\"assumptions\":[{}]}}", items.join(","))
 }
 
+// Serialises tests that hold a `RequestScope` or read assumption-scaled rates, since the overrides are process-global.
+#[cfg(test)]
+pub(crate) static SCOPE_TESTS: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,9 +300,6 @@ mod tests {
             ]
         );
     }
-
-    // Serialises the tests that hold a `RequestScope`, since scopes must not overlap.
-    static SCOPE_TESTS: Mutex<()> = Mutex::new(());
 
     #[test]
     fn request_scope_applies_then_restores() {
