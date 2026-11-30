@@ -67,6 +67,8 @@ REQS=$(
   call 207 minici_migrate '{"path":"'"$FIX"'","target":"not-a-target"}'
   call 108 minici_ask '{"question":"What is our monthly CI cost?","path":"'"$FIX"'"}'
   call 208 minici_ask '{"path":"'"$FIX"'"}'
+  call 109 list_assumptions '{}'
+  call 209 list_assumptions '{"path":"/no/such/dir"}'
 )
 
 printf '%s\n' "$REQS" | "$BIN" mcp --path "$FIX" > "$OUT" 2> "$FIX/stderr.log"
@@ -82,10 +84,10 @@ else
   printf 'initialize   FAIL  %s\n' "$INIT"; FAILS=$((FAILS+1))
 fi
 
-TOOLS="minici_breakdown minici_diff minici_sync_live minici_permissions minici_anomalies minici_shrink minici_migrate minici_ask"
+TOOLS="minici_breakdown minici_diff minici_sync_live minici_permissions minici_anomalies minici_shrink minici_migrate minici_ask list_assumptions"
 WANT=$(printf '%s\n' $TOOLS | jq -Rsc 'split("\n") | map(select(length > 0)) | sort')
 if resp 2 | jq -e --argjson want "$WANT" '[.result.tools[].name] | sort == $want' >/dev/null 2>&1; then
-  printf 'tools/list   PASS  8 tools advertised\n'
+  printf 'tools/list   PASS  9 tools advertised\n'
 else
   printf 'tools/list   FAIL  expected %s\n' "$WANT"; FAILS=$((FAILS+1))
 fi
