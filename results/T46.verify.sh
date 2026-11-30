@@ -16,10 +16,11 @@ fail=0
 
 # check <label> <want: exit code | not2> <cwd> <args...>
 # Runs with a cleared env (no provider tokens) and from the given cwd.
+# Proxy to a closed port: fake-project fetches fail at once, so the run stays offline and fast.
 check() {
   local label="$1" want="$2" dir="$3" code=0
   shift 3
-  (cd "$dir" && env -i PATH=/usr/bin:/bin HOME="$HOME" "$BIN" "$@") >"$WORK/out" 2>"$WORK/err" || code=$?
+  (cd "$dir" && env -i PATH=/usr/bin:/bin HOME="$HOME" HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 "$BIN" "$@") >"$WORK/out" 2>"$WORK/err" || code=$?
   echo "exit=$code  $label  (cwd: $(basename "$dir"))"
   if [ "$want" = "not2" ]; then
     if [ "$code" -eq 2 ] || grep -q "unknown option" "$WORK/err"; then

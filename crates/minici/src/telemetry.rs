@@ -1877,6 +1877,11 @@ pub fn pull_gitlab_telemetry_csv(
             let out = cmd
                 .output()
                 .map_err(|_| format!("Failed to reach GitLab Jobs API for {}", project_id_or_slug))?;
+            // Transport failure (no route, refused, DNS): retrying only adds minutes of sleep.
+            if !out.status.success() {
+                let _ = fs::remove_file(&hdr_file);
+                return Err(format!("Failed to reach GitLab Jobs API for {}", project_id_or_slug));
+            }
             body = String::from_utf8_lossy(&out.stdout).to_string();
             if body.trim_start().starts_with('[') {
                 break;
