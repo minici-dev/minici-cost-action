@@ -1323,7 +1323,8 @@ fn scaffold_init_hooks(target: &Path) -> (PathBuf, PathBuf, PathBuf) {
         let pre_commit = git_dir.join("hooks").join("pre-commit");
         if !pre_commit.exists() {
             let _ = fs::create_dir_all(git_dir.join("hooks"));
-            let hook_sh = "#!/usr/bin/env sh\n# MiniCI non-blocking (< 2 ms) pre-commit CI cost delta guard\nif command -v minici >/dev/null 2>&1; then\n  minici diff --path . --compare-to HEAD || true\nfi\nexit 0\n";
+            // Judges the staged snapshot (index export), not the working tree, so unstaged workflows don't leak into the verdict.
+            let hook_sh = "#!/usr/bin/env sh\n# MiniCI non-blocking pre-commit CI cost delta guard\nif command -v minici >/dev/null 2>&1; then\n  d=$(mktemp -d) || exit 0\n  git checkout-index -a --prefix=\"$d/\" && minici diff --path \"$d\" --compare-to HEAD || true\n  rm -rf \"$d\"\nfi\nexit 0\n";
             if fs::write(&pre_commit, hook_sh).is_ok() {
                 #[cfg(unix)]
                 {
@@ -6788,6 +6789,7 @@ jobs:
         assert!(dir.join(".vscode/mcp.json").is_file());
         assert!(dir.join(".cursor/mcp.json").is_file());
         assert!(dir.join(".git/hooks/pre-commit").is_file());
+        assert!(fs::read_to_string(dir.join(".git/hooks/pre-commit")).unwrap().contains("checkout-index"));
         assert!(dir.join(".agents/skills/minici-cost/SKILL.md").is_file());
         assert!(dir.join(".agents/skills/minici-cost/agents/openai.yaml").is_file());
         assert!(dir.join(".claude/skills/minici-cost/SKILL.md").is_file());
