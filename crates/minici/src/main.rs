@@ -2409,7 +2409,7 @@ fn print_subcommand_help(sub: &str) {
                --apply, --write               Write verified comment-preserving patches to disk\n\
                --allow-near                   With --apply, also write NEAR edits (pip->uv, flake8/black->ruff, pre-commit->prek, cargo test->nextest). NOT_EQUIVALENT edits are never written\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]"
         ),
         "apply" => println!(
             "Usage: minici apply [OPTIONS]\n\n\
@@ -2434,8 +2434,9 @@ fn print_subcommand_help(sub: &str) {
              OPTIONS:\n\
                --path, --repo <DIR_OR_FILE>   Repository directory or workflow YAML [default: .]\n\
                --apply, --write               Write verified YAML patches + .minici/rust-everywhere/<tool>/ crates to disk\n\
+               --out-file <FILE>              Write the verified YAML patch to FILE instead of editing in place\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]"
         ),
         "migrate" => println!(
             "Usage: minici migrate [OPTIONS]\n\n\
@@ -2452,7 +2453,7 @@ fn print_subcommand_help(sub: &str) {
                --allow-near                   With --apply, also write NEAR edits\n\
                --apply, --write               Write verified runner migrations to disk\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]\n\n\
+               --format <table|markdown|json|md> Output format [default: table]\n\n\
              EXAMPLES:\n\
                minici migrate --path . --to gitlab-ci\n\
                minici migrate --path .github/workflows/ci.yml --to github-arm64 --apply"
@@ -2509,7 +2510,7 @@ fn print_subcommand_help(sub: &str) {
              OPTIONS:\n\
                --path, --repo <PATH_OR_URL>   Repository directory or GitHub slug [default: .]\n\
                --compare-to <REF_OR_PATH>     Optional base Git ref for PR diff questions\n\
-               --format <table|markdown|json> Output format [default: table]\n\
+               --format <table|markdown|json|md> Output format [default: table]\n\
                --llm-url <BASE_URL>           OpenAI-compatible base URL (opt-in; env MINICI_LLM_URL)\n\
                --llm-model <MODEL>            Model name for the LLM endpoint (env MINICI_LLM_MODEL)"
         ),
@@ -2729,7 +2730,7 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
         std::process::exit(2);
     }
     if !matches!(format.as_str(), "table" | "json" | "markdown" | "md") {
-        eprintln!("⚠️ minici: unknown --format '{}' (use table, json, or markdown)", format);
+        eprintln!("⚠️ minici: unknown --format '{}' (use table, markdown, md, or json)", format);
         std::process::exit(2);
     }
     if sub == "migrate" {
