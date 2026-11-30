@@ -189,6 +189,76 @@ fn mcp_tools_json() -> String {
     MCP_TOOLS_TEMPLATE.replace("__WINDOW__", MCP_WINDOW_PROPS)
 }
 
+// Rejects values the tool would otherwise ignore or misread, so an agent never acts on an answer to a question it did not ask.
+fn mcp_validate_args(tool: &str, raw: &str, target: &Path) -> Result<(), String> {
+    if let Some(p) = extract_json_str(raw, "path") {
+        if !Path::new(&p).exists() && !is_owner_repo_slug(&p) {
+            return Err(format!("unknown path '{}': use an existing local directory or a public owner/repo", p));
+        }
+    }
+    mcp_window_args(raw).resolve(now_epoch_s()).map(|_| ())?;
+    match tool {
+        "minici_diff" => {
+            if let Some(r) = extract_json_str(raw, "compare_to") {
+                let is_ref = Command::new("git")
+                    .arg("-C")
+                    .arg(target)
+                    .args(["rev-parse", "--verify", "--quiet", &r])
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                if !Path::new(&r).exists() && !is_ref {
+                    return Err(format!("unknown ref '{}': not a git ref in {} and not an existing path", r, target.display()));
+                }
+            }
+        }
+        "minici_permissions" => {
+            if let Some(v) = extract_json_str(raw, "vendor") {
+                if permissions::normalize_vendor_override(&v).is_none() {
+                    return Err(format!("unknown vendor '{}': use github, gitlab-ci, circleci or bitbucket", v));
+                }
+            }
+        }
+        "minici_migrate" => {
+            if let Some(f) = extract_json_str(raw, "from") {
+                if permissions::normalize_vendor_override(&f).is_none() {
+                    return Err(format!("unknown from '{}': use github-actions, gitlab-ci, circleci or bitbucket", f));
+                }
+            }
+            if let Some(t) = extract_json_str(raw, "target").or_else(|| extract_json_str(raw, "to")) {
+                if !mcp_known_target(&t) {
+                    return Err(format!("unknown target '{}': use github-arm64, ubuntu-slim, self-hosted, aws-spot, gitlab-ci, circleci or bitbucket", t));
+                }
+            }
+        }
+        "minici_ask" => {
+            let question = extract_json_str(raw, "question").or_else(|| extract_json_str(raw, "query"));
+            if question.map_or(true, |q| q.trim().is_empty()) {
+                return Err("minici_ask needs a non-empty 'question'".to_string());
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn is_owner_repo_slug(p: &str) -> bool {
+    match p.split_once('/') {
+        Some((owner, repo)) => !owner.is_empty() && !owner.starts_with('.') && !repo.is_empty() && !repo.contains('/') && !p.contains(char::is_whitespace),
+        None => false,
+    }
+}
+
+// Named modes the optimizer switches on; any other target must resolve to a priced SKU in the catalog.
+fn mcp_known_target(t: &str) -> bool {
+    const NAMED: &[&str] = &[
+        "ubuntu-arm64", "github-arm64", "arm64", "ubuntu-24.04-arm", "ubuntu-slim", "slim", "blacksmith", "high-speed",
+        "warpbuild", "buildjet", "depot", "namespace", "runs-on", "runson", "aws-spot", "gcp-spot", "azure-spot",
+        "self-hosted", "aws-ec2", "codebuild-github-runner", "codebuild-runner", "gitlab-ci", "circleci", "bitbucket",
+    ];
+    NAMED.contains(&t) || t == "ubuntu-latest" || catalog::resolve_runner_sku(t).sku_label != "ubuntu-latest"
+}
+
 pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String> {
     let trimmed = line.trim();
     if trimmed.is_empty() {
@@ -227,7 +297,14 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
             let target_arg = extract_json_str(trimmed, "path")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| default_path.to_path_buf());
-            let want_compact = !(trimmed.contains("\"compact\":false") || trimmed.contains("\"compact\": false"));
+            if let Err(e) = mcp_validate_args(&tool_name, trimmed, &target_arg) {
+                let text = engine::json_escape(&format!("{{\"error\":\"{}\"}}", engine::json_escape(&e)));
+                return Some(format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{}\"}}],\"isError\":true}}}}",
+                    id, text
+                ));
+            }
+            let want_compact =!(trimmed.contains("\"compact\":false") || trimmed.contains("\"compact\": false"));
             let mut is_error = false;
             let payload_json = match tool_name.as_str() {
                 "minici_diff" => {
@@ -5052,6 +5129,35 @@ jobs:
         assert!(handle_mcp_jsonrpc_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#, &tmp)
             .unwrap()
             .contains(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn test_mcp_rejects_bad_arguments_per_tool() {
+        let tmp = std::env::temp_dir().join("minici_mcp_args_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".github/workflows")).unwrap();
+        let p = tmp.display();
+        // (tool, one bad argument, expected error fragment, one good argument)
+        let cases: Vec<(&str, String, &str, String)> = vec![
+            ("minici_breakdown", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", format!(r#"{{"path":"{}"}}"#, p)),
+            ("minici_diff", r#"{"compare_to":"no-such-ref"}"#.into(), "unknown ref", format!(r#"{{"compare_to":"{}"}}"#, p)),
+            ("minici_sync_live", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", r#"{"path":"owner/repo"}"#.into()),
+            ("minici_permissions", r#"{"vendor":"nonsense"}"#.into(), "unknown vendor", r#"{"vendor":"gitlab-ci"}"#.into()),
+            ("minici_anomalies", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", format!(r#"{{"path":"{}"}}"#, p)),
+            ("minici_shrink", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", format!(r#"{{"path":"{}"}}"#, p)),
+            ("minici_migrate", r#"{"target":"no-such-runner"}"#.into(), "unknown target", r#"{"target":"ubuntu-slim"}"#.into()),
+            ("minici_ask", r#"{"path":"/no/such/dir","question":"x"}"#.into(), "unknown path", r#"{"question":"How much?"}"#.into()),
+            ("minici_ask", r#"{"path":"."}"#.into(), "non-empty 'question'", r#"{"question":"How much?"}"#.into()),
+            ("list_assumptions", r#"{"window":"400d"}"#.into(), "", r#"{"window":"30d"}"#.into()),
+        ];
+        for (tool, bad, expect, good) in &cases {
+            let req = |args: &str| {
+                format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{}","arguments":{}}}}}"#, tool, args)
+            };
+            let resp = handle_mcp_jsonrpc_line(&req(bad), &tmp).unwrap();
+            assert!(resp.contains("\"isError\":true") && resp.contains(expect), "{} bad arg not rejected: {}", tool, resp);
+            assert!(mcp_validate_args(tool, good, &tmp).is_ok(), "{} good arg rejected", tool);
+        }
     }
 
     #[test]

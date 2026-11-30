@@ -875,7 +875,7 @@ fn format_probe_status(code: u16) -> String {
     }
 }
 
-fn normalize_vendor_override(v: &str) -> Option<&'static str> {
+pub(crate) fn normalize_vendor_override(v: &str) -> Option<&'static str> {
     let low = v.trim().to_ascii_lowercase();
     match low.as_str() {
         "github" | "github-actions" | "gh" => Some("github"),
