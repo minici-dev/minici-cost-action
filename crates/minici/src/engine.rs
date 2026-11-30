@@ -8768,4 +8768,37 @@ mod measured_headline_tests {
         let _ = fs::remove_dir_all(&base_dir);
         let _ = fs::remove_dir_all(&head_dir);
     }
+
+    /// A partial sync (run cap, failed job fetch) still carries measured minutes. Its headline must not fall back
+    /// to the YAML estimate, and the lockfile round-trip (what the CLI reads back) must keep the measured totals.
+    #[test]
+    fn partial_window_headline_is_still_priced_from_measured_minutes() {
+        let fixture = WindowMetrics::from_json_str(METRICS_JSON).expect("metrics fixture parses");
+        let mut metrics = metrics_from_jobs_jsonl(fixture.window.clone(), fixture.runs);
+        metrics.window.mode = "partial".to_string();
+        metrics.window.partial_reason = "run cap of 300 reached".to_string();
+        // The live sync records how many of the window's runs had their jobs fetched; the headline needs that count.
+        metrics.runs_measured = Some(11);
+        let target = std::env::temp_dir().join("minici-T65-partial-window-lockfile");
+        let _ = fs::remove_dir_all(&target);
+        fs::create_dir_all(&target).expect("temp target dir");
+        let snap = CanonicalTelemetrySnapshot {
+            provenance_mode: "live_telemetry".to_string(),
+            repo_slug: "pydantic/pydantic".to_string(),
+            window_days: 1,
+            window_metrics: Some(metrics),
+            ..Default::default()
+        };
+        snap.save_lockfile(&target).unwrap();
+        let report = analyze_path(&target, None);
+        let _ = fs::remove_dir_all(&target);
+
+        assert_eq!(report.headline_basis, "measured");
+        assert_eq!(report.monthly_billed_mins, 449.0 * 30.0);
+        assert!(
+            (report.gross_monthly_compute_cost_usd - 257.82).abs() <= 0.01,
+            "gross ${:.2}/mo, expected $257.82",
+            report.gross_monthly_compute_cost_usd
+        );
+    }
 }
