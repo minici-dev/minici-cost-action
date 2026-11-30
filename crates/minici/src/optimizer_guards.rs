@@ -339,6 +339,8 @@ mod tests {
         assert_eq!(equivalence_of("MINICI-RUST-012E"), Equivalence::Near);
         assert_eq!(equivalence_of("MINICI-RUST-EVERYWHERE-013"), Equivalence::NotEquivalent);
         assert_eq!(equivalence_of("MINICI-SHRINK-001"), Equivalence::Exact);
+        assert_eq!(equivalence_of("MINICI-SHRINK-GL1"), Equivalence::Exact);
+        assert_eq!(equivalence_of("MINICI-SHRINK-002"), Equivalence::Exact);
     }
 
     #[test]

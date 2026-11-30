@@ -72,6 +72,14 @@ Applies to `MINICI-MIGRATE-001` and the other migrate runner rules. It classifie
 
 The known lists are short and hand-maintained. Extend them by PR, with a link to the vendor's arm64 documentation.
 
+## Validation before writing
+
+Every file that `--apply` or `--out-file` would write goes through `optimizer_validate::check_edit` first (`optimizer.rs`, before `pending_writes` is written). A file that fails keeps its original text; the other files are still written. Each run prints one `Validation` line per file in the receipt.
+
+- Existing file: parse both texts. The edited file must keep every top-level key (only `concurrency` and `permissions` may be added), every job name and every comment line. Then the provider tool (`actionlint` for `.github/`, `circleci config validate -` for `.circleci/`) must not report more findings than the original. Then `yamllint` must not report new `(syntax)` or `(key-duplicates)` errors. Style findings (`line-length`, `truthy`, `document-start`) are not gated, because the customer's file already has them.
+- New file (migrate output): must parse, and the provider tool and `yamllint` must report no syntax errors.
+- Not validated: a missing tool is printed as `NOT validated`, never as ok. Not wired yet: `check-jsonschema` with the SchemaStore schemas, `glab ci lint`, and the Bitbucket, Azure, CodeBuild and Cloud Build schemas. Those files pass the parse and key checks only.
+
 ## Savings figures
 
 Both figures are priced from the edited YAML (the head report), not from the pre-edit potential. Only edits in the set count, so with no edit the saving is 0.
@@ -80,9 +88,17 @@ Both figures are priced from the edited YAML (the head report), not from the pre
 - `arm64_migration_monthly_savings_usd`: the runner compute the ARM64 (`migrate`) edits save, from the same head report. It is 0 when the set has no migrate edit. The pre-edit potential from `engine::arm64_migration_savings_usd` is still shown by `breakdown`, not by the receipt.
 - `savings_basis` labels both. `measured (...)` when `.minici/telemetry.lock.json` carries job minutes, so the job minutes drive the price. Otherwise `est. (...)` names the assumption keys in use (`prs_per_week`, `pushes_per_pr`, `runner_arm_vcpu_usd_per_min`; see `list_assumptions`).
 - Held-back suggestions are not in the head YAML, so they are not priced. The receipt shows them without a saving.
+- A measured figure comes only from the trial run (`minici apply --trial`, see Trial below).
+
+## Trial (`minici apply --trial`)
+
+Opt-in. Needs `--apply` and a write token (`GH_TOKEN` or `GITHUB_TOKEN`; only the presence is checked). Steps: create `minici/try-<short-sha>`, commit the edited workflow files, push that branch, open a draft PR (`gh pr create --draft`), wait for its CI run, then report pass or fail and job minutes before and after. It never pushes to `main` or `master`. Without a write token it prints the exact commands and changes nothing.
 
 ## Open questions
 
 - `SHRINK-001` (cancel-in-progress) and `SHRINK-GL1` (`interruptible: true`) cancel superseded runs. That is a behaviour change, arguably `NEAR`. They are `EXACT` for now.
+- `SHRINK-002` (`timeout-minutes`) and `SHRINK-GL1` (`timeout: 30m`) can kill a job that runs longer than the default. The timeout is sized from measured p90 job minutes when that data exists, but the default case is not checked. `SHRINK-002` is still `EXACT`.
 - The ARM64 `Check` reason is not surfaced in the receipt. Only the job is left on x86.
 - Held-back suggestions (NEAR without `--allow-near`, NOT_EQUIVALENT) are not priced. Pricing them needs a shadow run with those edits applied.
+- Validation is per file, not per edit. If one edit in a file fails, the whole file's edit set is dropped.
+- `validation_notes` is in the table output only. It is not in the JSON or the PR markdown yet.
