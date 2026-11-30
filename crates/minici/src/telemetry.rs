@@ -2164,6 +2164,10 @@ fn gitlab_http_get(project: &str, url: &str, tok: Option<&str>, hdr_file: &Path)
             None,
         )
         .map_err(|_| format!("Failed to reach GitLab API for {}", project))?;
+        // Transport failure (no route, refused, DNS): retrying only adds minutes of sleep.
+        if !out.status.success() {
+            return Err(format!("Failed to reach GitLab API for {}", project));
+        }
         let text = String::from_utf8_lossy(&out.stdout).to_string();
         let (body, code) = text.rsplit_once('\n').unwrap_or(("", ""));
         if code == "200" && body.trim_start().starts_with('[') {
@@ -3775,6 +3779,14 @@ mod tests {
             let c: Vec<&str> = r.split(',').collect();
             (m + c[4].parse::<f64>().unwrap(), u + c[6].parse::<f64>().unwrap())
         })
+    }
+
+    #[test]
+    fn gitlab_http_get_fails_at_once_on_transport_error() {
+        // Port 9 refuses the connection; the old retry loop slept about 5 minutes before the same failure.
+        let hdr = std::env::temp_dir().join(format!("minici_gl_fast_hdr_{}", std::process::id()));
+        let err = gitlab_http_get("group/proj", "http://127.0.0.1:9/api", None, &hdr).unwrap_err();
+        assert_eq!(err, "Failed to reach GitLab API for group/proj");
     }
 
     #[test]
