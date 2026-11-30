@@ -145,6 +145,8 @@ fn extract_json_id(raw: &str) -> String {
 }
 
 static MCP_RESPONSE_CACHE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+// RequestScope writes global assumption overrides, so tool calls must not overlap (also keeps tests race-free).
+static MCP_CALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn mcp_invalidate_cache() {
     if let Ok(mut guard) = MCP_RESPONSE_CACHE.lock() {
@@ -216,6 +218,7 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
         "tools/call" => {
             let tool_name = extract_json_str(trimmed, "name").unwrap_or_else(|| "minici_breakdown".to_string());
             // Per-request `assumptions` apply until this arm returns (the guard restores the prior state).
+            let _call_guard = MCP_CALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let _assumption_scope = assumptions::RequestScope::enter(trimmed);
             let target_arg = extract_json_str(trimmed, "path")
                 .map(PathBuf::from)
