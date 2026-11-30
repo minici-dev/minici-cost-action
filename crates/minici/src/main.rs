@@ -2381,8 +2381,12 @@ fn print_subcommand_help(sub: &str) {
         "cloud-price" => println!(
             "Usage: minici cloud-price <INSTANCE_TYPE> [OPTIONS]\n\n\
              Resolve AWS EC2, GCP Compute Engine, or Azure VM On-Demand & Spot pricing.\n\n\
+             EXAMPLE:\n\
+               minici cloud-price c7g.2xlarge --region us-east-1\n\n\
              OPTIONS:\n\
+               --instance <INSTANCE_TYPE>     Same as the positional <INSTANCE_TYPE>\n\
                --region <REGION>              Cloud region (e.g. us-east-1, sa-east-1, asia-northeast1, westeurope)\n\
+                                              [default: $AWS_REGION, else us-east-1]\n\
                --live                         Refresh from upstream cloud pricing API when configured; with MINICI_KEY, /v1/cloud/price (2s)\n\
                --format <table|markdown|json> Output format [default: table]; price_source is 'live', 'cached' or 'est. (static <date>)'"
         ),
@@ -3934,32 +3938,50 @@ fn main() {
         }
 
         "cloud-price" => {
-            let mut instance = "c7g.xlarge".to_string();
+            let mut instance: Option<String> = None;
             let mut region = env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
             let mut live = false;
             let mut format = "table".to_string();
             let mut i = 0;
             while i < rest.len() {
-                match rest[i].as_str() {
-                    "--region" => {
-                        if i + 1 < rest.len() {
-                            region = rest[i + 1].clone();
-                            i += 1;
+                let flag = rest[i].as_str();
+                match flag {
+                    "--instance" | "--region" | "--format" => {
+                        if i + 1 >= rest.len() || rest[i + 1].starts_with("--") {
+                            eprintln!("❌ `{}` needs a value. See `minici cloud-price --help`.", flag);
+                            std::process::exit(1);
                         }
+                        match flag {
+                            "--instance" => instance = Some(rest[i + 1].clone()),
+                            "--region" => region = rest[i + 1].clone(),
+                            _ => format = rest[i + 1].clone(),
+                        }
+                        i += 1;
                     }
                     "--live" => live = true,
-                    "--format" => {
-                        if i + 1 < rest.len() {
-                            format = rest[i + 1].clone();
-                            i += 1;
-                        }
+                    arg if !arg.starts_with('-') => instance = Some(arg.to_string()),
+                    other => {
+                        eprintln!("❌ Unknown option `{}` for `minici cloud-price`. See `minici cloud-price --help`.", other);
+                        std::process::exit(1);
                     }
-                    arg if !arg.starts_with('-') => instance = arg.to_string(),
-                    _ => {}
                 }
                 i += 1;
             }
+            let Some(instance) = instance else {
+                eprintln!("❌ Missing instance type, e.g. `minici cloud-price c7g.xlarge --region us-east-1`.");
+                std::process::exit(1);
+            };
+            if format != "table" && format != "json" && format != "markdown" {
+                eprintln!("❌ Invalid --format `{}` (expected `table`, `markdown` or `json`).", format);
+                std::process::exit(1);
+            }
             let quote = providers::resolve_cloud_instance_price(&instance, &region, live);
+            if quote.source == "estimated_family_rate" {
+                eprintln!(
+                    "ℹ️ `{}` is not in the embedded catalog; the prices below are an estimate from the per-vCPU family rate.",
+                    quote.instance_type
+                );
+            }
             let price_source = catalog_remote::price_source_for(&quote.source);
             if format == "json" {
                 println!(

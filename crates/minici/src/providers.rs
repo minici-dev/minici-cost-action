@@ -649,7 +649,7 @@ pub struct CloudInstanceQuote {
     pub ram_gb: f64,
     pub on_demand_hourly_usd: f64,
     pub spot_hourly_usd: f64,
-    pub source: String, // "hot_cache" | "live_cloud_graphql" | "embedded_seed"
+    pub source: String, // "hot_cache" | "live_cloud_graphql" | "embedded_seed" | "estimated_family_rate"
 }
 
 impl CloudInstanceQuote {
@@ -1442,7 +1442,7 @@ fn resolve_cloud_instance_price_inner(instance_type: &str, region: &str, allow_n
         ram_gb: sku.ram_gb,
         on_demand_hourly_usd: od_hr,
         spot_hourly_usd: sp_hr,
-        source: "embedded_seed".to_string(),
+        source: "estimated_family_rate".to_string(),
     }
 }
 
