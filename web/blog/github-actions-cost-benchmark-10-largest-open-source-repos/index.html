@@ -134,7 +134,7 @@ scripts/refresh_benchmark.sh 2026-11-22</code></pre>
 <h3>Does MiniCI require GitHub tokens or send source code externally?</h3>
 <p>Static analysis (<code>breakdown</code>, <code>diff</code>, <code>shrink</code>, <code>comment</code>) runs locally and makes no network calls. The <code>--live</code> mode reads run and job metadata from the GitHub Actions API. Source code access is not required.</p>
 <h3>Can MiniCI run inside GitHub Actions on every Pull Request?</h3>
-<p>Yes. Adding <code>uses: minici-dev/minici-cost-action@v1</code> with <code>compare-to: &quot;origin/${{ github.base_ref }}&quot;</code> and <code>post-pr-comment: &quot;true&quot;</code> posts a single auto-updating sticky Pull Request cost diff comment and always exits <code>0</code>, so builds are never blocked.</p>
+<p>Yes. Adding <code>uses: minici-dev/minici-cost-action@v0.9.4</code> with <code>compare-to: &quot;origin/${{ github.base_ref }}&quot;</code> and <code>post-pr-comment: &quot;true&quot;</code> posts a single auto-updating sticky Pull Request cost diff comment and always exits <code>0</code>, so builds are never blocked.</p>
       <div class="cta-box">
         <div>
           <strong style="font-size:1.1rem;display:block;margin-bottom:4px;">See What Every Pull Request Costs in &lt; 2 ms</strong>

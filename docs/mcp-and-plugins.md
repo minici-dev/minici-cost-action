@@ -71,7 +71,7 @@ claude -p --plugin-dir /path/to/minici-cost-action "Run a cost breakdown for thi
 
 The plugin adds no hooks. It does not run network calls when it loads. The skill's bootstrap script (`scripts/ensure_minici.sh`) can download a release or run `cargo install` when the skill asks it to. The script needs Bash. On Windows, use Git Bash or WSL.
 
-The plugin's `version` field is `0.9.1` and does not match the CLI version. Use the CLI version (`minici --version`) for bug reports.
+The plugin's `version` field is `0.9.4` and does not match the CLI version. Use the CLI version (`minici --version`) for bug reports.
 
 ## Other agents
 

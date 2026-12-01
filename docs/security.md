@@ -37,7 +37,7 @@ Use the minimum. A workflow that only prints the receipt needs `contents: read` 
 
 - Use `pull_request`, not `pull_request_target`, for the cost job. `pull_request_target` runs with secrets and a write token on untrusted code.
 - Fork PRs and Dependabot PRs get a read-only token. The comment step cannot write, and the receipt goes to the Step Summary instead.
-- Pin third-party actions to a full commit SHA in production. `minici-dev/minici-cost-action@v1` is a moving tag, so it changes when a new release is cut.
+- Pin third-party actions to a full commit SHA in production. `minici-dev/minici-cost-action@v0.9.4` is a moving tag, so it changes when a new release is cut.
 - Pass untrusted values such as `inputs.*` to scripts through `env:`, not by interpolating `${{ }}` into `run:`. The release workflow in this repository follows that rule.
 
 ## Installers

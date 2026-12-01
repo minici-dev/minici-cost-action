@@ -244,7 +244,7 @@ async function fetchLiveGitHubRepoSummary(slug, ghToken, windowDays = 30) {
   const clampedDays = Math.max(1, Math.min(365, Number(windowDays) || 30));
   const headers = {
     accept: "application/vnd.github+json",
-    "user-agent": "minici-worker/0.9.1"
+    "user-agent": "minici-worker/0.9.4"
   };
   if (ghToken) headers.authorization = `Bearer ${ghToken}`;
 
@@ -1700,7 +1700,7 @@ export default {
         JSON.stringify({
           status: "ok",
           service: "minici-cost-action",
-          version: "0.9.1",
+          version: "0.9.4",
           engine: "Pure Rust std-only (<1ms)",
           cache_layers: [
             "L1:caches.default",
@@ -1866,7 +1866,7 @@ export default {
               accept: "application/vnd.github+json",
               authorization: `Bearer ${ghToken}`,
               "content-type": "application/json; charset=utf-8",
-              "user-agent": "minici-worker/0.9.1"
+              "user-agent": "minici-worker/0.9.4"
             },
             body: JSON.stringify({ body: reply.markdown })
           }).catch(() => null);

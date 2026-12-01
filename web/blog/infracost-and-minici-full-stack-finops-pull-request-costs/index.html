@@ -150,7 +150,7 @@ jobs:
 
       # 2. CI/CD workflow and matrix cost (MiniCI)
       - name: MiniCI workflow cost breakdown and PR diff
-        uses: minici-dev/minici-cost-action@v1
+        uses: minici-dev/minici-cost-action@v0.9.4
         with:
           compare-to: &quot;origin/${{ github.base_ref }}&quot;
           post-pr-comment: &quot;true&quot;

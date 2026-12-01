@@ -150,4 +150,4 @@ This non-destructively scaffolds `.github/workflows/minici-cost.yml` (sticky PR 
 Read [references/cli-and-mcp-reference.md](references/cli-and-mcp-reference.md) when you need:
 - Exact flags for all 15 `minici` CLI subcommands (`catalog`, `cloud-price`, `telemetry`, `permissions`, `comment`, `launch-pack`)
 - Input schemas for the 8 `minici` MCP tools
-- GitHub Action (`minici-dev/minici-cost-action@v1`) inputs, 34 outputs, and FOCUS v1.1 CSV invoice reconciliation
+- GitHub Action (`minici-dev/minici-cost-action@v0.9.4`) inputs, 34 outputs, and FOCUS v1.1 CSV invoice reconciliation

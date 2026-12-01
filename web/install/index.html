@@ -39,7 +39,7 @@
     <p>Posts a sticky PR cost diff on every pull request. Add it after your checkout step:</p>
     <pre><code>- uses: actions/checkout@v4
   with: { fetch-depth: 0 }
-- uses: minici-dev/minici-cost-action@v1
+- uses: minici-dev/minici-cost-action@v0.9.4
   with:
     compare-to: origin/${{ github.base_ref }}
     post-pr-comment: "true"</code></pre>

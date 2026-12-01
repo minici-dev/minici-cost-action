@@ -21,7 +21,7 @@ jobs:
         with:
           fetch-depth: 0 # the base ref must exist locally for the diff
 
-      - uses: minici-dev/minici-cost-action@v1
+      - uses: minici-dev/minici-cost-action@v0.9.4
         with:
           compare-to: origin/${{ github.base_ref }}
           post-pr-comment: "true"
@@ -82,7 +82,7 @@ Replace `1000` with your own limit. Give the step `id: cost` on the Action step.
 Create a Slack Incoming Webhook and store it as a repository secret. Then pass it to the Action:
 
 ```yaml
-      - uses: minici-dev/minici-cost-action@v1
+      - uses: minici-dev/minici-cost-action@v0.9.4
         with:
           compare-to: origin/${{ github.base_ref }}
           slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
