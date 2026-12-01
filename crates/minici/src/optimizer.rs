@@ -18,6 +18,7 @@
 use crate::catalog;
 use crate::engine::{analyze_path, analyze_path_with_telemetry, compute_diff, json_escape, measured_monthly_delta, DiffReport};
 use crate::optimizer_guards::{self, equivalence_of, ArmGuard, Equivalence};
+use crate::optimizer_validate;
 use crate::providers::compute_5layer_platform_switching_tco;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -58,6 +59,8 @@ pub struct OptimizationReceipt {
     pub edits: Vec<FilePatchEdit>,
     /// Candidate edits held back from disk (`NEAR` without `--allow-near`, or `NOT_EQUIVALENT`).
     pub suggestions: Vec<FilePatchEdit>,
+    /// One line per validator run or edit dropped by `optimizer_validate` before writing.
+    pub validation_notes: Vec<String>,
     pub verified_diff: DiffReport,
     /// Assumptions behind the `[est.]` figures, printed as a footer under the receipt.
     pub assumptions_footer: String,
@@ -293,9 +296,12 @@ impl OptimizationReceipt {
                 eng_h, sw_usd, payback_str, verdict
             ));
             out.push_str(&format!(
-                "  • Optimize First  : [est.] Staying & running `minici shrink` + ARM64 + cancel/cache fixes combined saves ~${:.2}/mo in < 30 mins ($0 switch risk)\n",
+                "  • Optimize First  : [est.] Staying & running `minici shrink` + ARM64 + cancel/cache fixes combined saves ~${:.2}/mo in < 30 mins ($0 switch risk). Static estimate of the edited YAML against the base run, not measured. Measure with `minici apply --trial`.\n",
                 self.in_place_shrink_monthly_savings_usd
             ));
+        }
+        for note in &self.validation_notes {
+            out.push_str(&format!("  • Validation      : {}\n", note));
         }
         for (i, e) in self.edits.iter().take(12).enumerate() {
             out.push_str(&format!(
@@ -1001,10 +1007,7 @@ fn shrink_github_workflow_yaml(
             && trimmed == "jobs:"
         {
             let conc_block = "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}";
-            for cl in conc_block.lines() {
-                out_lines.push(cl.to_string());
-            }
-            edits.push(FilePatchEdit {
+            let conc_edit = FilePatchEdit {
                 workflow_file: rel_name.to_string(),
                 rule_id: "MINICI-SHRINK-001".to_string(),
                 description: "Add `concurrency` cancel-in-progress guard for superseded PR pushes"
@@ -1012,7 +1015,11 @@ fn shrink_github_workflow_yaml(
                 line_number: i + 1,
                 original_snippet: line.to_string(),
                 replacement_snippet: format!("{}\n{}", conc_block, line),
-            });
+            };
+            for cl in conc_block.lines() {
+                out_lines.push(cl.to_string());
+            }
+            edits.push(conc_edit);
             injected_concurrency = true;
         }
 
@@ -1242,33 +1249,6 @@ fn fnv1a_hex64(bytes: &[u8]) -> String {
         h = h.wrapping_mul(0x100000001b3);
     }
     format!("{:016x}", h)
-}
-
-fn extract_quoted_literals_after(src: &str, marker: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = src;
-    while let Some(pos) = rest.find(marker) {
-        let after = &rest[pos + marker.len()..];
-        let trimmed = after.trim_start();
-        if let Some(q) = trimmed.chars().next() {
-            if q == '"' || q == '\'' {
-                let inner = &trimmed[1..];
-                if let Some(end) = inner.find(q) {
-                    let val = inner[..end].trim();
-                    if !val.is_empty()
-                        && val.len() < 120
-                        && !val.contains('\\')
-                        && !val.contains('"')
-                        && !out.iter().any(|existing: &String| existing == val)
-                    {
-                        out.push(val.to_string());
-                    }
-                }
-            }
-        }
-        rest = after;
-    }
-    out
 }
 
 fn collect_recursive_files(dir: &Path, base: &Path, out: &mut Vec<(PathBuf, String)>) {
@@ -1879,11 +1859,8 @@ fn shrink_non_github_yaml(rel_name: &str, content: &str) -> (String, Vec<FilePat
         }
         if !top_blocks.is_empty() {
             let combined = top_blocks.join("\n");
-            for bl in combined.lines() {
-                out_lines.push(bl.to_string());
-            }
             let first_line = lines.first().copied().unwrap_or("");
-            edits.push(FilePatchEdit {
+            let gl1_edit = FilePatchEdit {
                 workflow_file: rel_name.to_string(),
                 rule_id: "MINICI-SHRINK-GL1".to_string(),
                 description:
@@ -1892,11 +1869,15 @@ fn shrink_non_github_yaml(rel_name: &str, content: &str) -> (String, Vec<FilePat
                 line_number: 1,
                 original_snippet: first_line.to_string(),
                 replacement_snippet: if first_line.is_empty() {
-                    combined
+                    combined.clone()
                 } else {
                     format!("{}\n{}", combined, first_line)
                 },
-            });
+            };
+            for bl in combined.lines() {
+                out_lines.push(bl.to_string());
+            }
+            edits.push(gl1_edit);
         }
         for (i, &l) in lines.iter().enumerate() {
             let t = l.trim();
@@ -4047,6 +4028,24 @@ pub fn run_surgical_optimizer_with_opts(
     }
     let _ = fs::remove_dir_all(&shadow_root);
 
+    // Each file must pass its validator before it is written; a file that fails keeps its original text.
+    let mut validation_notes: Vec<String> = Vec::new();
+    if apply_to_disk || opts.out_file.is_some() {
+        pending_writes.retain(|(dest_path, after)| {
+            let rel = dest_path.to_string_lossy().to_string();
+            let before = fs::read_to_string(dest_path).unwrap_or_default();
+            match optimizer_validate::check_edit(&rel, &before, after) {
+                Ok(notes) => {
+                    validation_notes.extend(notes.into_iter().map(|n| format!("{rel}: {n}")));
+                    true
+                }
+                Err(why) => {
+                    validation_notes.push(format!("{rel}: edit dropped: {why}"));
+                    false
+                }
+            }
+        });
+    }
     let should_write = (apply_to_disk || opts.out_file.is_some()) && !pending_writes.is_empty();
     if should_write {
         for (dest_path, content) in pending_writes {
@@ -4171,6 +4170,7 @@ pub fn run_surgical_optimizer_with_opts(
         files_modified,
         edits: all_edits,
         suggestions: suggested_edits,
+        validation_notes,
         verified_diff,
         assumptions_footer: crate::renderer::render_assumptions_text(&base_report),
         artifact_storage_before_usd: storage_before,
@@ -4423,6 +4423,15 @@ jobs:
     }
 
     const T52_PIP_WF: &str = "name: ci\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n      - run: pip install -r requirements.txt\n      - run: flake8 .\n";
+
+    #[test]
+    fn shrink_001_concurrency_is_exact_and_applied_by_default() {
+        let wf = "name: ci\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n";
+        let (yaml, edits) = shrink_github_workflow_yaml(".github/workflows/ci.yml", wf, &std::env::temp_dir(), false);
+        assert!(yaml.contains("concurrency:"));
+        assert!(edits.iter().any(|e| e.rule_id == "MINICI-SHRINK-001"));
+        assert_eq!(equivalence_of("MINICI-SHRINK-001"), crate::optimizer_guards::Equivalence::Exact);
+    }
 
     #[test]
     fn t52_near_edit_held_back_unless_allow_near_and_guard_blocks_ruff_on_flake8_plugin() {

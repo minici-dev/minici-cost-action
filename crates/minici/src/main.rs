@@ -15,6 +15,8 @@ pub mod jev;
 pub mod llm;
 pub mod optimizer;
 pub mod optimizer_guards;
+pub mod optimizer_trial;
+pub mod optimizer_validate;
 pub mod permissions;
 pub mod providers;
 pub mod renderer;
@@ -2408,6 +2410,7 @@ fn print_subcommand_help(sub: &str) {
                --with-fixer                   Also pin actions to commit SHAs, via the minici-yaml-fixer tool\n\
                --apply, --write               Write verified comment-preserving patches to disk\n\
                --allow-near                   With --apply, also write NEAR edits (pip->uv, flake8/black->ruff, pre-commit->prek, cargo test->nextest). NOT_EQUIVALENT edits are never written\n\
+        --trial                        With --apply, push the edits to a draft PR on minici/try-<sha> and report measured minutes (needs GH_TOKEN; otherwise prints the commands)\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
                --format <table|markdown|json|md> Output format [default: table]"
         ),
@@ -2429,11 +2432,12 @@ fn print_subcommand_help(sub: &str) {
         ),
         "accelerate" => println!(
             "Usage: minici accelerate [OPTIONS]\n\n\
-             Swap CI steps to Rust toolchains (uv, ruff, biome, nextest) and, with --apply, optionally convert CI scripts to Rust binaries.\n\
+             Swap CI steps to Rust toolchains (uv, ruff, nextest). biome and CI-script rewrites are suggestion-only.\n\
              Rule IDs: MINICI-RUST-012 (toolchains), MINICI-RUST-EVERYWHERE-013 (script converter).\n\n\
              OPTIONS:\n\
                --path, --repo <DIR_OR_FILE>   Repository directory or workflow YAML [default: .]\n\
-               --apply, --write               Write verified YAML patches + .minici/rust-everywhere/<tool>/ crates to disk\n\
+               --apply, --write               Write verified YAML patches + .minici/rust-everywhere/<tool>/ crates to disk (NEAR needs --allow-near)\n\
+               --allow-near                   With --apply, also write NEAR edits (pip->uv, flake8/black->ruff, cargo test->nextest)\n\
                --out-file <FILE>              Write the verified YAML patch to FILE instead of editing in place\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
                --format <table|markdown|json|md> Output format [default: table]"
@@ -2644,6 +2648,7 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
     let mut rust_everywhere = sub == "accelerate";
     let mut apply = false;
     let mut allow_near = false;
+    let mut trial = false;
     let mut format = "table".to_string();
     let mut live = false;
     let mut win_args = window::WindowArgs::default();
@@ -2703,6 +2708,7 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
             }
             "--apply" | "--write" => apply = true,
             "--allow-near" => allow_near = true,
+            "--trial" => trial = true,
             "--suggest-pr" | "--pr-suggestions" => format = "markdown".to_string(),
             "--format" => {
                 if i + 1 < rest.len() {
@@ -2775,6 +2781,26 @@ fn run_surgical_command(sub: &str, rest: &[String]) {
         _ => plan.render_table(),
     };
     println!("{}", out);
+    if trial {
+        if !apply {
+            eprintln!("--trial needs --apply");
+            std::process::exit(2);
+        }
+        let mut files: Vec<String> = plan.edits.iter().map(|e| e.workflow_file.clone()).collect();
+        files.sort();
+        files.dedup();
+        if files.is_empty() {
+            println!("Trial skipped: no edits to try.");
+        } else {
+            match optimizer_trial::run_trial(&path, &files) {
+                Ok(msg) => println!("{msg}"),
+                Err(e) => {
+                    eprintln!("trial failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
 }
 
 fn run_shrink_command(rest: &[String]) {
@@ -6257,7 +6283,9 @@ jobs:
         let _ = fs::remove_dir_all(&gl_dir);
         fs::create_dir_all(&gl_dir).unwrap();
         fs::write(gl_dir.join(".gitlab-ci.yml"), "stages: [test]\ntest-job:\n  script: [echo ok]\n").unwrap();
-        let gl_shrink = optimizer::run_surgical_optimizer(&gl_dir, "shrink", "in-place", false);
+        // GL1 is EXACT on the release line: written without --allow-near.
+        let gl_opts = optimizer::MigrateOptions { allow_near: true, ..Default::default() };
+        let gl_shrink = optimizer::run_surgical_optimizer_with_opts(&gl_dir, "shrink", "in-place", false, gl_opts);
         let gl1 = gl_shrink.edits.iter().find(|e| e.rule_id == "MINICI-SHRINK-GL1").unwrap();
         assert!(gl1.replacement_snippet.ends_with("stages: [test]"));
         let _ = fs::remove_dir_all(&dir);
@@ -6813,7 +6841,8 @@ jobs:
         let appendix = render_pr_autofix_appendix(&dir);
         assert!(appendix.contains("Ready-to-Apply"));
         assert!(appendix.contains("```yaml"));
-        assert!(appendix.contains("MINICI-SHRINK-001"));
+        // SHRINK-001 is EXACT on the release line: the appendix writes it without --allow-near.
+        assert!(appendix.contains("concurrency:"));
         assert!(appendix.contains("ubuntu-24.04-arm"));
         assert!(appendix.contains("@minici shrink"));
 
