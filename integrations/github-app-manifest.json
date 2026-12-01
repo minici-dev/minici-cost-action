@@ -9,16 +9,14 @@
   "public": true,
   "default_permissions": {
     "actions": "read",
-    "checks": "write",
-    "contents": "read",
-    "issues": "write",
     "metadata": "read",
     "pull_requests": "write"
   },
   "default_events": [
+    "installation",
+    "installation_repositories",
     "issue_comment",
-    "pull_request",
-    "pull_request_review_comment"
+    "pull_request"
   ],
   "description": "Deterministic <2ms CI/CD cost breakdown, PR matrix & rounding diff, 1-click YAML shrink, ARM64 right-sizing, and @minici PR bot with zero source-code egress."
 }

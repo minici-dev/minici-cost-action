@@ -5,7 +5,7 @@
 2. [All 15 CLI Subcommands](#2-all-15-cli-subcommands)
 3. [8 MCP Server Tools (`minici mcp`)](#3-8-mcp-server-tools-minici-mcp)
 4. [Invoice Calibration & Custom Runner Pricing](#4-invoice-calibration--custom-runner-pricing)
-5. [GitHub Action (`minici-dev/minici-cost-action@v1`)](#5-github-action-minici-devminici-cost-actionv1)
+5. [GitHub Action (`minici-dev/minici-cost-action@v0.9.4`)](#5-github-action-minici-devminici-cost-actionv1)
 
 ---
 
@@ -83,7 +83,7 @@ Configure in `.mcp.json` (Claude Code, Antigravity, Cursor, Windsurf) or `.vscod
 
 ---
 
-## 5. GitHub Action (`minici-dev/minici-cost-action@v1`)
+## 5. GitHub Action (`minici-dev/minici-cost-action@v0.9.4`)
 
 Minimal non-blocking (`exit 0`) Pull Request workflow:
 
@@ -105,7 +105,7 @@ jobs:
           fetch-depth: 0
       - name: MiniCI PR Cost Diff & 1-Click Fixes
         id: cost
-        uses: minici-dev/minici-cost-action@v1
+        uses: minici-dev/minici-cost-action@v0.9.4
         with:
           compare-to: "origin/${{ github.base_ref }}"
           post-pr-comment: "true"

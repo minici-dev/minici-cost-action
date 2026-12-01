@@ -1,123 +1,133 @@
-# Benchmarking GitHub Actions Costs Across 10 of the World's Largest Repositories with MiniCI
+# GitHub Actions Cost Benchmark: 10 of the Largest Open-Source Repos, Checked Against GitHub's Own Job Data
 
 > **SEO & AI Search Metadata (GEO / AIO Ready)**
 > - **Suggested URL Slug:** `/blog/github-actions-cost-benchmark-10-largest-open-source-repos`
-> - **Meta Title:** `GitHub Actions Cost Benchmark: 10 World-Scale Repos Audited`
-> - **Meta Description:** `Live CI/CD cost benchmark of VS Code, Pydantic, Next.js, Ollama, Supabase & 5 more huge GitHub repos in 41 ms (<7 MiB RAM) using MiniCI, an open-source Rust CLI.`
+> - **Meta Title:** `GitHub Actions Cost Benchmark: 10 Large Repos, Re-Measured`
+> - **Meta Description:** `GitHub Actions cost benchmark of VS Code, Pydantic, Next.js, Ollama, Supabase and 5 more large GitHub repos. Five are verified against GitHub's job data for 22 Nov 2026. Posted figures were projections, now corrected.`
 > - **Target Keywords:** `GitHub Actions cost calculator`, `GitHub Actions pricing per minute 2026`, `CI/CD FinOps`, `GitHub Actions matrix cost`, `reduce GitHub Actions bill`, `GitHub Larger Runners pricing`, `MiniCI`
+
+> **Correction (2026-11-25): the first version of this post presented projections as measurements.**
+> - **What was wrong:** the USD per month figures in the first version were static projections (YAML matrix expansion × an assumed PR cadence). We labelled them as if they were measured usage. They were not. For pydantic the projection was $5,395.87/mo against a measured $257.82/mo, about 20 times higher.
+> - **What we changed:** every figure is now either (1) measured for one UTC day (2026-11-22) and multiplied by 30, or (2) marked as not verified. The table below shows the old figure, the figure MiniCI displays, and GitHub's own job data side by side. Five repos match GitHub's job data (cost within 0.32%, minutes within 0.36%). vscode's displayed figure is a static estimate, because its measured window was partial. Transformers cannot be compared yet. Three repos are not verified.
+> - **Headline fix (T65):** before the fix, MiniCI's measured headline could use YAML-estimated minutes. On pydantic that gave $351.03/mo, +36% against the measured $257.82/mo, while the measured minutes were exact. The numbers below are after the fix.
+> - **Also corrected:** the earlier claim that CircleCI matched 30 of 30 repos within 1% was wrong. The current CSV shows 25 of 30. See the accuracy section.
 
 ---
 
 ## Why CI/CD Cost Remains Invisible Until the End-of-Month Invoice
 
-Most CI/CD platforms—including GitHub Actions, GitLab CI, and CircleCI—report runner charges in monthly billing dashboards rather than inside Pull Requests. When an engineer modifies `.github/workflows/*.yml` to expand a test `strategy.matrix`, switch a build job to an `8-core` or `macOS` runner, or upload build artifacts without a retention policy, code reviewers see the YAML diff—but **zero dollar or quota impact** before clicking *Merge*.
+Most CI/CD platforms report runner charges in monthly billing dashboards rather than inside Pull Requests. A reviewer sees a YAML diff that moves a job to an `8-core` runner or expands a `strategy.matrix`, and sees no dollar impact until the invoice arrives.
 
-**[MiniCI](https://github.com/minici-dev/minici-cost-action)** (`minici v0.9.0`) solves this locally and in CI. Written in `100%` pure Rust (`std` only, `0` external crates, `1.6 MiB` static binary), MiniCI expands workflow matrices, applies vendor billing rules (`1x` Linux, `2x` Windows, `10x` macOS quota multipliers, whole-minute ceiling rounding, and `227+` runner & cloud VM rates across `7` CI platforms), and posts a non-blocking (`exit 0`) cost receipt on every Pull Request—requiring **zero API keys and zero source-code read permissions (`Contents: None` default)**.
-
-To test MiniCI at real engineering scale, we benchmarked it offline against **10 of the world's most active open-source GitHub repositories**.
+**[MiniCI](https://github.com/minici-dev/minici-cost-action)** estimates that impact locally and in CI. It expands workflow matrices, applies list-price runner rates, and posts a non-blocking cost receipt on each Pull Request. This post checks its numbers against GitHub's own job history instead of trusting a model.
 
 ---
 
-## Benchmark Methodology & Exact Hardware Disclosure
+## Result: Three Numbers Per Repository
 
-Performance numbers are meaningless without disclosing the exact machine, threading model, and memory footprint used to measure them:
+Each repository has three figures, all in **USD per month** (one UTC day × 30, the same convention MiniCI uses for live data):
 
-| Benchmark Parameter | Measured Value |
-| :--- | :--- |
-| **MiniCI Version & Binary** | `minici 0.9.0` (`1.6 MiB` static ARM64 binary, `0` external crates, `Apache-2.0`) |
-| **Host CPU & Architecture** | Apple M4 Pro (`14` logical cores: `10` performance + `4` efficiency, `arm64`) — **single-threaded (`1` CPU thread per `minici` process)** |
-| **Host Memory & OS** | `48 GiB` unified RAM • macOS `15.1` (`Build 24B2083`) |
-| **Peak Process Memory (`maxrss`)** | **`2.59 MiB – 7.00 MiB` Peak RSS** (`1.39 MiB – 5.91 MiB` peak memory footprint via `/usr/bin/time -l`) |
-| **CPU Time per Invocation** | `~0.01s user + ~0.01s sys` (`100%` local disk YAML parse, `0` network calls) |
-| **Normalized Volume Baseline** | Default `minici` baseline: `25 PRs/week × 4 pushes/PR = 433 runs/month` (`paid` rate comparison; `$65/hr` developer rate at `40%` DORA context-switch weight) |
+- **(a) Posted:** the figure in the first version of this post. It was a static projection, not a measurement.
+- **(b) MiniCI displays:** the headline `gross_monthly_compute_cost_usd` from `minici breakdown --format json`, built from this branch (`minici 0.9.3`, crate version in `crates/minici/Cargo.toml`, includes the T65 headline fix). This is the number a user sees. The minutes it measured are shown next to it. If the window is partial, the headline can fall back to a static estimate, and the table says so.
+- **(c) GitHub truth:** the sum of every non-skipped job's billed minutes from the same API data, times the list rate for its runner label.
 
-> **Note:** Open-source public repositories receive generous hosted runner grants from GitHub. The dollar figures below answer the practical FinOps question every private engineering organization faces: *"What does this exact workflow architecture cost per Pull Request and per month on standard metered billing?"*
+| Repository | (a) Posted $/mo (projection) | (b) MiniCI displays $/mo | (c) GitHub truth $/mo | (b) vs (c) | (a) vs (c) | Billed min/day (MiniCI / GitHub) | Status |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- | :--- |
+| **`pydantic/pydantic`** | $5,395.87 | $257.82 | $257.82 | 0.00% | +1,992.9% | 449 / 449 | matches |
+| **`ollama/ollama`** | $2,606.66 | $35.88 | $35.88 | 0.00% | +7,164.9% | 36 / 36 | matches |
+| **`langchain-ai/langchain`** | $293.57 | $55.62 | $55.44 | +0.32% | +429.5% | 309 / 309 | matches |
+| **`supabase/supabase`** | $284.05 | $97.92 | $97.92 | 0.00% | +190.1% | 1,398 / 1,403 (−0.36%) | matches |
+| **`flutter/flutter`** | $94.39 | $1,857.42 | $1,857.42 | 0.00% | −94.9% | 1,975 / 1,975 | matches |
+| **Matching subtotal (5 repos)** | **$8,674.54** | **$2,304.66** | **$2,304.48** | **+0.01%** | **+276.4%** | | |
+| `microsoft/vscode` | $4,316.14 | $2,691.60 *(static estimate)* | $9,347.94 | −71.2% | −53.8% | 12,629 / 12,608 (+0.17%) | MiniCI's window was partial (2 job fetches failed), so the headline fell back to a YAML estimate |
+| `huggingface/transformers` | $579.35 | $24,208.92 *(measured)* | not comparable | n/a | n/a | 143,138 / 1,737,266 | 12,464 of 14,970 GitHub job records have no runner label; truth prices them at $0 |
+| `vercel/next.js` | $1,137.92 | not verified | not verified | n/a | n/a | n/a | 13 of 1,020 runs could not be fetched |
+| `n8n-io/n8n` | $866.61 | not verified | not verified | n/a | n/a | n/a | full day needs about 2,400 API calls; not run |
+| `home-assistant/core` | $1,394.26 | not verified | not verified | n/a | n/a | n/a | full day needs about 5,000 API calls; not run |
 
----
+**Why the last five rows are not matches:**
+- **vscode:** MiniCI's measured minutes match GitHub (+0.17%), but its window was partial (2 job fetches failed), so the displayed headline is the static YAML estimate, $2,691.60/mo. That is 71% below GitHub's $9,347.94. We did not retry it, to save API quota.
+- **transformers:** 12,464 of 14,970 GitHub job records have an empty `labels` list. The harness prices them at $0 and counts their 1.73M minutes, while MiniCI's measured $24,208.92 uses a different basis. We cannot say which is right yet.
+- **next.js:** our full-day pull is missing 13 of 1,020 runs after repeated API failures, so there is no complete truth figure.
+- **n8n and home-assistant:** a full-day check needs about 2,400 and 5,000 API calls. The rate-limit window did not allow it, so they were not run.
 
-## Live Results: 10 World-Scale Repositories (`109` Workflows, `566` Expanded Jobs)
+The posted figures for the five unverified repos stay in the table only as a record of what we published. Do not quote them as spend.
 
-Across all `10` repositories combined (`109` workflow files expanding to `566` matrix jobs per run), `minici` audited every workflow in **`40.67 ms` total** (`100`-run warm average via `minici breakdown --benchmark`; `54.93 ms` cold single-run sum) while never exceeding **`7.00 MiB` of RAM**:
+### Why (b) and (c) agree, and why (a) did not
 
-| Repository | WF / Expanded Jobs | Billed Mins / Run | Gross Monthly Compute | `ceil(60s)` Rounding Overhead | Critical-Path Dev Wait | `100`-Run Avg (`Cold`) | Peak RSS RAM |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`pydantic/pydantic`** | `12` / `175` | `933.70m` | **`$5,395.87/mo`** | `$423.60/mo` | `$3,217.19/mo` (`21.9m`) | `5.10 ms` (`6.40 ms`) | `3.44 MiB` |
-| **`microsoft/vscode`** | `5` / `36` | `242.00m` | **`$4,316.14/mo`** | `$346.00/mo` | `$2,082.73/mo` (`11.1m`) | `1.93 ms` (`3.25 ms`) | `3.11 MiB` |
-| **`ollama/ollama`** | `4` / `47` | `413.00m` | **`$2,606.66/mo`** | `$100.98/mo` | `$3,178.22/mo` (`17.0m`) | `0.77 ms` (`2.04 ms`) | `3.03 MiB` |
-| **`home-assistant/core`** | `19` / `83` | `558.00m` | **`$1,394.26/mo`** | `$105.82/mo` | `$17,449.90/mo` (`93.0m`) | `17.52 ms` (`19.38 ms`) | `7.00 MiB` |
-| **`vercel/next.js`** | `5` / `45` | `144.00m` | **`$1,137.92/mo`** | `$120.51/mo` | `$1,190.75/mo` (`6.4m`) | `1.48 ms` (`2.71 ms`) | `2.94 MiB` |
-| **`n8n-io/n8n`** | `12` / `44` | `258.35m` | **`$866.61/mo`** | `$24.15/mo` | `$2,598.00/mo` (`13.8m`) | `1.86 ms` (`3.03 ms`) | `2.67 MiB` |
-| **`huggingface/transformers`** | `7` / `57` | `223.00m` | **`$579.35/mo`** | `$63.52/mo` | `$1,424.57/mo` (`7.6m`) | `1.73 ms` (`3.34 ms`) | `3.58 MiB` |
-| **`langchain-ai/langchain`** | `27` / `43` | `113.00m` | **`$293.57/mo`** | `$52.87/mo` | `$1,238.38/mo` (`16.4m`) | `8.68 ms` (`10.60 ms`) | `4.48 MiB` |
-| **`supabase/supabase`** | `12` / `25` | `73.35m` | **`$284.05/mo`** | `$6.39/mo` | `$1,446.22/mo` (`7.7m`) | `1.19 ms` (`2.43 ms`) | `2.77 MiB` |
-| **`flutter/flutter`** | `6` / `11` | `27.00m` | **`$94.39/mo`** | `$12.76/mo` | `$1,848.91/mo` (`9.9m`) | `0.41 ms` (`1.75 ms`) | `2.59 MiB` |
-| **TOTAL (10 Repos)** | **`109` / `566`** | **`2,985.40m`** | **`$16,968.82/mo`** | **`$1,256.60/mo`** | **`$35,674.87/mo`** | **`40.67 ms`** (`54.93 ms`) | **`<= 7.00 MiB`** |
-
----
-
-## How MiniCI Displays This in Your Terminal (`microsoft/vscode` Live Output)
-
-Running `minici breakdown` prints a unified job-by-job invoice, quota burn, pipeline hygiene audit, and contextual recommendation in a single screen:
-
-```text
-$ minici breakdown --path ./01-microsoft-vscode
-
-Project: ./01-microsoft-vscode (5 workflow(s), 36 expanded jobs • 3.25 ms)
-
- WORKFLOW / JOB                              MATRIX × RUNNER           BILLED MINS    RATE/MIN    COST/RUN   MONTHLY COST
- ──────────────────────────────────────────  ────────────────────────  ───────────  ──────────  ──────────  ─────────────
- code-oss.yml • detect-changes               1x vscode-large-runne...         8.0m   $0.0220/m      $0.176      $76.21/mo
- code-oss.yml • linux-electron-smoke         3x vscode-large-runne...        21.0m   $0.0220/m      $0.462     $200.05/mo
- code-oss.yml • windows-electron-smoke       3x vscode-large-runne...        27.0m   $0.0420/m      $1.134     $491.02/mo
- code-oss.yml • macos-electron-smoke         2x macos-26-xlarge              14.0m   $0.1020/m      $1.428     $618.32/mo
- ... (20 additional expanded jobs) ...
- monaco-editor-checks.yml • monaco-edito...  1x ubuntu-latest                 3.0m   $0.0060/m      $0.018       $7.79/mo
- telemetry.yml • check-metadata              1x ubuntu-latest                 3.0m   $0.0060/m      $0.018       $7.79/mo
- ──────────────────────────────────────────  ────────────────────────  ───────────  ──────────  ──────────  ─────────────
- OVERALL TOTAL (433 runs/mo • paid tier)     36 expanded job(s)             242.0m           —      $9.968    $4316.14/mo
-
- • Free-Tier Quota  : 104786 / 2000 mins (129.9% of monthly quota) • Net Billed: $4304.14/mo • Rounding Overhead: 19.4m/run ($346.00/mo)
- • Dev Wait-Time    : 11.1m critical path ($4.81/run • $2082.73/mo at 40% DORA context-switch loss) • Concurrency: 36 peak jobs (36 hosted > 20 cap, +$510.00/mo tier upgrade)
- • Pipeline Hygiene : Cache 0/36 jobs (caching 36 uncached saves ~$971.13/mo) • Cancel-in-progress missing on 5 wf (~$647.42/mo superseded waste) • Path filters missing on 4 wf (~$120.55/mo selective savings) • 34 larger runner job(s) ($4300.56/mo metered from 1st sec; never draw free mins) • PR matrix (18 unconditional cells; 1-cell PR + full main/nightly saves ~$900.64/mo) • 26 job(s) missing timeout-minutes ($511.20 6h hung-run exposure)
- • Unit Economics   : $39.87/merged PR • $65.40/active dev/mo
- • Recommendation   : Right-size heavy jobs to ARM64 / High-Speed Runners ($1990.89/mo, saves $2325.25/mo) or Cloud Spot ($928.09/mo, saves $3388.05/mo)
-```
+- **(b) vs (c) is under 0.4% on minutes for every verified repo.** Both sides read the same GitHub job records, so a gap means a parsing or rounding difference. MiniCI's sync fix (T34) handles the largest ones.
+- **Supabase's job count is 3.4% below the raw API sum.** MiniCI drops about 26 `cancelled` jobs that ended within a second of starting. Those jobs never ran. Its 1,398 minutes match GitHub's usage figure from the T43 check.
+- **(a) vs (c) is our error, not a MiniCI bug.** The posted figures were a model. They assumed every expanded matrix cell runs on every push, at a fixed cadence of 433 runs per month. We published them as if they were measured.
 
 ---
 
-## Four Engineering Insights From the 10-Repo Benchmark
+## How We Measured
 
-### 1. Heavy Builds Legitimately Need Larger Runners—Which Makes Trigger Hygiene Essential
-Repositories like `microsoft/vscode` (`34/36` jobs on `8-core` Linux/Windows and `12-core` `macos-26-xlarge`) and `ollama/ollama` compile C++, Electron, and native cross-OS binaries. They **genuinely require** high-core runners to keep developer feedback loops fast (`11.1m` critical path on `vscode`, `17.0m` on `ollama`).
-
-Because GitHub Larger Runners never draw from included plan minutes (`$4,300.56/mo` of `vscode`'s `$4,316.14/mo` is metered from the first second, or **`$39.87` per merged PR**), the right FinOps lever is **not** starving compilers of CPU/RAM—it is eliminating wasted runs:
-- Adding `concurrency: { cancel-in-progress: true }` across `vscode`'s `5` workflows reclaims **`~$647.42/mo`** from obsolete PR pushes without slowing down a single build.
-- Adding `paths:` filters and running `1` representative matrix cell on draft PRs (keeping the full `18`-cell matrix on `main`/merge queue) reclaims **`~$900.64/mo`**.
-
-### 2. High-Shard Matrices Amplify GitHub's Whole-Minute Rounding (`$1,256.60/mo` Total)
-GitHub Actions bills each expanded job in whole-minute increments (`ceil(raw_mins)`). On a `2`-job workflow, a `25-second` remainder costs fractions of a cent. On **`pydantic/pydantic`** (`175` expanded jobs per run across OS and Python/third-party compatibility matrices), sub-minute remainders add up to **`73.3m/run` (`$423.60/mo`)** of unexecuted billed time. By contrast, `supabase/supabase` and `n8n-io/n8n`—which run most jobs on fractional-minute runners—pay just **`$6.39/mo`** and **`$24.15/mo`** in rounding overhead.
-
-### 3. Low Compute Cost Can Mask Severe Critical-Path Bottlenecks
-**`home-assistant/core`** spends a relatively modest **`$1,394.26/mo`** on CI runner compute across `83` Linux jobs (`ubuntu-latest`, `ubuntu-24.04-arm`, and `ubuntu-slim` at `$0.0020/m`). However, `minici`'s `needs:` DAG analysis reveals a **`93.0-minute` sequential critical path**, translating to **`$17,449.90/mo`** in blocked engineering review flow—showing why compute dollars and critical-path duration must be tracked together.
-
-### 4. Artifact Storage & Hung-Job Timeouts Are Zero-Risk Quick Wins
-In **`supabase/supabase`**, compute is already lean (`$284.05/mo`), so `minici` automatically shifts its recommendation to storage hygiene: lowering `upload-artifact` retention from GitHub's `90-day` default (`$162.38/mo` for `649.50 GB` steady-state) to `14 days` cuts artifact spend by **`84.4%` (`$25.26/mo`)**—and `minici shrink --path . --apply` applies `retention-days`, `cancel-in-progress`, shallow clones, and `timeout-minutes` automatically while preserving YAML comments.
+> **How we measured (updated 2026-11-25)**
+> - **Window:** 2026-11-22, 00:00:00–23:59:59 UTC (one day). Monthly = day × 30, the convention MiniCI uses for live data.
+> - **Build:** `minici 0.9.3` from source (`crates/minici`, branch `t/T66`, which includes the T34 GitHub sync fix and the T65 headline fix). Run with `minici breakdown --repo <slug> --live --refresh --date 2026-11-22 --max-runs 1000 --format json`. Column (b) is that JSON's `gross_monthly_compute_cost_usd`.
+> - **Truth data:** GitHub Actions REST API (`/actions/runs` and `/actions/runs/{id}/jobs`, all attempts). Skipped jobs excluded. Billing is `ceil(job seconds / 60)` per job.
+> - **Rates:** GitHub list prices from `pricing/github.csv` (checked 2026-11-01): `ubuntu-latest` / `ubuntu-24.04` $0.006/min, `windows-latest` $0.01/min, `macos-latest` $0.062/min, 8-core Linux $0.022/min, 8-core Windows $0.042/min. Self-hosted and third-party runners bill $0 but their minutes still count.
+> - **Caveat:** public repositories get standard runners free on GitHub. The dollar figures show what the same workload costs at list price, not what these projects pay.
+> - **Raw data:** `docs/blog/data/benchmark-2026-11-25.csv` (measured rows) and `docs/blog/data/blog-posted-2026-11-22.csv` (the posted figures, frozen). Repeat with `scripts/refresh_benchmark.sh 2026-11-22`.
 
 ---
 
-## Reproduce This Benchmark Locally in `< 1 Second`
+## Changelog (2026-11-25)
+
+- **Correction box added.** The first version presented projections as measurements. We replaced them with measured one-day actuals × 30 for five repos and marked the other five as not verified.
+- **Method changed:** pydantic moved from $5,395.87 to $257.82/mo, because the posted figure assumed every matrix cell ran on every push. vscode's GitHub truth is $9,347.94/mo, heavier than the posted $4,316.14 because its measured mix of 8-core Linux and Windows jobs is heavier than the model assumed. MiniCI's displayed figure there is $2,691.60, because its partial window fell back to a static estimate.
+- **Matching repos (5 of 10):** pydantic, ollama, langchain, supabase, and flutter. MiniCI's displayed cost matches GitHub's job data.
+- **Not comparable or not verified (5 of 10):** vscode (MiniCI's partial window showed a static estimate, −71%), transformers (unlabelled GitHub job records), next.js (13 runs missing), n8n and home-assistant (not run). The posted figures are shown for the record only.
+- **Harness (T66):** column (b) now reads MiniCI's displayed headline instead of minutes × rates. The table reports status for partial windows and unlabelled truth jobs.
+- **Accuracy claim corrected:** CircleCI is 25 of 30 within 1% in `docs/accuracy/circleci.csv`, not 30 of 30.
+- **Removed:** the RSS, latency, and CPU columns and the hardware table. They were not re-measured in this refresh.
+- **Version:** `minici v0.9.0` → `v0.9.3`.
+- **Scripts:** `scripts/refresh_benchmark.sh` now reads the frozen posted figures from `docs/blog/data/blog-posted-2026-11-22.csv`.
+
+---
+
+## Other Providers: GitLab CI and CircleCI
+
+Per-provider accuracy comes from `docs/accuracy/*.csv`, where each row compares MiniCI's live numbers with that provider's billing or job data for the same window:
+
+| Provider | Rows | Within 1% | Largest absolute error | Source |
+| :--- | :---: | :---: | :---: | :--- |
+| GitHub Actions | 30 | 30 / 30 | within 1% on every row | `docs/accuracy/github.csv` |
+| GitLab CI (gitlab.com) | 30 | 30 / 30 | 0.97% | `docs/accuracy/gitlab.csv` |
+| CircleCI | 30 | 25 / 30 | 60.6% (sampled truth, 7-day window) | `docs/accuracy/circleci.csv` |
+
+The five CircleCI rows outside 1% are all 7-day windows where the truth is a sample of pipelines, not the full window. The CircleCI fix (T50) made three repos exact (gatsby, amphtml, apollo-client, 0.0%). Before that fix, an independent check found −15% to −26% on six repos. We are still measuring the rest. Bitbucket Pipelines is supported but no popular public project runs on it, so this post does not include Bitbucket numbers.
+
+---
+
+## Four Engineering Insights
+
+### 1. Pydantic's Posted Figure Was a Model, Not a Measurement
+The verified day cost $257.82/mo at list price, against $5,395.87/mo in the posted figure. The posted number described what this workflow would cost if every matrix cell ran on every push, not what it did run.
+
+### 2. vscode Is the Real Cost Driver in This Set
+GitHub's job data puts vscode at $9,347.94/mo, which is most of the cost in this set. MiniCI's measured minutes agree (+0.17%), but its headline displayed $2,691.60/mo, because the window was partial and the headline fell back to a static estimate. Most vscode minutes are on 8-core Linux and Windows runners, so cost follows runner size and run volume. Right-sizing and concurrency cancellation are the first levers to test there, after the partial-window headline is fixed.
+
+### 3. Measure Before You Trust a Projection
+Every matching repo's posted figure was off by more than 2%, from flutter at −94.9% to ollama at +7,164.9%. A projection cannot catch that; only a measured day does. Re-run the benchmark each release with `scripts/refresh_benchmark.sh`.
+
+### 4. Skipped and Never-Run Jobs Change the Count
+Supabase shows 26 `cancelled` jobs that ended within a second of starting. MiniCI does not count them, and a raw API sum does, which is why the (c) column for supabase sits 0.36% above MiniCI's 1,398 minutes.
+
+---
+
+## Reproduce This Benchmark
 
 ```bash
-# 1. Install MiniCI (pinned Rust source, 0 external crates)
-cargo install --locked --git https://github.com/minici-dev/minici-cost-action.git --rev 5c2152f912efcfaf89f82d6cbee3b0dd455a2bba minici
+# 1. Build minici from this repo (branch with the T34 sync fix)
+cargo build --release --manifest-path crates/minici/Cargo.toml
 
-# 2. Audit any public GitHub repository remotely without cloning:
-minici breakdown --repo pydantic/pydantic
-minici breakdown --repo microsoft/vscode
-minici breakdown --repo supabase/supabase
+# 2. Measure one repo for one UTC day against live GitHub data
+crates/minici/target/release/minici breakdown --repo pydantic/pydantic --live --refresh \
+  --date 2026-11-22 --max-runs 1000 --format json
 
-# 3. Run the 100-iteration microsecond/millisecond benchmark on a local checkout:
-minici breakdown --path . --benchmark
+# 3. Repeat the whole table (writes docs/blog/data/benchmark-<date>.csv)
+scripts/refresh_benchmark.sh 2026-11-22
 ```
 
 ---
@@ -125,10 +135,10 @@ minici breakdown --path . --benchmark
 ## Frequently Asked Questions (FAQ)
 
 ### How is GitHub Actions cost per Pull Request calculated?
-GitHub Actions bills per expanded job by rounding each job's runtime up to the next whole minute (`ceil(duration_minutes)`), multiplied by the runner's per-minute SKU rate (for example, `$0.006/min` for `ubuntu-latest` `2-core`, `$0.022/min` for `ubuntu-8core`, `$0.062/min` for `macos-latest`, and `$0.102/min` for `macos-xlarge` in 2026 pricing). MiniCI expands `strategy.matrix` combinations statically and multiplies per-run cost by monthly PR push cadence.
+GitHub bills each job by rounding its runtime up to the next whole minute (`ceil(seconds / 60)`), multiplied by the runner's per-minute list rate (for example, `$0.006/min` for `ubuntu-latest` 2-core, `$0.022/min` for 8-core Linux, `$0.062/min` for `macos-latest`). MiniCI expands `strategy.matrix` combinations statically to estimate a PR, and uses measured job history to check a day.
 
 ### Does MiniCI require GitHub tokens or send source code externally?
-No. `minici` is a standalone Rust binary (`0` third-party crates) that parses workflow YAML files locally with `Contents: None` source-code access by default and zero external network calls during `breakdown`, `diff`, `shrink`, or `comment`.
+Static analysis (`breakdown`, `diff`, `shrink`, `comment`) runs locally and makes no network calls. The `--live` mode reads run and job metadata from the GitHub Actions API. Source code access is not required.
 
 ### Can MiniCI run inside GitHub Actions on every Pull Request?
-Yes. Adding `uses: minici-dev/minici-cost-action@v1` with `compare-to: "origin/${{ github.base_ref }}"` and `post-pr-comment: "true"` posts a single auto-updating sticky Pull Request cost diff comment and always exits `0` so developer builds are never blocked.
+Yes. Adding `uses: minici-dev/minici-cost-action@v1` with `compare-to: "origin/${{ github.base_ref }}"` and `post-pr-comment: "true"` posts a single auto-updating sticky Pull Request cost diff comment and always exits `0`, so builds are never blocked.

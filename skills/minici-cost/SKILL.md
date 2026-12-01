@@ -21,7 +21,12 @@ Never estimate CI runner rates, OS multipliers (`10x` macOS, `2x` Windows), or `
 
 ## Step 0: Ensure `minici` Is Available
 
-Check whether `minici` is on `PATH`. If needed, run `bash scripts/ensure_minici.sh` from the installed skill directory. For a pinned Cargo install, run:
+Check whether `minici` is on `PATH`. If needed, run the ensure script from the installed skill directory for your OS:
+
+- macOS / Linux: `bash scripts/ensure_minici.sh`
+- Windows (PowerShell): `powershell -ExecutionPolicy Bypass -File scripts/ensure_minici.ps1`
+
+Both scripts use the same pinned revision. On Windows, the Cargo install below is the path that runs. For a pinned Cargo install by hand, run:
 
 ```bash
 cargo install --locked --git https://github.com/minici-dev/minici-cost-action.git --rev 5c2152f912efcfaf89f82d6cbee3b0dd455a2bba minici
@@ -145,4 +150,4 @@ This non-destructively scaffolds `.github/workflows/minici-cost.yml` (sticky PR 
 Read [references/cli-and-mcp-reference.md](references/cli-and-mcp-reference.md) when you need:
 - Exact flags for all 15 `minici` CLI subcommands (`catalog`, `cloud-price`, `telemetry`, `permissions`, `comment`, `launch-pack`)
 - Input schemas for the 8 `minici` MCP tools
-- GitHub Action (`minici-dev/minici-cost-action@v1`) inputs, 34 outputs, and FOCUS v1.1 CSV invoice reconciliation
+- GitHub Action (`minici-dev/minici-cost-action@v0.9.4`) inputs, 34 outputs, and FOCUS v1.1 CSV invoice reconciliation

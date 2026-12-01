@@ -1,0 +1,11 @@
+repo,window_utc,window_mode,truth_job_runs,minici_job_runs,truth_min,minici_min,min_diff_pct,truth_usd_month,minici_usd_month,usd_diff_pct,blog_posted_usd_month,blog_vs_truth_pct,unmapped_billed_min_truth_minici,status
+"microsoft/vscode","2026-11-22","partial",2758,2753,12608,12629,"0.17",9347.94,2691.6,"-71.21",4316.14,"-53.83","389/389","MINICI_PARTIAL_WINDOW"
+"flutter/flutter","2026-11-22","full",496,496,1975,1975,"0",1857.42,1857.42,"0",94.39,"-94.92","0/0","OK"
+"ollama/ollama","2026-11-22","full",9,9,36,36,"0",35.88,35.88,"0",2606.66,"7164.94","0/0","OK"
+"huggingface/transformers","2026-11-22","full",13031,7101,1737266,143138,"-91.76",408.42,24208.92,"5827.46",579.35,"41.85","1734997/140946","TRUTH_UNLABELLED_JOBS"
+"vercel/next.js","2026-11-22","n/a","n/a","n/a","n/a","n/a","n/a","n/a","n/a","n/a",1137.92,"n/a","n/a/n/a","BLOCKED_TRUTH_sampled_incomplete"
+"langchain-ai/langchain","2026-11-22","full",204,203,309,309,"0",55.44,55.62,"0.32",293.57,"429.53","1/1","OK"
+"n8n-io/n8n","2026-11-22","n/a","n/a","n/a","n/a","n/a","n/a","n/a","n/a","n/a",866.61,"n/a","n/a/n/a","BLOCKED_TRUTH_sampled_00-06Z"
+"supabase/supabase","2026-11-22","full",776,750,1403,1398,"-0.36",97.92,97.92,"0",284.05,"190.08","859/854","OK"
+"home-assistant/core","2026-11-22","n/a","n/a","n/a","n/a","n/a","n/a","n/a","n/a","n/a",1394.26,"n/a","n/a/n/a","BLOCKED_TRUTH_sampled_00-06Z"
+"pydantic/pydantic","2026-11-22","full",120,120,449,449,"0",257.82,257.82,"0",5395.87,"1992.88","0/0","OK"

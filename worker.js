@@ -1,3 +1,12 @@
+import { getInstallationToken, handleGitHubInstallationEvent } from "./lib/github-app.mjs";
+import {
+  getSlackBotToken,
+  handleSlackInstall,
+  handleSlackLifecycleEvent,
+  handleSlackOAuthCallback
+} from "./lib/slack-app.mjs";
+import { PRICE_CRON, runPriceCron, handleCatalogLatest, handleCloudPrice } from "./pricing-pipeline.js";
+
 const RATES_ETAG = "\"minici-rates-v0.9.1\"";
 
 const CORS_HEADERS = {
@@ -235,7 +244,7 @@ async function fetchLiveGitHubRepoSummary(slug, ghToken, windowDays = 30) {
   const clampedDays = Math.max(1, Math.min(365, Number(windowDays) || 30));
   const headers = {
     accept: "application/vnd.github+json",
-    "user-agent": "minici-worker/0.9.1"
+    "user-agent": "minici-worker/0.9.4"
   };
   if (ghToken) headers.authorization = `Bearer ${ghToken}`;
 
@@ -1119,6 +1128,175 @@ const EDGE_MEM_SHARES = new Map();
 const EDGE_MEM_ENTITLEMENTS = new Map();
 const EDGE_MEM_LEDGER = new Map();
 
+// Paid routes require D1 + KV. The in-memory Maps above are a test-only store, enabled by an explicit flag.
+function memoryStoreAllowed(env) {
+  return Boolean(env && env.MINICI_ALLOW_MEMORY_STORE === "1");
+}
+
+function cloudStorageReady(env) {
+  return Boolean((env && env.MINICI_D1 && env.MINICI_KV) || memoryStoreAllowed(env));
+}
+
+function cloudStorageUnavailable() {
+  return new Response(
+    JSON.stringify({
+      error: "cloud_storage_not_configured",
+      message: "cloud storage not configured"
+    }),
+    {
+      status: 503,
+      headers: { "content-type": "application/json; charset=utf-8", ...CORS_HEADERS }
+    }
+  );
+}
+
+// Pro waitlist (`POST /api/waitlist`). Needs only D1; no KV, no payment provider.
+// The raw client IP is never stored: rate limiting uses a SHA-256 of it.
+const WAITLIST_CI_PROVIDERS = ["github", "gitlab", "circleci", "bitbucket", "aws", "gcp", "azure", "other"];
+const WAITLIST_TEAM_SIZES = ["1", "2-5", "6-20", "21-100", "100+"];
+const WAITLIST_INTERESTS = ["history_trends", "slack_alerts", "pr_comments_org", "multi_repo_dashboard", "budgets", "other"];
+const WAITLIST_RATE_WINDOW_MS = 60 * 60 * 1000;
+const WAITLIST_RATE_MAX = 5;
+const WAITLIST_MAX_BODY_BYTES = 8192;
+let waitlistTableReady = false;
+
+function waitlistJson(status, body, extraHeaders = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", ...extraHeaders }
+  });
+}
+
+function waitlistUnavailable() {
+  return waitlistJson(503, {
+    error: "waitlist_storage_not_configured",
+    message: "The Pro waitlist is not available on this deployment (D1 database not bound). Your signup was not saved; please try again later."
+  });
+}
+
+async function ensureWaitlistTable(env) {
+  if (waitlistTableReady) return;
+  await env.MINICI_D1.prepare(
+    `CREATE TABLE IF NOT EXISTS waitlist (
+       email TEXT PRIMARY KEY,
+       ci_provider TEXT NOT NULL,
+       team_size TEXT NOT NULL,
+       interests TEXT NOT NULL,
+       other_text TEXT NOT NULL DEFAULT '',
+       ip_hash TEXT NOT NULL,
+       created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL
+     )`
+  ).run();
+  await env.MINICI_D1.prepare(
+    "CREATE INDEX IF NOT EXISTS idx_waitlist_ip_updated ON waitlist (ip_hash, updated_at)"
+  ).run();
+  waitlistTableReady = true;
+}
+
+function validateWaitlistBody(body) {
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (email.length === 0 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { error: "invalid_email", message: "Enter a valid email address." };
+  }
+  if (!WAITLIST_CI_PROVIDERS.includes(body.ci_provider)) {
+    return { error: "invalid_ci_provider", message: "Choose a CI provider from the list." };
+  }
+  if (!WAITLIST_TEAM_SIZES.includes(body.team_size)) {
+    return { error: "invalid_team_size", message: "Choose a team size from the list." };
+  }
+  if (!Array.isArray(body.interests) || body.interests.some((i) => !WAITLIST_INTERESTS.includes(i))) {
+    return { error: "invalid_interests", message: "Pick only options from the list." };
+  }
+  const interests = [...new Set(body.interests)];
+  if (interests.length === 0) {
+    return { error: "no_interests", message: "Pick at least one thing you would pay for." };
+  }
+  const otherText = typeof body.other_text === "string" ? body.other_text.trim() : "";
+  if (otherText.length > 500) {
+    return { error: "other_text_too_long", message: "Keep the 'other' description under 500 characters." };
+  }
+  return {
+    value: {
+      email,
+      ci_provider: body.ci_provider,
+      team_size: body.team_size,
+      interests,
+      other_text: interests.includes("other") ? otherText : ""
+    }
+  };
+}
+
+async function handleWaitlist(request, env) {
+  if (request.method !== "POST") {
+    return waitlistJson(405, { error: "method_not_allowed", message: "Use POST." }, { allow: "POST" });
+  }
+  // Check the binding first so a missing database is never reported as success.
+  if (!env || !env.MINICI_D1) return waitlistUnavailable();
+
+  const raw = await request.text();
+  if (raw.length > WAITLIST_MAX_BODY_BYTES) {
+    return waitlistJson(413, { error: "body_too_large", message: "Submission is too large." });
+  }
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return waitlistJson(400, { error: "invalid_json", message: "Send the form as JSON." });
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return waitlistJson(400, { error: "invalid_body", message: "Send the form as a JSON object." });
+  }
+  // Honeypot: real users leave the hidden `website` field empty. Bots that fill it are dropped without a write.
+  if (typeof body.website === "string" && body.website.trim() !== "") {
+    return waitlistJson(200, { ok: true, message: "Thanks, you're on the Pro waitlist." });
+  }
+
+  const checked = validateWaitlistBody(body);
+  if (checked.error) return waitlistJson(400, { error: checked.error, message: checked.message });
+  const entry = checked.value;
+
+  await ensureWaitlistTable(env);
+  const ipHash = await sha256Hex(`waitlist:${request.headers.get("cf-connecting-ip") || "unknown"}`);
+  const now = Date.now();
+  const recent = await env.MINICI_D1.prepare(
+    "SELECT COUNT(*) AS n FROM waitlist WHERE ip_hash = ?1 AND updated_at >= ?2"
+  )
+    .bind(ipHash, now - WAITLIST_RATE_WINDOW_MS)
+    .first();
+  if (Number(recent && recent.n) >= WAITLIST_RATE_MAX) {
+    return waitlistJson(
+      429,
+      { error: "rate_limited", message: "Too many signups from this network. Try again in an hour." },
+      { "retry-after": String(Math.ceil(WAITLIST_RATE_WINDOW_MS / 1000)) }
+    );
+  }
+
+  await env.MINICI_D1.prepare(
+    `INSERT INTO waitlist (email, ci_provider, team_size, interests, other_text, ip_hash, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+     ON CONFLICT(email) DO UPDATE SET
+       ci_provider = excluded.ci_provider,
+       team_size = excluded.team_size,
+       interests = excluded.interests,
+       other_text = excluded.other_text,
+       ip_hash = excluded.ip_hash,
+       updated_at = excluded.updated_at`
+  )
+    .bind(
+      entry.email,
+      entry.ci_provider,
+      entry.team_size,
+      JSON.stringify(entry.interests),
+      entry.other_text,
+      ipHash,
+      now
+    )
+    .run();
+
+  return waitlistJson(200, { ok: true, message: "Thanks, you're on the Pro waitlist. We'll email you when Pro opens." });
+}
+
 function planDefaults(planName) {
   const p = String(planName || "starter").toLowerCase();
   if (p === "custom" || p === "team" || p === "enterprise" || p.includes("flex")) {
@@ -1202,7 +1380,14 @@ async function verifyPolarWebhookSignature(request, rawBody, webhookSecret) {
   const expectedB64 = btoa(String.fromCharCode(...new Uint8Array(mac)));
 
   const candidates = sigHeader.split(/\s+/).map((part) => part.replace(/^v1,/, "").trim());
-  return candidates.some((cand) => cand === expectedB64);
+  let ok = false;
+  for (const cand of candidates) {
+    if (cand.length !== expectedB64.length) continue;
+    let diff = 0;
+    for (let i = 0; i < cand.length; i++) diff |= cand.charCodeAt(i) ^ expectedB64.charCodeAt(i);
+    if (diff === 0) ok = true;
+  }
+  return ok;
 }
 
 async function ensureCloudTablesIfD1(env) {
@@ -1263,11 +1448,11 @@ async function ensureCloudTablesIfD1(env) {
 }
 
 async function persistEntitlement(ent, env) {
-  EDGE_MEM_ENTITLEMENTS.set(ent.key_sha256, ent);
+  if (memoryStoreAllowed(env)) EDGE_MEM_ENTITLEMENTS.set(ent.key_sha256, ent);
   if (env && env.MINICI_KV) {
     await env.MINICI_KV.put(`entitlement:${ent.key_sha256}`, JSON.stringify(ent), {
       expirationTtl: 86400
-    }).catch(() => {});
+    });
   }
   if (env && env.MINICI_D1) {
     await ensureCloudTablesIfD1(env);
@@ -1294,8 +1479,7 @@ async function persistEntitlement(ent, env) {
         ent.created_at,
         ent.updated_at
       )
-      .run()
-      .catch(() => {});
+      .run();
   }
 }
 
@@ -1355,7 +1539,7 @@ async function resolveCloudEntitlement(rawKey, env) {
     }
   }
 
-  if (EDGE_MEM_ENTITLEMENTS.has(keyHash)) {
+  if (memoryStoreAllowed(env) && EDGE_MEM_ENTITLEMENTS.has(keyHash)) {
     const mem = EDGE_MEM_ENTITLEMENTS.get(keyHash);
     return mem && mem.status === "active" ? mem : null;
   }
@@ -1470,10 +1654,13 @@ async function dispatchFridayFinOpsDigests(env) {
 
 export default {
   async scheduled(event, env, ctx) {
+    const job = event && event.cron === PRICE_CRON
+      ? runPriceCron(env)
+      : dispatchFridayFinOpsDigests(env);
     if (ctx && typeof ctx.waitUntil === "function") {
-      ctx.waitUntil(dispatchFridayFinOpsDigests(env));
+      ctx.waitUntil(job);
     } else {
-      await dispatchFridayFinOpsDigests(env);
+      await job;
     }
   },
 
@@ -1504,12 +1691,16 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
+    if (url.pathname === "/api/catalog/latest" && (request.method === "GET" || request.method === "HEAD")) {
+      return handleCatalogLatest(request, env);
+    }
+
     if (url.pathname === "/health" || url.pathname === "/api/health") {
       return new Response(
         JSON.stringify({
           status: "ok",
           service: "minici-cost-action",
-          version: "0.9.1",
+          version: "0.9.4",
           engine: "Pure Rust std-only (<1ms)",
           cache_layers: [
             "L1:caches.default",
@@ -1608,20 +1799,19 @@ export default {
     // threshold-gated Slack PR alerts, and L1/L2 report cache invalidation.
     if ((url.pathname === "/v1/webhook/github" || url.pathname === "/webhooks/github") && request.method === "POST") {
       const rawBody = await request.text();
-      if (env && env.GITHUB_WEBHOOK_SECRET) {
-        const allowDev = Boolean(env.ALLOW_UNSIGNED_GITHUB_DEV === "true");
-        const sigOk = await verifyGitHubWebhookSignature(
-          request,
-          rawBody,
-          env.GITHUB_WEBHOOK_SECRET,
-          allowDev
-        );
-        if (!sigOk) {
-          return new Response(JSON.stringify({ error: "invalid_github_webhook_signature" }), {
-            status: 401,
-            headers: { "content-type": "application/json; charset=utf-8" }
-          });
-        }
+      // Fail closed: a missing GITHUB_WEBHOOK_SECRET rejects the request unless ALLOW_UNSIGNED_GITHUB_DEV=true
+      const allowDev = Boolean(env && env.ALLOW_UNSIGNED_GITHUB_DEV === "true");
+      const sigOk = await verifyGitHubWebhookSignature(
+        request,
+        rawBody,
+        env && env.GITHUB_WEBHOOK_SECRET,
+        allowDev
+      );
+      if (!sigOk) {
+        return new Response(JSON.stringify({ error: "invalid_github_webhook_signature" }), {
+          status: 401,
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
       }
 
       let body = {};
@@ -1636,7 +1826,15 @@ export default {
       const senderLogin = String((body && body.sender && body.sender.login) || "").toLowerCase();
       const slug = body && body.repository && body.repository.full_name;
       const ghApiBase = String((env && env.GITHUB_API_URL) || "https://api.github.com").replace(/\/+$/, "");
-      const ghToken = (env && (env.GITHUB_APP_TOKEN || env.GITHUB_TOKEN)) || "";
+
+      if (ghEvent === "installation" || ghEvent === "installation_repositories") {
+        if (!env || !env.MINICI_D1) return cloudStorageUnavailable();
+        const installOut = await handleGitHubInstallationEvent(ghEvent, body, env);
+        return new Response(JSON.stringify(installOut), {
+          status: installOut.error ? 400 : 200,
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
+      }
 
       // D-34 Bot-Loop Guard: never trigger `@minici` replies on Bot-authored events
       if (ghEvent === "issue_comment" && (senderType === "Bot" || senderLogin.endsWith("[bot]"))) {
@@ -1656,6 +1854,11 @@ export default {
         const reply = await buildOmnichannelMiniciReply(parsedCmd, slug || "owner/repo", env, ctx);
         let postedCommentId = null;
         const issueNum = body.issue && body.issue.number;
+        // Per-installation token from the App key. Deliveries without installation.id keep the static token.
+        const installId = body.installation && body.installation.id;
+        const ghToken = installId
+          ? (await getInstallationToken(env, installId)) || ""
+          : (env && (env.GITHUB_APP_TOKEN || env.GITHUB_TOKEN)) || "";
         if (ghToken && slug && issueNum) {
           const postResp = await fetch(`${ghApiBase}/repos/${slug}/issues/${issueNum}/comments`, {
             method: "POST",
@@ -1663,7 +1866,7 @@ export default {
               accept: "application/vnd.github+json",
               authorization: `Bearer ${ghToken}`,
               "content-type": "application/json; charset=utf-8",
-              "user-agent": "minici-worker/0.9.1"
+              "user-agent": "minici-worker/0.9.4"
             },
             body: JSON.stringify({ body: reply.markdown })
           }).catch(() => null);
@@ -1867,6 +2070,14 @@ export default {
       });
     }
 
+    // "Add to Slack" OAuth v2 (`GET /slack/install` -> `GET /slack/oauth/callback`). State lives in KV for 10 min.
+    if (url.pathname === "/slack/install" && request.method === "GET") {
+      return handleSlackInstall(url, env);
+    }
+    if (url.pathname === "/slack/oauth/callback" && request.method === "GET") {
+      return handleSlackOAuthCallback(url, env);
+    }
+
     if (url.pathname === "/slack/command" && request.method === "POST") {
       const rawBody = await request.text();
       const allowDev = Boolean(env && env.ALLOW_UNSIGNED_SLACK_DEV === "true");
@@ -1919,14 +2130,23 @@ export default {
           headers: { "content-type": "application/json; charset=utf-8" }
         });
       }
+      if (body && body.event && (body.event.type === "app_uninstalled" || body.event.type === "tokens_revoked")) {
+        if (!env || !env.MINICI_D1) return cloudStorageUnavailable();
+        const lifecycle = (await handleSlackLifecycleEvent(body, env)) || { ok: true, ignored: true };
+        return new Response(JSON.stringify(lifecycle), {
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
+      }
       if (body && body.event && body.event.type === "app_mention") {
         const reply = await buildSlackFinOpsBlocks(body.event.text || "", env, ctx);
-        if (env && env.SLACK_BOT_TOKEN && body.event.channel) {
+        // Reply with the bot token of the workspace that sent the event. No cross-workspace fallback.
+        const teamToken = await getSlackBotToken(env, body.team_id);
+        if (teamToken && body.event.channel) {
           await fetch("https://slack.com/api/chat.postMessage", {
             method: "POST",
             headers: {
               "content-type": "application/json; charset=utf-8",
-              authorization: `Bearer ${env.SLACK_BOT_TOKEN}`
+              authorization: `Bearer ${teamToken}`
             },
             body: JSON.stringify({
               channel: body.event.channel,
@@ -2027,20 +2247,19 @@ export default {
     // Linear Native Agent API (`actor=app`) & Issue Comment Webhook (`POST /webhooks/linear`)
     if (url.pathname === "/webhooks/linear" && request.method === "POST") {
       const rawBody = await request.text();
-      if (env && env.LINEAR_WEBHOOK_SECRET) {
-        const allowDev = Boolean(env.ALLOW_UNSIGNED_LINEAR_DEV === "true");
-        const sigOk = await verifyLinearWebhookSignature(
-          request,
-          rawBody,
-          env.LINEAR_WEBHOOK_SECRET,
-          allowDev
-        );
-        if (!sigOk) {
-          return new Response(JSON.stringify({ error: "invalid_linear_webhook_signature" }), {
-            status: 401,
-            headers: { "content-type": "application/json; charset=utf-8" }
-          });
-        }
+      // Fail closed: a missing LINEAR_WEBHOOK_SECRET rejects the request unless ALLOW_UNSIGNED_LINEAR_DEV=true
+      const allowDev = Boolean(env && env.ALLOW_UNSIGNED_LINEAR_DEV === "true");
+      const sigOk = await verifyLinearWebhookSignature(
+        request,
+        rawBody,
+        env && env.LINEAR_WEBHOOK_SECRET,
+        allowDev
+      );
+      if (!sigOk) {
+        return new Response(JSON.stringify({ error: "invalid_linear_webhook_signature" }), {
+          status: 401,
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
       }
       let ev = {};
       try {
@@ -2183,6 +2402,11 @@ export default {
       );
     }
 
+    // 0. Pro waitlist signup (`POST /api/waitlist`) — stores interest only, never takes payment
+    if (url.pathname === "/api/waitlist") {
+      return handleWaitlist(request, env);
+    }
+
     // 1. Smart Polar.sh Checkout Redirects (`/v1/checkout/starter` -> $1, `/pro` -> $10, `/custom` -> Team Flex)
     if (url.pathname.startsWith("/v1/checkout/") && (request.method === "GET" || request.method === "HEAD")) {
       const planSlug = url.pathname.slice("/v1/checkout/".length).trim().toLowerCase();
@@ -2206,10 +2430,15 @@ export default {
     // 2. Polar.sh Webhook (`POST /v1/webhook/polar`) — Automatic $1 / $10 / Custom License Entitlement Sync
     if (url.pathname === "/v1/webhook/polar" && request.method === "POST") {
       const rawBody = await request.text();
-      const allowUnsigned = Boolean(env && env.ALLOW_UNSIGNED_POLAR_DEV === "true");
-      const sigOk = allowUnsigned
-        ? true
-        : await verifyPolarWebhookSignature(request, rawBody, env && env.POLAR_WEBHOOK_SECRET);
+      // Fail closed: no secret configured -> nothing is accepted (no unsigned dev bypass).
+      if (!env || !env.POLAR_WEBHOOK_SECRET) {
+        return new Response(JSON.stringify({ error: "polar_webhook_secret_not_configured" }), {
+          status: 503,
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
+      }
+      if (!cloudStorageReady(env)) return cloudStorageUnavailable();
+      const sigOk = await verifyPolarWebhookSignature(request, rawBody, env.POLAR_WEBHOOK_SECRET);
       if (!sigOk) {
         return new Response(JSON.stringify({ error: "invalid_polar_webhook_signature" }), {
           status: 401,
@@ -2278,7 +2507,8 @@ export default {
       if (!shareId) {
         return new Response("Invalid report ID", { status: 400 });
       }
-      let record = EDGE_MEM_SHARES.get(shareId) || null;
+      if (!cloudStorageReady(env)) return cloudStorageUnavailable();
+      let record = (memoryStoreAllowed(env) && EDGE_MEM_SHARES.get(shareId)) || null;
       if (!record && env && env.MINICI_KV) {
         const kvStr = await env.MINICI_KV.get(`share:${shareId}`).catch(() => null);
         if (kvStr) {
@@ -2326,21 +2556,16 @@ export default {
         .slice("/v1/badge/".length)
         .replace(/\.svg$/i, "")
         .replace(/^\/+|\/+$/g, "");
-      let badgeVal = "audit ready";
-      let badgeColor = "#10b981";
+      if (!cloudStorageReady(env)) return cloudStorageUnavailable();
+      // Figure only from real synced ledger data; otherwise a verified live estimate labelled "est."; else "not synced".
+      let badgeVal = "not synced";
+      let badgeColor = "#9ca3af";
 
       const cutoff30dSec = Math.floor(Date.now() / 1000) - 30 * 86400;
-      const memRows = (EDGE_MEM_LEDGER.get(rawSlug) || []).filter(
-        (r) =>
-          (!r.recorded_at || r.recorded_at >= cutoff30dSec) &&
-          (!r.branch || r.branch === "main" || r.branch === "master")
-      );
       let latestUsd = null;
       let oldestUsd = null;
-      if (memRows.length > 0) {
-        latestUsd = memRows[memRows.length - 1].gross_monthly_usd;
-        oldestUsd = memRows[0].gross_monthly_usd;
-      } else if (env && env.MINICI_D1) {
+      let isEstimate = false;
+      if (env && env.MINICI_D1) {
         const res = await env.MINICI_D1.prepare(
           "SELECT gross_monthly_usd FROM cloud_run_ledger WHERE repo = ?1 AND recorded_at >= ?2 AND branch IN ('main', 'master', '') ORDER BY recorded_at DESC LIMIT 200"
         )
@@ -2352,24 +2577,39 @@ export default {
           latestUsd = Number(pts[0].gross_monthly_usd || 0);
           oldestUsd = Number(pts[pts.length - 1].gross_monthly_usd || latestUsd);
         }
+      } else {
+        const memRows = (EDGE_MEM_LEDGER.get(rawSlug) || []).filter(
+          (r) =>
+            (!r.recorded_at || r.recorded_at >= cutoff30dSec) &&
+            (!r.branch || r.branch === "main" || r.branch === "master")
+        );
+        if (memRows.length > 0) {
+          latestUsd = memRows[memRows.length - 1].gross_monthly_usd;
+          oldestUsd = memRows[0].gross_monthly_usd;
+        }
       }
       if (latestUsd === null && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(rawSlug)) {
+        // Only runs-calibrated data counts as verified; STATIC_TOPOLOGY guesses (star-count activity factors) are never shown.
         const { data } = await getRepoReportThreeLayer(rawSlug, 30, env, ctx, false).catch(() => ({
           data: null
         }));
-        if (data) {
-          latestUsd = Number(data.grossMonthlyUsd || 0);
-          oldestUsd = latestUsd;
+        const est = data ? Number(data.grossMonthlyUsd) : NaN;
+        if (data && Number.isFinite(est) && est > 0 && data.provenanceMode === "LIVE_CALIBRATED") {
+          latestUsd = est;
+          oldestUsd = est;
+          isEstimate = true;
         }
       }
       if (latestUsd !== null) {
         let trendSuffix = "";
-        if (oldestUsd && oldestUsd > 0 && Math.abs(latestUsd - oldestUsd) >= 0.5) {
+        badgeColor = "#10b981";
+        if (!isEstimate && oldestUsd && oldestUsd > 0 && Math.abs(latestUsd - oldestUsd) >= 0.5) {
           const pct = ((latestUsd - oldestUsd) / oldestUsd) * 100.0;
           trendSuffix = ` (${pct >= 0 ? "+" : ""}${pct.toFixed(0)}% 30d)`;
           if (pct > 15) badgeColor = "#f59e0b";
         }
-        badgeVal = `$${latestUsd.toFixed(2)}/mo${trendSuffix}`;
+        badgeVal = `$${latestUsd.toFixed(2)}/mo${isEstimate ? " est." : trendSuffix}`;
+        if (isEstimate) badgeColor = "#6b7280";
       }
 
       return new Response(renderFinOpsBadgeSvg("MiniCI", badgeVal, badgeColor), {
@@ -2383,6 +2623,7 @@ export default {
 
     // 5. Authenticated MiniCI Cloud Endpoints (`/v1/cloud/*` — Starter $1 / Pro $10 / Custom Team Flex)
     if (url.pathname.startsWith("/v1/cloud/")) {
+      if (!cloudStorageReady(env)) return cloudStorageUnavailable();
       const rawKey = extractBearerKey(request);
       const ent = await resolveCloudEntitlement(rawKey, env);
       if (!ent) {
@@ -2397,6 +2638,11 @@ export default {
             headers: { "content-type": "application/json; charset=utf-8", ...CORS_HEADERS }
           }
         );
+      }
+
+      // 5-price. `GET /v1/cloud/price` — cloud machine list price via Infracost (server-side key only)
+      if (url.pathname === "/v1/cloud/price" && request.method === "GET") {
+        return handleCloudPrice(url, env);
       }
 
       // 5a. `GET /v1/cloud/me` — Verify key & return entitlement + custom enterprise rate overrides
@@ -2466,11 +2712,11 @@ export default {
           created_at: nowSec,
           expires_at: expiresAt
         };
-        EDGE_MEM_SHARES.set(shareId, record);
+        if (memoryStoreAllowed(env)) EDGE_MEM_SHARES.set(shareId, record);
         if (env && env.MINICI_KV) {
           await env.MINICI_KV.put(`share:${shareId}`, JSON.stringify(record), {
-            expirationTtl: ttlSec
-          }).catch(() => {});
+            expirationTtl: Math.max(60, ttlSec)
+          });
         }
         if (env && env.MINICI_D1) {
           await ensureCloudTablesIfD1(env);
@@ -2494,8 +2740,7 @@ export default {
               nowSec,
               expiresAt
             )
-            .run()
-            .catch(() => {});
+            .run();
         }
 
         const baseOrigin = `${url.protocol}//${url.host}`;
@@ -2565,10 +2810,12 @@ export default {
           recorded_at: nowSec
         };
 
-        const memArr = EDGE_MEM_LEDGER.get(repo) || [];
-        memArr.push(entry);
-        if (memArr.length > 60) memArr.shift();
-        EDGE_MEM_LEDGER.set(repo, memArr);
+        if (memoryStoreAllowed(env)) {
+          const memArr = EDGE_MEM_LEDGER.get(repo) || [];
+          memArr.push(entry);
+          if (memArr.length > 60) memArr.shift();
+          EDGE_MEM_LEDGER.set(repo, memArr);
+        }
 
         if (env && env.MINICI_D1) {
           await env.MINICI_D1.prepare(
@@ -2593,8 +2840,7 @@ export default {
               entry.spend_anomaly_active ? 1 : 0,
               nowSec
             )
-            .run()
-            .catch(() => {});
+            .run();
         }
 
         // Pro ($10+) & Custom: Real-time Slack alert when 7d spend velocity anomaly triggers
@@ -2661,7 +2907,7 @@ export default {
       // 5d. `GET /v1/cloud/trends/:owner/:repo` — 30d/365d Cross-Run Ledger (`Starter $1+`)
       if (url.pathname.startsWith("/v1/cloud/trends/") && (request.method === "GET" || request.method === "HEAD")) {
         const repoSlug = url.pathname.slice("/v1/cloud/trends/".length).replace(/^\/+|\/+$/g, "");
-        let points = EDGE_MEM_LEDGER.get(repoSlug) || [];
+        let points = (memoryStoreAllowed(env) && EDGE_MEM_LEDGER.get(repoSlug)) || [];
         if (env && env.MINICI_D1) {
           const cutoff = Math.floor(Date.now() / 1000) - Number(ent.retention_days || 30) * 86400;
           const res = await env.MINICI_D1.prepare(

@@ -20,20 +20,21 @@
   "ai": {
     "binding": "AI"
   },
-  // Automated Friday 14:00 UTC FinOps Digest Cron for MiniCI Pro ($10/mo) & Team Flex (Custom) workspaces
+  // Nightly 02:00 UTC CI-vendor price catalog (pricing-pipeline.js); Friday 14:00 UTC FinOps Digest Cron for MiniCI Pro ($10/mo) & Team Flex (Custom) workspaces
   "triggers": {
-    "crons": ["0 14 * * 5"]
-  }
-  // Optional stateful persistence — uncomment after creating in Cloudflare Dashboard (`wrangler d1 create minici-telemetry` & `wrangler kv namespace create MINICI_KV`):
-  // "kv_namespaces": [
-  //   { "binding": "MINICI_KV", "id": "00000000000000000000000000000000" }
-  // ],
-  // "d1_databases": [
-  //   {
-  //     "binding": "MINICI_D1",
-  //     "database_name": "minici-telemetry",
-  //     "database_id": "00000000-0000-0000-0000-000000000000",
-  //     "migrations_dir": "migrations"
-  //   }
-  // ]
+    "crons": ["0 14 * * 5", "0 2 * * *"]
+  },
+  // REQUIRED for paid plans: without both bindings every paid route returns 503 "cloud storage not configured".
+  // Created 2026-11-25 (docs/CLOUD_SETUP.md).
+  "kv_namespaces": [
+    { "binding": "MINICI_KV", "id": "8f0822b8f7924749ab4002dc9325e777" }
+  ],
+  "d1_databases": [
+    {
+      "binding": "MINICI_D1",
+      "database_name": "minici-telemetry",
+      "database_id": "bfffc09b-ea2c-4bf0-aba5-b5cad038a238",
+      "migrations_dir": "migrations"
+    }
+  ]
 }

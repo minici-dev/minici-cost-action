@@ -5,15 +5,26 @@
 //! Zero external crate dependencies (`std` only) so it compiles offline in < 2s anywhere.
 //! Always exits with Code 0 (`Informational Only`).
 
+pub mod assumptions;
 pub mod catalog;
+pub mod catalog_remote;
+pub mod curl_auth;
+pub mod ed25519;
 pub mod engine;
 pub mod jev;
+pub mod llm;
 pub mod optimizer;
+pub mod optimizer_guards;
+pub mod optimizer_trial;
+pub mod optimizer_validate;
 pub mod permissions;
 pub mod providers;
 pub mod renderer;
+pub mod trial;
 pub mod telemetry;
+pub mod window;
 
+use curl_auth::{Auth, Provider};
 use engine::{analyze_path, analyze_path_with_telemetry, compute_diff, BreakdownReport, UsageConfig};
 use renderer::{
     active_glyphs, generate_post_tool_use_launch_pack, render_breakdown_csv, render_breakdown_html,
@@ -44,6 +55,7 @@ COMMANDS:\n  \
   shrink       Suggest or apply workflow cost optimizations, verified by a before/after diff report\n  \
   accelerate   Swap CI steps to Rust tools (uv/ruff/biome/nextest); optionally convert CI scripts to Rust\n  \
   migrate      Evaluate or apply verified runner/platform migrations, with a cost payback verdict\n  \
+  apply        Write optimizer edits to disk; --trial pushes them to a draft PR/MR and reports CI billed minutes\n  \
   ask          Ask a CI/CD cost question in plain language (see `minici ask --help` for data flow)\n  \
   catalog      Inspect, sync, or override the pricing catalog (multi-vendor and cloud VM rates)\n  \
   cloud-price  Look up AWS EC2, GCP Compute Engine, or Azure VM on-demand and spot prices\n  \
@@ -59,6 +71,10 @@ OPTIONS (breakdown):\n  \
   --path <PATH_OR_URL>       Local repo path OR public GitHub URL (e.g. https://github.com/owner/repo) [default: .]\n  \
   --repo <URL_OR_SLUG>       Alias for --path: pass https://github.com/owner/repo or owner/repo directly\n  \
   --live                     Sync live GitHub Actions run/job telemetry before computing breakdown\n  \
+  --window <1d|7d|30d|90d>   Measured window ending today, UTC (implies --live) [default: 30d; --days N is an alias]\n  \
+  --date <YYYY-MM-DD>        Measured window = one UTC day (implies --live)\n  \
+  --since <DATE> [--until <DATE>]  Measured UTC date range, inclusive (implies --live; --until defaults to today)\n  \
+  --tz <UTC|+HH:MM>          Day boundaries in UTC (default) or a fixed offset such as +05:30; named zones are rejected\n  \
   --billing-csv <FILE>       Reconcile breakdown against GitHub, CircleCI, GitLab, or FOCUS v1.1 billing CSV\n  \
   --refresh                  Force re-fetch of cached public GitHub repository workflows\n  \
   --format <FMT>             Output format: table, markdown, json, html, or csv [default: table]\n  \
@@ -138,6 +154,8 @@ fn extract_json_id(raw: &str) -> String {
 }
 
 static MCP_RESPONSE_CACHE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+// RequestScope writes global assumption overrides, so tool calls must not overlap (also keeps tests race-free).
+static MCP_CALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn mcp_invalidate_cache() {
     if let Ok(mut guard) = MCP_RESPONSE_CACHE.lock() {
@@ -159,7 +177,90 @@ fn mcp_cache_key(tool: &str, target: &Path, extra: &str) -> String {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    format!("{}|{}|{}|{}|{}", tool, target.display(), extra, mtime, lock_mtime)
+    format!("{}|{}|{}|{}|{}|{}", tool, target.display(), extra, mtime, lock_mtime, assumptions::footer())
+}
+
+const MCP_SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
+const MCP_LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
+
+// Window and cost-assumption params every tool accepts. Only breakdown and sync_live read the window; the rest accept and ignore it.
+const MCP_WINDOW_PROPS: &str = r##""window":{"type":"string","description":"Rolling window ending today (UTC), 1d..365d, e.g. 1d, 7d, 30d, 90d. Used by breakdown and sync_live; other tools ignore it"},"days":{"type":"integer","description":"Alias of window: rolling length in days"},"date":{"type":"string","description":"One UTC day, YYYY-MM-DD. Used by breakdown and sync_live; other tools ignore it"},"since":{"type":"string","description":"Inclusive window start, YYYY-MM-DD"},"until":{"type":"string","description":"Inclusive window end, YYYY-MM-DD (default today)"},"tz":{"type":"string","description":"UTC (default) or a fixed offset such as +05:30"},"assumptions":{"type":"object","description":"Per-call cost assumption overrides (keys from list_assumptions)"}"##;
+
+// Tool list as one raw JSON line (NDJSON stdio needs one response per line); `__WINDOW__` is replaced with MCP_WINDOW_PROPS so no tool can drop the shared params.
+const MCP_TOOLS_TEMPLATE: &str = r##"[{"name":"minici_breakdown","description":"Answers 'what costs the most in this repo CI'. Returns monthly CI cost, the top cost jobs (workflow file, job id, runner, monthly USD, missing guardrails) and $/merged PR. Call this first; to fix costs, follow up with minici_shrink. Returns a short digest by default; pass compact=false only if you need the full 117KB ledger. Quote dollar figures exactly as returned.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Local repo directory (must exist) or public GitHub owner/repo. Omit to use the server default repo."},"compact":{"type":"boolean","description":"Return token-efficient agent digest (<2KB) instead of full 24-model ledger"},__WINDOW__}}},{"name":"minici_diff","description":"Answers 'what will this PR add'. Compares the working tree workflows against a base git ref and returns the monthly USD delta, job-count delta and which jobs changed. Needs a local git repo; compare_to defaults to main (use master or origin/main if that is the base branch). Quote numbers exactly as returned.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"compare_to":{"type":"string","description":"Base git ref, e.g. main, master, origin/main, HEAD~1. Default main."},"compact":{"type":"boolean","description":"Default true (short digest). false returns the full report."},__WINDOW__}}},{"name":"minici_sync_live","description":"Sync live GitHub Actions telemetry (ETag 304 conditional cache) or FOCUS v1.1 billing CSV into .minici/telemetry.lock.json","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"repo":{"type":"string"},"billing_csv":{"type":"string"},__WINDOW__}}},{"name":"minici_permissions","description":"Audit CI token least-privilege scopes (Actions: Read, Metadata: Read, Contents: Read for private YAML only) and report 108-attribute telemetry coverage","inputSchema":{"type":"object","properties":{"repo":{"type":"string"},"vendor":{"type":"string"},"billing_csv":{"type":"string"},"live":{"type":"boolean"},__WINDOW__}}},{"name":"minici_anomalies","description":"Inspect 7d/23d CI spend burn velocity, projected EOM bill, quota exhaustion day, and missing timeout-minutes exposure","inputSchema":{"type":"object","properties":{"path":{"type":"string"},__WINDOW__}}},{"name":"minici_shrink","description":"Answers 'how do I fix/reduce the cost'. Previews comment-preserving YAML edits (concurrency cancel, timeout-minutes, shallow clone, cache, retention-days) with a re-priced verified saving. Dry-run by default, writes nothing. Never set apply or confirm_write for a question; only when the user explicitly asks you to change files. To write files set BOTH apply=true and confirm_write=true. Returns a digest; pass full=true for every edit. Applies to the whole repo, not one workflow. Quote verified_monthly_savings_usd as the saving.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"security":{"type":"boolean"},"rust_tools":{"type":"boolean"},"rust_everywhere":{"type":"boolean"},"apply":{"type":"boolean","description":"Write the edits to disk. Only takes effect with confirm_write=true."},"confirm_write":{"type":"boolean","description":"Must be true together with apply to write files."},"full":{"type":"boolean","description":"Return every edit (large, ~90KB)."},__WINDOW__}}},{"name":"minici_migrate","description":"Evaluate safe runner migration (arm64 / high-speed / spot) or 7x7 cross-platform CI translation with 5-Layer Switching TCO payback verdict. Dry-run by default. Never set apply or confirm_write unless the user explicitly asks to change files","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"from":{"type":"string","description":"Source CI vendor when translating, e.g. github-actions, gitlab-ci, circleci. Usually omit."},"target":{"type":"string","description":"Migration target: github-arm64 (default), ubuntu-slim, self-hosted, aws-spot, gitlab-ci, circleci or bitbucket. The CLI flag --to is accepted here as to."},"to":{"type":"string","description":"Alias of target."},"apply":{"type":"boolean"},"confirm_write":{"type":"boolean"},__WINDOW__}}},{"name":"minici_ask","description":"Answer any free-form natural-language CI/CD FinOps question by routing intent via classifier /v1/systemone and grounding 100% of dollar figures in the 24-model engine","inputSchema":{"type":"object","properties":{"question":{"type":"string"},"path":{"type":"string"},"compare_to":{"type":"string"},__WINDOW__},"required":["question"]}},{"name":"list_assumptions","description":"List every cost assumption with its effective value, default, unit, and origin (flag, env, file, or default)","inputSchema":{"type":"object","properties":{__WINDOW__}}}]"##;
+
+fn mcp_tools_json() -> String {
+    MCP_TOOLS_TEMPLATE.replace("__WINDOW__", MCP_WINDOW_PROPS)
+}
+
+// Rejects values the tool would otherwise ignore or misread, so an agent never acts on an answer to a question it did not ask.
+fn mcp_validate_args(tool: &str, raw: &str, target: &Path) -> Result<(), String> {
+    if let Some(p) = extract_json_str(raw, "path") {
+        if !Path::new(&p).exists() && !is_owner_repo_slug(&p) {
+            return Err(format!("unknown path '{}': use an existing local directory or a public owner/repo", p));
+        }
+    }
+    mcp_window_args(raw).resolve(now_epoch_s()).map(|_| ())?;
+    match tool {
+        "minici_diff" => {
+            if let Some(r) = extract_json_str(raw, "compare_to") {
+                let is_ref = Command::new("git")
+                    .arg("-C")
+                    .arg(target)
+                    .args(["rev-parse", "--verify", "--quiet", &r])
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                if !Path::new(&r).exists() && !is_ref {
+                    return Err(format!("unknown ref '{}': not a git ref in {} and not an existing path", r, target.display()));
+                }
+            }
+        }
+        "minici_permissions" => {
+            if let Some(v) = extract_json_str(raw, "vendor") {
+                if permissions::normalize_vendor_override(&v).is_none() {
+                    return Err(format!("unknown vendor '{}': use github, gitlab-ci, circleci or bitbucket", v));
+                }
+            }
+        }
+        "minici_migrate" => {
+            if let Some(f) = extract_json_str(raw, "from") {
+                if permissions::normalize_vendor_override(&f).is_none() {
+                    return Err(format!("unknown from '{}': use github-actions, gitlab-ci, circleci or bitbucket", f));
+                }
+            }
+            if let Some(t) = extract_json_str(raw, "target").or_else(|| extract_json_str(raw, "to")) {
+                if !mcp_known_target(&t) {
+                    return Err(format!("unknown target '{}': use github-arm64, ubuntu-slim, self-hosted, aws-spot, gitlab-ci, circleci or bitbucket", t));
+                }
+            }
+        }
+        "minici_ask" => {
+            let question = extract_json_str(raw, "question").or_else(|| extract_json_str(raw, "query"));
+            if question.map_or(true, |q| q.trim().is_empty()) {
+                return Err("minici_ask needs a non-empty 'question'".to_string());
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn is_owner_repo_slug(p: &str) -> bool {
+    match p.split_once('/') {
+        Some((owner, repo)) => !owner.is_empty() && !owner.starts_with('.') && !repo.is_empty() && !repo.contains('/') && !p.contains(char::is_whitespace),
+        None => false,
+    }
+}
+
+// Named modes the optimizer switches on; any other target must resolve to a priced SKU in the catalog.
+fn mcp_known_target(t: &str) -> bool {
+    const NAMED: &[&str] = &[
+        "ubuntu-arm64", "github-arm64", "arm64", "ubuntu-24.04-arm", "ubuntu-slim", "slim", "blacksmith", "high-speed",
+        "warpbuild", "buildjet", "depot", "namespace", "runs-on", "runson", "aws-spot", "gcp-spot", "azure-spot",
+        "self-hosted", "aws-ec2", "codebuild-github-runner", "codebuild-runner", "gitlab-ci", "circleci", "bitbucket",
+    ];
+    NAMED.contains(&t) || t == "ubuntu-latest" || catalog::resolve_runner_sku(t).sku_label != "ubuntu-latest"
 }
 
 pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String> {
@@ -171,31 +272,44 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
     let method = extract_json_str(trimmed, "method").unwrap_or_default();
 
     match method.as_str() {
-        "initialize" => Some(format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"minici\",\"version\":\"0.9.0\"}}}}}}",
-            id
-        )),
+        "initialize" => {
+            // Echo the client's protocolVersion when supported, else answer the latest we speak.
+            let requested = extract_json_str(trimmed, "protocolVersion").unwrap_or_default();
+            let negotiated = if MCP_SUPPORTED_PROTOCOL_VERSIONS.contains(&requested.as_str()) {
+                requested.as_str()
+            } else {
+                MCP_LATEST_PROTOCOL_VERSION
+            };
+            Some(format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"{}\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"minici\",\"version\":\"{}\"}}}}}}",
+                id,
+                negotiated,
+                env!("CARGO_PKG_VERSION")
+            ))
+        }
         "notifications/initialized" | "initialized" => None,
         "ping" => Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{}}}}", id)),
         "tools/list" => Some(format!(
-            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[\
-{{\"name\":\"minici_breakdown\",\"description\":\"Calculate 24-model CI/CD workflow cost, unit economics ($/PR), free-tier quota burn %, developer wait-time breakdown, and per-job YAML line spans\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\",\"description\":\"Repository path or GitHub owner/repo\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient agent digest (<2KB) instead of full 24-model ledger\"}}}}}}}},\
-{{\"name\":\"minici_diff\",\"description\":\"Compare Pull Request / Merge Request CI workflow cost delta against a base branch\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}},\"compact\":{{\"type\":\"boolean\",\"description\":\"Return token-efficient diff digest (<2KB)\"}}}}}}}},\
-{{\"name\":\"minici_sync_live\",\"description\":\"Sync live GitHub Actions telemetry (ETag 304 conditional cache) or FOCUS v1.1 billing CSV into .minici/telemetry.lock.json\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"repo\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}}}}}}}},\
-{{\"name\":\"minici_permissions\",\"description\":\"Audit CI token least-privilege scopes (Actions: Read, Metadata: Read, Contents: Read for private YAML only) and report 108-attribute telemetry coverage\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"repo\":{{\"type\":\"string\"}},\"vendor\":{{\"type\":\"string\"}},\"billing_csv\":{{\"type\":\"string\"}},\"live\":{{\"type\":\"boolean\"}}}}}}}},\
-{{\"name\":\"minici_anomalies\",\"description\":\"Inspect 7d/23d CI spend burn velocity, projected EOM bill, quota exhaustion day, and missing timeout-minutes exposure\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}}}}}}}},\
-{{\"name\":\"minici_shrink\",\"description\":\"Generate surgical comment-preserving YAML optimizations (concurrency, timeout-minutes, shallow clone, cache, retention-days, plus optional Rust CI toolchain swapper & scoped rust-everywhere CI converter) verified by shadow DiffReport\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"security\":{{\"type\":\"boolean\"}},\"rust_tools\":{{\"type\":\"boolean\"}},\"rust_everywhere\":{{\"type\":\"boolean\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}}}}}}}},\
-{{\"name\":\"minici_migrate\",\"description\":\"Evaluate safe runner migration (arm64 / high-speed / spot) or 7x7 cross-platform CI translation with 5-Layer Switching TCO payback verdict\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"path\":{{\"type\":\"string\"}},\"from\":{{\"type\":\"string\"}},\"target\":{{\"type\":\"string\"}},\"apply\":{{\"type\":\"boolean\"}},\"confirm_write\":{{\"type\":\"boolean\"}}}}}}}},\
-{{\"name\":\"minici_ask\",\"description\":\"Answer any free-form natural-language CI/CD FinOps question by routing intent via classifier /v1/systemone and grounding 100% of dollar figures in the 24-model engine\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{\"question\":{{\"type\":\"string\"}},\"path\":{{\"type\":\"string\"}},\"compare_to\":{{\"type\":\"string\"}}}},\"required\":[\"question\"]}}}}\
-]}}}}",
-            id
+            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":{}}}}}",
+            id,
+            mcp_tools_json()
         )),
         "tools/call" => {
             let tool_name = extract_json_str(trimmed, "name").unwrap_or_else(|| "minici_breakdown".to_string());
+            // Per-request `assumptions` apply until this arm returns (the guard restores the prior state).
+            let _call_guard = MCP_CALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let _assumption_scope = assumptions::RequestScope::enter(trimmed);
             let target_arg = extract_json_str(trimmed, "path")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| default_path.to_path_buf());
-            let want_compact = trimmed.contains("\"compact\":true") || trimmed.contains("\"compact\": true");
+            if let Err(e) = mcp_validate_args(&tool_name, trimmed, &target_arg) {
+                let text = engine::json_escape(&format!("{{\"error\":\"{}\"}}", engine::json_escape(&e)));
+                return Some(format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{}\"}}],\"isError\":true}}}}",
+                    id, text
+                ));
+            }
+            let want_compact =!(trimmed.contains("\"compact\":false") || trimmed.contains("\"compact\": false"));
             let mut is_error = false;
             let payload_json = match tool_name.as_str() {
                 "minici_diff" => {
@@ -249,10 +363,7 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                 "minici_sync_live" => {
                     mcp_invalidate_cache();
                     let repo_opt = extract_json_str(trimmed, "repo");
-                    let window_days = extract_json_u32(trimmed, "days")
-                        .or_else(|| extract_json_u32(trimmed, "window_days"))
-                        .unwrap_or(30)
-                        .clamp(1, 365);
+                    let win_args = mcp_window_args(trimmed);
                     let max_runs = extract_json_u32(trimmed, "max_runs").unwrap_or(300) as usize;
                     let save_dir = if target_arg.exists() {
                         target_arg.clone()
@@ -283,7 +394,10 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                         let slug = repo_opt
                             .or_else(|| infer_github_slug_from_dir(&target_arg))
                             .unwrap_or_else(|| target_arg.display().to_string());
-                        match telemetry::sync_github_live_telemetry_window(&slug, Some(&save_dir), max_runs, window_days) {
+                        match win_args
+                            .resolve(now_epoch_s())
+                            .and_then(|win| telemetry::sync_github_live_telemetry_range(&slug, Some(&save_dir), max_runs, &win))
+                        {
                             Ok(snap) => snap.to_json(),
                             Err(e) => format!(
                                 "{{\"status\":\"offline_fallback\",\"repo\":\"{}\",\"note\":\"{}\"}}",
@@ -322,7 +436,8 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                     let with_fixer = trimmed.contains("\"with_fixer\":true") || trimmed.contains("\"with_fixer\": true");
                     let rust_tools = trimmed.contains("\"rust_tools\":true") || trimmed.contains("\"rust_tools\": true");
                     let rust_everywhere = trimmed.contains("\"rust_everywhere\":true") || trimmed.contains("\"rust_everywhere\": true");
-                    optimizer::run_surgical_optimizer_with_opts(
+                    let want_full = trimmed.contains("\"full\":true") || trimmed.contains("\"full\": true");
+                    let receipt = optimizer::run_surgical_optimizer_with_opts(
                         &target_arg,
                         "shrink",
                         "arm64",
@@ -334,8 +449,12 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                             rust_everywhere,
                             ..Default::default()
                         },
-                    )
-                    .to_json()
+                    );
+                    if want_full {
+                        receipt.to_json()
+                    } else {
+                        receipt.to_compact_json()
+                    }
                 }
                 "minici_migrate" => {
                     let want_apply = trimmed.contains("\"apply\":true") || trimmed.contains("\"apply\": true");
@@ -346,7 +465,9 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                     if apply {
                         mcp_invalidate_cache();
                     }
-                    let target_mode = extract_json_str(trimmed, "target").unwrap_or_else(|| "arm64".to_string());
+                    let target_mode = extract_json_str(trimmed, "target")
+                        .or_else(|| extract_json_str(trimmed, "to"))
+                        .unwrap_or_else(|| "arm64".to_string());
                     let from_vendor = extract_json_str(trimmed, "from");
                     optimizer::run_surgical_optimizer_with_opts(
                         &target_arg,
@@ -365,13 +486,15 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                         .or_else(|| extract_json_str(trimmed, "query"))
                         .unwrap_or_else(|| "What is our CI/CD monthly cost and top optimization?".to_string());
                     let cmp_opt = extract_json_str(trimmed, "compare_to").map(PathBuf::from);
-                    jev::answer_natural_language_finops_query(&q, &target_arg, cmp_opt.as_deref()).to_json()
+                    let llm_cfg = llm::LlmConfig::from_env();
+                    jev::answer_natural_language_finops_query_with_llm(&q, &target_arg, cmp_opt.as_deref(), llm_cfg.as_ref()).to_json()
                 }
                 "minici_breakdown" => {
+                    let win_args = mcp_window_args(trimmed);
                     let ck = mcp_cache_key(
                         if want_compact { "breakdown_compact" } else { "breakdown" },
                         &target_arg,
-                        "",
+                        &format!("{:?}", win_args),
                     );
                     if let Ok(guard) = MCP_RESPONSE_CACHE.lock() {
                         if let Some((_, cached)) = guard.iter().find(|(k, _)| k == &ck) {
@@ -382,20 +505,24 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
                             ));
                         }
                     }
-                    let rep = load_or_analyze_in_repo(&target_arg, None, None, false, true);
-                    let res = if want_compact {
-                        rep.to_compact_json()
-                    } else {
-                        rep.to_json()
-                    };
-                    if let Ok(mut guard) = MCP_RESPONSE_CACHE.lock() {
-                        if guard.len() >= 32 {
-                            guard.remove(0);
+                    let res = match mcp_breakdown_payload(&target_arg, &win_args, want_compact) {
+                        Ok(res) => res,
+                        Err(e) => {
+                            is_error = true;
+                            format!("{{\"error\":\"{}\"}}", engine::json_escape(&e))
                         }
-                        guard.push((ck, res.clone()));
+                    };
+                    if !is_error {
+                        if let Ok(mut guard) = MCP_RESPONSE_CACHE.lock() {
+                            if guard.len() >= 32 {
+                                guard.remove(0);
+                            }
+                            guard.push((ck, res.clone()));
+                        }
                     }
                     res
                 }
+                "list_assumptions" => assumptions::list_json(),
                 other_tool => {
                     is_error = true;
                     format!(
@@ -430,6 +557,35 @@ pub fn handle_mcp_jsonrpc_line(line: &str, default_path: &Path) -> Option<String
             }
         }
     }
+}
+
+/// Window params for MCP tools: `window` (`7d`), `days`/`window_days`, `date`, `since`, `until`, `tz`.
+fn mcp_window_args(raw: &str) -> window::WindowArgs {
+    let mut args = window::WindowArgs::default();
+    for (flag, key) in [("--window", "window"), ("--date", "date"), ("--since", "since"), ("--until", "until"), ("--tz", "tz")] {
+        if let Some(v) = extract_json_str(raw, key) {
+            args.set(flag, &v);
+        }
+    }
+    if let Some(d) = extract_json_u32(raw, "days").or_else(|| extract_json_u32(raw, "window_days")) {
+        args.set("--days", &d.to_string());
+    }
+    args
+}
+
+/// `minici_breakdown` payload. Without window params it reuses the local estimate; with them it
+/// live-syncs that window and includes its totals (`window` + `metrics`).
+fn mcp_breakdown_payload(target: &Path, win_args: &window::WindowArgs, compact: bool) -> Result<String, String> {
+    let rep = if *win_args == window::WindowArgs::default() {
+        load_or_analyze_in_repo(target, None, None, false, true)
+    } else {
+        let win = win_args.resolve(now_epoch_s())?;
+        let slug = infer_github_slug_from_dir(target)
+            .ok_or_else(|| "cannot infer GitHub owner/repo for a windowed breakdown; point path at a repo checkout".to_string())?;
+        let snap = telemetry::sync_github_live_telemetry_range(&slug, Some(target), 300, &win)?;
+        engine::analyze_path_with_telemetry(target, None, Some(snap))
+    };
+    Ok(if compact { rep.to_compact_json() } else { rep.to_json() })
 }
 
 fn extract_json_u32(raw: &str, key: &str) -> Option<u32> {
@@ -549,8 +705,8 @@ fn resolve_target_to_dir_ext(raw_spec: &str, force_refresh: bool, quiet: bool) -
             .trim_end_matches('/')
             .to_string();
         let repo_meta_url = format!("{}/repos/{}", api_root, slug);
-        let mut meta_cmd = Command::new("curl");
-        meta_cmd.args([
+        let gh_auth = tok_opt.as_ref().map(|tok| Auth::bearer(Provider::GitHub, tok));
+        let gh_args = [
             "-fsSL",
             "--connect-timeout",
             "2",
@@ -560,11 +716,8 @@ fn resolve_target_to_dir_ext(raw_spec: &str, force_refresh: bool, quiet: bool) -
             "Accept: application/vnd.github+json",
             "-H",
             "User-Agent: minici-cli",
-        ]);
-        if let Some(ref tok) = tok_opt {
-            meta_cmd.arg("-H").arg(format!("Authorization: Bearer {}", tok));
-        }
-        if let Ok(mout) = meta_cmd.arg(&repo_meta_url).output() {
+        ];
+        if let Ok(mout) = curl_auth::request(&repo_meta_url, &gh_args, gh_auth.as_ref(), None) {
             if mout.status.success() {
                 let mbody = String::from_utf8_lossy(&mout.stdout);
                 if mbody.contains("\"private\":true") || mbody.contains("\"private\": true") {
@@ -574,22 +727,7 @@ fn resolve_target_to_dir_ext(raw_spec: &str, force_refresh: bool, quiet: bool) -
         }
 
         let api_url = format!("{}/repos/{}/contents/.github/workflows", api_root, slug);
-        let mut wf_cmd = Command::new("curl");
-        wf_cmd.args([
-            "-fsSL",
-            "--connect-timeout",
-            "2",
-            "-m",
-            "4",
-            "-H",
-            "Accept: application/vnd.github+json",
-            "-H",
-            "User-Agent: minici-cli",
-        ]);
-        if let Some(ref tok) = tok_opt {
-            wf_cmd.arg("-H").arg(format!("Authorization: Bearer {}", tok));
-        }
-        if let Ok(out) = wf_cmd.arg(&api_url).output() {
+        if let Ok(out) = curl_auth::request(&api_url, &gh_args, gh_auth.as_ref(), None) {
             if out.status.success() {
                 let body = String::from_utf8_lossy(&out.stdout);
                 let mut downloaded = 0usize;
@@ -602,13 +740,11 @@ fn resolve_target_to_dir_ext(raw_spec: &str, force_refresh: bool, quiet: bool) -
                                 let _ = fs::create_dir_all(&wf_dir);
                                 let fname = dl_url.rsplit('/').next().unwrap_or("ci.yml");
                                 let dest = wf_dir.join(fname);
-                                let mut dl_cmd = Command::new("curl");
-                                dl_cmd.args(["-fsSL", "--connect-timeout", "2", "-m", "4"]);
-                                if let Some(ref tok) = tok_opt {
-                                    dl_cmd.arg("-H").arg(format!("Authorization: Bearer {}", tok));
-                                }
-                                if let Ok(st) = dl_cmd.arg("-o").arg(&dest).arg(dl_url).status() {
-                                    if st.success() {
+                                // `download_url` lives on raw.githubusercontent.com, which the token must never reach.
+                                let dl_auth = gh_auth.as_ref().filter(|_| curl_auth::check_host(Provider::GitHub, dl_url).is_ok());
+                                let dest_s = dest.to_string_lossy();
+                                if let Ok(st) = curl_auth::request(dl_url, &["-fsSL", "--connect-timeout", "2", "-m", "4", "-o", &dest_s], dl_auth, None) {
+                                    if st.status.success() {
                                         downloaded += 1;
                                     }
                                 }
@@ -783,6 +919,70 @@ fn resolve_target_to_dir_in_repo(
     }
 
     (p.to_path_buf(), None, raw_spec.to_string())
+}
+
+fn now_epoch_s() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Live window sync shared by breakdown, shrink/migrate and diff. `None` when the repo has no GitHub slug or the sync fails
+/// (the failure is reported unless `quiet`).
+fn sync_live_window_telemetry(
+    path: &Path,
+    win: &window::ReportWindow,
+    max_runs: usize,
+    force_refresh: bool,
+    quiet: bool,
+) -> Option<telemetry::CanonicalTelemetrySnapshot> {
+    let raw_s = path.to_str().unwrap_or(".");
+    let (res_dir, _, _) = resolve_target_to_dir_ext(raw_s, force_refresh, quiet);
+    let slug = if raw_s.contains('/') && !Path::new(raw_s).exists() {
+        Some(raw_s.trim_start_matches("https://github.com/").trim_end_matches(".git").trim_end_matches('/').to_string())
+    } else {
+        infer_github_slug_from_dir(&res_dir)
+    };
+    let repo_slug = slug?;
+    match telemetry::sync_github_live_telemetry_range(&repo_slug, Some(&res_dir), max_runs, win) {
+        Ok(snap) => Some(snap),
+        Err(e) => {
+            if !quiet {
+                eprintln!("⚠️ Live telemetry not applied: {}", e);
+            }
+            None
+        }
+    }
+}
+
+/// Measured window for shrink/migrate/diff. `--window`/`--days`/`--date`/`--since` imply `--live`. Without either,
+/// `None`: callers fall back to the repo's cached lockfile.
+fn explicit_window_telemetry(
+    path: &Path,
+    win_args: &window::WindowArgs,
+    live: bool,
+    quiet: bool,
+) -> Option<telemetry::CanonicalTelemetrySnapshot> {
+    let explicit = win_args.window.is_some() || win_args.date.is_some() || win_args.since.is_some();
+    if !(live || explicit) {
+        return None;
+    }
+    let Some(win) = resolve_window_or_report(win_args) else {
+        std::process::exit(2);
+    };
+    sync_live_window_telemetry(path, &win, 300, false, quiet)
+}
+
+/// Resolves the shared `--window/--days/--date/--since/--until/--tz` flags; prints the error and returns `None` if invalid.
+fn resolve_window_or_report(args: &window::WindowArgs) -> Option<window::ReportWindow> {
+    match args.resolve(now_epoch_s()) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            eprintln!("❌ {}", e);
+            None
+        }
+    }
 }
 
 fn load_or_analyze(path: &Path, cfg: Option<UsageConfig>) -> BreakdownReport {
@@ -1205,7 +1405,8 @@ fn scaffold_init_hooks(target: &Path) -> (PathBuf, PathBuf, PathBuf) {
         let pre_commit = git_dir.join("hooks").join("pre-commit");
         if !pre_commit.exists() {
             let _ = fs::create_dir_all(git_dir.join("hooks"));
-            let hook_sh = "#!/usr/bin/env sh\n# MiniCI non-blocking (< 2 ms) pre-commit CI cost delta guard\nif command -v minici >/dev/null 2>&1; then\n  minici diff --path . --compare-to HEAD || true\nfi\nexit 0\n";
+            // Judges the staged snapshot (index export), not the working tree, so unstaged workflows don't leak into the verdict.
+            let hook_sh = "#!/usr/bin/env sh\n# MiniCI non-blocking pre-commit CI cost delta guard\nif command -v minici >/dev/null 2>&1; then\n  d=$(mktemp -d) || exit 0\n  git checkout-index -a --prefix=\"$d/\" && minici diff --path \"$d\" --compare-to HEAD || true\n  rm -rf \"$d\"\nfi\nexit 0\n";
             if fs::write(&pre_commit, hook_sh).is_ok() {
                 #[cfg(unix)]
                 {
@@ -1252,7 +1453,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Run MiniCI Cost Diff, Auto-Fix Suggestions & @minici Bot
-        uses: minici-dev/minici-cost-action@v1
+        uses: minici-dev/minici-cost-action@v0.9.4
         with:
           compare-to: "origin/main"
           tier: "auto"
@@ -1418,7 +1619,7 @@ pub fn route_at_minici_comment_command_with_base(
             let cc = &rep.cost_components;
             let focus_note = if question.contains("wait") || question.contains("slow") {
                 format!(
-                    "- **Wait-Time Focus:** Critical path is `{:.1}m` (`{}`), costing **`${:.2}/mo`** at 40% DORA context-switch loss.\n",
+                    "- **Wait-Time Focus:** Critical path is `{:.1}m` (`{}`), costing **`${:.2}/mo`** `[est.]` (40% context-switch loss x --dev-hourly-rate).\n",
                     rep.critical_path_wait_mins_per_run,
                     cc.lead_time_feedback_tier,
                     rep.monthly_dev_wait_cost_usd
@@ -1496,7 +1697,8 @@ pub fn route_at_minici_comment_command_with_base(
         }
         "ask" => {
             let q = after["ask".len()..].trim();
-            jev::answer_natural_language_finops_query(q, repo_dir, compare_to).render_markdown()
+            let llm_cfg = llm::LlmConfig::from_env();
+            jev::answer_natural_language_finops_query_with_llm(q, repo_dir, compare_to, llm_cfg.as_ref()).render_markdown()
         }
         "breakdown" | "" => {
             let rep = analyze_path(repo_dir, None);
@@ -1504,7 +1706,8 @@ pub fn route_at_minici_comment_command_with_base(
         }
         _ => {
             // Free-form natural language `@minici <question>` inside GitHub PR comments!
-            jev::answer_natural_language_finops_query(after, repo_dir, compare_to).render_markdown()
+            let llm_cfg = llm::LlmConfig::from_env();
+            jev::answer_natural_language_finops_query_with_llm(after, repo_dir, compare_to, llm_cfg.as_ref()).render_markdown()
         }
     };
     Some(reply)
@@ -1586,15 +1789,16 @@ fn upsert_github_pr_comment(
         .unwrap_or_else(|_| "https://api.github.com".to_string())
         .trim_end_matches('/')
         .to_string();
-    let auth_header = format!("Authorization: Bearer {}", token.trim());
+    let auth = Auth::bearer(Provider::GitHub, &token);
     let list_url = format!(
         "{}/repos/{}/issues/{}/comments?per_page=100",
         api_base, repo_slug, pr_number
     );
     let mut existing_comment_id: Option<u64> = None;
     if behavior != "new" {
-        if let Ok(out) = Command::new("curl")
-            .args([
+        if let Ok(out) = curl_auth::request(
+            &list_url,
+            &[
                 "-fsSL",
                 "--connect-timeout",
                 "4",
@@ -1603,13 +1807,11 @@ fn upsert_github_pr_comment(
                 "-H",
                 "Accept: application/vnd.github+json",
                 "-H",
-                "User-Agent: minici-cli/0.9.1",
-                "-H",
-                &auth_header,
-                &list_url,
-            ])
-            .output()
-        {
+                "User-Agent: minici-cli/0.9.4",
+            ],
+            Some(&auth),
+            None,
+        ) {
             if out.status.success() {
                 let raw = String::from_utf8_lossy(&out.stdout);
                 existing_comment_id = find_sticky_comment_id_in_github_json(&raw);
@@ -1618,10 +1820,6 @@ fn upsert_github_pr_comment(
     }
 
     let payload = format!("{{\"body\":\"{}\"}}", engine::json_escape(body_markdown));
-    let tmp_payload = env::temp_dir().join(format!("minici_gh_comment_{}.json", std::process::id()));
-    let _ = fs::write(&tmp_payload, &payload);
-    let data_arg = format!("@{}", tmp_payload.display());
-
     let (method, target_url) = if let Some(cid) = existing_comment_id {
         (
             "PATCH",
@@ -1640,8 +1838,9 @@ fn upsert_github_pr_comment(
         )
     };
 
-    let res = Command::new("curl")
-        .args([
+    let res = curl_auth::request(
+        &target_url,
+        &[
             "-fsSL",
             "--connect-timeout",
             "4",
@@ -1654,15 +1853,11 @@ fn upsert_github_pr_comment(
             "-H",
             "Content-Type: application/json",
             "-H",
-            "User-Agent: minici-cli/0.9.1",
-            "-H",
-            &auth_header,
-            "--data-binary",
-            &data_arg,
-            &target_url,
-        ])
-        .output();
-    let _ = fs::remove_file(&tmp_payload);
+            "User-Agent: minici-cli/0.9.4",
+        ],
+        Some(&auth),
+        Some(&payload),
+    );
 
     match res {
         Ok(o) if o.status.success() => Ok(format!(
@@ -1700,26 +1895,19 @@ fn upsert_gitlab_mr_note(
     } else {
         url_encode_project_slug(project_id_or_slug)
     };
-    let auth_header = format!("{}: {}", hdr_name, hdr_val);
+    let auth = Auth::named(Provider::GitLab, hdr_name, &hdr_val);
     let list_url = format!(
         "{}/projects/{}/merge_requests/{}/notes?per_page=100",
         api_base, proj_enc, mr_iid
     );
     let mut existing_note_id: Option<u64> = None;
     if behavior != "new" {
-        if let Ok(out) = Command::new("curl")
-            .args([
-                "-fsSL",
-                "--connect-timeout",
-                "4",
-                "-m",
-                "10",
-                "-H",
-                &auth_header,
-                &list_url,
-            ])
-            .output()
-        {
+        if let Ok(out) = curl_auth::request(
+            &list_url,
+            &["-fsSL", "--connect-timeout", "4", "-m", "10"],
+            Some(&auth),
+            None,
+        ) {
             if out.status.success() {
                 let raw = String::from_utf8_lossy(&out.stdout);
                 existing_note_id = find_sticky_comment_id_in_github_json(&raw);
@@ -1728,9 +1916,6 @@ fn upsert_gitlab_mr_note(
     }
 
     let payload = format!("{{\"body\":\"{}\"}}", engine::json_escape(body_markdown));
-    let tmp_payload = env::temp_dir().join(format!("minici_gl_note_{}.json", std::process::id()));
-    let _ = fs::write(&tmp_payload, &payload);
-    let data_arg = format!("@{}", tmp_payload.display());
     let (method, target_url) = if let Some(nid) = existing_note_id {
         (
             "PUT",
@@ -1749,25 +1934,12 @@ fn upsert_gitlab_mr_note(
         )
     };
 
-    let res = Command::new("curl")
-        .args([
-            "-fsSL",
-            "--connect-timeout",
-            "4",
-            "-m",
-            "12",
-            "-X",
-            method,
-            "-H",
-            "Content-Type: application/json",
-            "-H",
-            &auth_header,
-            "--data-binary",
-            &data_arg,
-            &target_url,
-        ])
-        .output();
-    let _ = fs::remove_file(&tmp_payload);
+    let res = curl_auth::request(
+        &target_url,
+        &["-fsSL", "--connect-timeout", "4", "-m", "12", "-X", method, "-H", "Content-Type: application/json"],
+        Some(&auth),
+        Some(&payload),
+    );
     match res {
         Ok(o) if o.status.success() => Ok(format!(
             "{} sticky GitLab MR note on {}!{}",
@@ -1815,26 +1987,19 @@ fn upsert_bitbucket_pr_comment(
         .unwrap_or_else(|_| "https://api.bitbucket.org/2.0".to_string())
         .trim_end_matches('/')
         .to_string();
-    let auth_header = format!("Authorization: Bearer {}", token.trim());
+    let auth = Auth::bearer(Provider::Bitbucket, &token);
     let list_url = format!(
         "{}/repositories/{}/pullrequests/{}/comments?pagelen=100",
         api_base, repo_slug, pr_id
     );
     let mut existing_cid: Option<u64> = None;
     if behavior != "new" {
-        if let Ok(out) = Command::new("curl")
-            .args([
-                "-fsSL",
-                "--connect-timeout",
-                "4",
-                "-m",
-                "10",
-                "-H",
-                &auth_header,
-                &list_url,
-            ])
-            .output()
-        {
+        if let Ok(out) = curl_auth::request(
+            &list_url,
+            &["-fsSL", "--connect-timeout", "4", "-m", "10"],
+            Some(&auth),
+            None,
+        ) {
             if out.status.success() {
                 let raw = String::from_utf8_lossy(&out.stdout);
                 existing_cid = find_sticky_comment_id_in_bitbucket_json(&raw);
@@ -1863,28 +2028,12 @@ fn upsert_bitbucket_pr_comment(
         "{{\"content\":{{\"raw\":\"{}\"}}}}",
         engine::json_escape(body_markdown)
     );
-    let tmp_payload = env::temp_dir().join(format!("minici_bb_comment_{}.json", std::process::id()));
-    let _ = fs::write(&tmp_payload, &payload);
-    let data_arg = format!("@{}", tmp_payload.display());
-    let res = Command::new("curl")
-        .args([
-            "-fsSL",
-            "--connect-timeout",
-            "4",
-            "-m",
-            "12",
-            "-X",
-            method,
-            "-H",
-            "Content-Type: application/json",
-            "-H",
-            &auth_header,
-            "--data-binary",
-            &data_arg,
-            &target_url,
-        ])
-        .output();
-    let _ = fs::remove_file(&tmp_payload);
+    let res = curl_auth::request(
+        &target_url,
+        &["-fsSL", "--connect-timeout", "4", "-m", "12", "-X", method, "-H", "Content-Type: application/json"],
+        Some(&auth),
+        Some(&payload),
+    );
     match res {
         Ok(o) if o.status.success() => Ok(format!(
             "{} sticky Bitbucket PR comment on {}#{}",
@@ -2064,14 +2213,15 @@ fn post_inline_github_pr_review_if_applicable(
         .unwrap_or_else(|_| "https://api.github.com".to_string())
         .trim_end_matches('/')
         .to_string();
-    let auth_header = format!("Authorization: Bearer {}", token.trim());
+    let auth = Auth::bearer(Provider::GitHub, &token);
     let reviews_url = format!(
         "{}/repos/{}/pulls/{}/reviews",
         api_base, repo_slug, pr_number
     );
     if !head_sha.is_empty() {
-        if let Ok(existing) = Command::new("curl")
-            .args([
+        if let Ok(existing) = curl_auth::request(
+            &format!("{}?per_page=50", reviews_url),
+            &[
                 "-fsSL",
                 "--connect-timeout",
                 "4",
@@ -2080,13 +2230,11 @@ fn post_inline_github_pr_review_if_applicable(
                 "-H",
                 "Accept: application/vnd.github+json",
                 "-H",
-                "User-Agent: minici-cli/0.9.1",
-                "-H",
-                &auth_header,
-                &format!("{}?per_page=50", reviews_url),
-            ])
-            .output()
-        {
+                "User-Agent: minici-cli/0.9.4",
+            ],
+            Some(&auth),
+            None,
+        ) {
             let raw = String::from_utf8_lossy(&existing.stdout);
             if raw.contains("minici-inline-review") && raw.contains(&head_sha) {
                 return;
@@ -2094,11 +2242,9 @@ fn post_inline_github_pr_review_if_applicable(
         }
     }
 
-    let tmp_rev = env::temp_dir().join(format!("minici_gh_review_{}.json", std::process::id()));
-    let _ = fs::write(&tmp_rev, &review_json);
-    let data_arg = format!("@{}", tmp_rev.display());
-    let _ = Command::new("curl")
-        .args([
+    let _ = curl_auth::request(
+        &reviews_url,
+        &[
             "-fsSL",
             "--connect-timeout",
             "4",
@@ -2111,15 +2257,11 @@ fn post_inline_github_pr_review_if_applicable(
             "-H",
             "Content-Type: application/json",
             "-H",
-            "User-Agent: minici-cli/0.9.1",
-            "-H",
-            &auth_header,
-            "--data-binary",
-            &data_arg,
-            &reviews_url,
-        ])
-        .output();
-    let _ = fs::remove_file(&tmp_rev);
+            "User-Agent: minici-cli/0.9.4",
+        ],
+        Some(&auth),
+        Some(&review_json),
+    );
 }
 
 fn extract_pr_number_from_event_json(raw: &str) -> Option<u64> {
@@ -2151,6 +2293,13 @@ fn extract_pr_number_from_event_json(raw: &str) -> Option<u64> {
     None
 }
 
+/// Registers one `--assume key=value`; a bad pair is reported and skipped.
+fn assumption_flag(pair: &str) {
+    if let Err(e) = assumptions::set_flag(pair) {
+        eprintln!("⚠️ minici: --assume ignored: {}", e);
+    }
+}
+
 fn parse_non_negative_finite_f64(raw: &str, flag_name: &str, default_val: f64) -> f64 {
     match raw.trim().parse::<f64>() {
         Ok(v) if v.is_finite() && v >= 0.0 => v,
@@ -2166,11 +2315,29 @@ fn parse_non_negative_finite_f64(raw: &str, flag_name: &str, default_val: f64) -
 
 fn print_subcommand_help(sub: &str) {
     match sub {
+        "breakdown" => println!(
+            "Usage: minici breakdown [OPTIONS]\n\n\
+             Calculate CI/CD cost per workflow, job, matrix combination, and runner, plus free-tier quota burn and dev wait-time.\n\n\
+             OPTIONS:\n\
+               --path, --repo <PATH_OR_URL>   Local repo directory or GitHub URL/owner/repo [default: .]\n\
+               --format <FMT>                 table, markdown (or md), json, html, or csv [default: table]\n\
+               --report, --out-file <FILE>    Write report to file (format from .html/.json/.md/.csv extension)\n\
+               --all                          Show every job row instead of the top cost drivers\n\
+               --live                         Sync live GitHub Actions telemetry before computing\n\
+               --billing-csv <FILE>           Reconcile against a GitHub, CircleCI, GitLab, or FOCUS billing CSV\n\
+               --refresh                      Re-fetch cached public GitHub repository workflows\n\
+               --tier <TIER>                  auto, free, pro, team, enterprise, or paid [default: auto]\n\
+               --prs-per-week <NUM>           Pull requests per week [default: 25]\n\
+               --pushes-per-pr <NUM>          Pushes per pull request [default: 4]\n\
+               --dev-hourly-rate <USD>        Developer hourly rate for wait-time cost [default: 65]\n\
+               --compact, --ascii, --quiet    Agent JSON digest / ASCII glyphs / suppress output\n\n\
+             EXAMPLE:\n  minici breakdown --path . --format markdown --report minici-cost.md"
+        ),
         "diff" => println!(
             "Usage: minici diff [OPTIONS]\n\n\
              Compare base vs PR workflows/branches/repos to isolate Pull Request CI cost & time deltas.\n\n\
              OPTIONS:\n\
-               --path, --repo <PATH_OR_URL>   Head repository path or GitHub slug [default: .]\n\
+               --path, --repo <PATH>          Head repository path [default: .]\n\
                --compare-to <REF_OR_PATH>     Base Git ref (e.g. main, origin/main, HEAD~1) or directory\n\
                --base-path <PATH_OR_REF>      Explicit base directory or Git ref\n\
                --head-path <PATH>             Explicit head directory\n\
@@ -2230,7 +2397,8 @@ fn print_subcommand_help(sub: &str) {
                --circleci <ORG/REPO>          CircleCI v2 project slug (live API pull)\n\
                --bitbucket <WORKSPACE/REPO>   Bitbucket repository slug (live API pull)\n\
                --billing-csv <FILE>           FOCUS v1.1 or vendor billing CSV/TSV file\n\
-               --days, --window-days <NUM>    Observation window in days (1..365) [default: 30]\n\
+               --window <1d|7d|30d|90d>       Window ending today, UTC [default: 30d; --days/--window-days N alias]\n\
+               --date <YYYY-MM-DD>            One UTC day; or --since <DATE> [--until <DATE>] for a range\n\
                --max-runs <NUM>               Maximum workflow runs to sample across pages [default: 300]\n\
                --format <table|json>          Output format [default: table]"
         ),
@@ -2244,28 +2412,58 @@ fn print_subcommand_help(sub: &str) {
                --security                     Inject least-privilege GITHUB_TOKEN permissions\n\
                --with-fixer                   Also pin actions to commit SHAs, via the minici-yaml-fixer tool\n\
                --apply, --write               Write verified comment-preserving patches to disk\n\
+               --allow-near                   With --apply, also write NEAR edits (pip->uv, flake8/black->ruff, pre-commit->prek, cargo test->nextest). NOT_EQUIVALENT edits are never written\n\
+        --trial                        With --apply, push the edits to a draft PR on minici/try-<sha> and report measured minutes (needs GH_TOKEN; otherwise prints the commands)\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]"
+        ),
+        "apply" => println!(
+            "Usage: minici apply [OPTIONS]\n\n\
+             Write the optimizer edits (shrink by default) to disk. With --trial, commit them to a throwaway\n\
+             branch minici/try-<sha>, open a DRAFT PR/MR, wait for its CI run and compare billed minutes.\n\
+             The default branch is never written. Without gh/glab or a write token: prints the commands and\n\
+             exits 0 with 'trial not started'.\n\n\
+               --op <shrink|accelerate|migrate>  Optimizer to apply [default: shrink]\n\
+               --to <TARGET>                  Migrate target or accelerate scope (e.g. github-arm64)\n\
+               --allow-near                   Also write NEAR edits\n\
+               --path <DIR>                   Repository [default: .]\n\
+               --trial                        Run the draft-PR trial\n\
+               --trial-timeout <45m|90s|2h>   How long to wait for the CI run [default: 45m]\n\
+               --runs <N>                     Default-branch runs for the before figure [default: 10]\n\
+               --poll-secs <N>                Seconds between CI polls [default: 30]\n\n\
+             Exit codes (--trial): 0 PASS, 1 FAIL or refused, 2 timeout."
         ),
         "accelerate" => println!(
             "Usage: minici accelerate [OPTIONS]\n\n\
-             Swap CI steps to Rust toolchains (uv, ruff, biome, nextest) and, with --apply, optionally convert CI scripts to Rust binaries.\n\
+             Swap CI steps to Rust toolchains (uv, ruff, nextest). biome and CI-script rewrites are suggestion-only.\n\
              Rule IDs: MINICI-RUST-012 (toolchains), MINICI-RUST-EVERYWHERE-013 (script converter).\n\n\
              OPTIONS:\n\
                --path, --repo <DIR_OR_FILE>   Repository directory or workflow YAML [default: .]\n\
-               --apply, --write               Write verified YAML patches + .minici/rust-everywhere/<tool>/ crates to disk\n\
+               --apply, --write               Write verified YAML patches + .minici/rust-everywhere/<tool>/ crates to disk (NEAR needs --allow-near)\n\
+               --allow-near                   With --apply, also write NEAR edits (pip->uv, flake8/black->ruff, cargo test->nextest)\n\
+               --out-file <FILE>              Write the verified YAML patch to FILE instead of editing in place\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]"
         ),
         "migrate" => println!(
             "Usage: minici migrate [OPTIONS]\n\n\
-             Evaluate or apply verified runner and platform migrations, with a cost payback verdict.\n\n\
+             Evaluate or apply verified runner and platform migrations, with a cost payback verdict.\n\
+             Dry-run by default: nothing is written unless --apply is given.\n\n\
              OPTIONS:\n\
                --path, --repo <DIR_OR_FILE>   Repository directory or workflow YAML [default: .]\n\
-               --to, --target <TARGET>        github-arm64, ubuntu-slim, self-hosted, aws-spot, gitlab-ci, circleci, or bitbucket\n\
+               --to, --target <TARGET>        Runner or platform to migrate to [default: arm64]\n\
+                                              Runner: github-arm64, ubuntu-slim, self-hosted, aws-spot\n\
+                                              Platform: gitlab-ci, circleci, azure-pipelines, bitbucket,\n\
+                                                        buildkite, jenkins, aws-codebuild, gcp-cloud-build\n\
+               --from, --source <VENDOR>      Source vendor, when auto-detection is not enough\n\
+               --out, --out-file <FILE>       Write the converted workflow to FILE instead of in place\n\
+               --allow-near                   With --apply, also write NEAR edits\n\
                --apply, --write               Write verified runner migrations to disk\n\
                --suggest-pr                   Emit GitHub PR committable ```suggestion Markdown blocks\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]\n\n\
+             EXAMPLES:\n\
+               minici migrate --path . --to gitlab-ci\n\
+               minici migrate --path .github/workflows/ci.yml --to github-arm64 --apply"
         ),
         "catalog" => println!(
             "Usage: minici catalog [list|sync|set|reset] [OPTIONS]\n\n\
@@ -2279,10 +2477,14 @@ fn print_subcommand_help(sub: &str) {
         "cloud-price" => println!(
             "Usage: minici cloud-price <INSTANCE_TYPE> [OPTIONS]\n\n\
              Resolve AWS EC2, GCP Compute Engine, or Azure VM On-Demand & Spot pricing.\n\n\
+             EXAMPLE:\n\
+               minici cloud-price c7g.2xlarge --region us-east-1\n\n\
              OPTIONS:\n\
+               --instance <INSTANCE_TYPE>     Same as the positional <INSTANCE_TYPE>\n\
                --region <REGION>              Cloud region (e.g. us-east-1, sa-east-1, asia-northeast1, westeurope)\n\
-               --live                         Refresh from upstream cloud pricing API when configured\n\
-               --format <table|json>          Output format [default: table]"
+                                              [default: $AWS_REGION, else us-east-1]\n\
+               --live                         Refresh from upstream cloud pricing API when configured; with MINICI_KEY, /v1/cloud/price (2s)\n\
+               --format <table|markdown|json> Output format [default: table]; price_source is 'live', 'cached' or 'est. (static <date>)'"
         ),
         "telemetry" => println!(
             "Usage: minici telemetry pull [OPTIONS]\n\n\
@@ -2292,9 +2494,11 @@ fn print_subcommand_help(sub: &str) {
                --gitlab <GROUP/PROJECT>       Pull GitLab CI job telemetry into normalized CSV\n\
                --circleci <ORG/REPO>          Pull CircleCI v2 workflow insights into normalized CSV\n\
                --bitbucket <WORKSPACE/REPO>   Pull Bitbucket Pipelines step telemetry into normalized CSV\n\
-               --days, --window-days <NUM>    Observation window in days (1..365) [default: 30]\n\
+               --window <1d|7d|30d|90d>       Window ending today, UTC [default: 30d; --days/--window-days N alias]\n\
+               --date <YYYY-MM-DD>            One UTC day; or --since <DATE> [--until <DATE>] for a range\n\
                --out, --out-file <FILE>       Destination CSV path [default: .minici/vendor_telemetry.csv]\n\
-               --max-runs <NUM>               Maximum runs to fetch across pages [default: 300]"
+               --max-runs <NUM>               Maximum runs to fetch across pages [default: 300]\n\n\
+             EXIT CODES: 0 success, 1 fetch/API/auth/unknown-project failure, 2 usage error"
         ),
         "mcp" => println!(
             "Usage: minici mcp [--path <DIR>]\n\n\
@@ -2306,11 +2510,16 @@ fn print_subcommand_help(sub: &str) {
             "Usage: minici ask \"<QUESTION>\" [OPTIONS]\n\n\
              Answer a CI/CD cost question in plain language, using live cost math.\n\
              Data flow: the question text is sent to the Jev routing endpoint only when MINICI_JEV_URL (or JEV_SYSTEMONE_URL)\n\
-             is set; otherwise a local deterministic router is used. Set neither to keep questions on this machine.\n\n\
+             is set; otherwise a local deterministic router is used. Set neither to keep questions on this machine.\n\
+             Opt-in LLM rephrase: set MINICI_LLM_URL (or --llm-url) to an OpenAI-compatible base such as http://localhost:11434/v1.\n\
+             The model receives only the question and the computed answer JSON; a reply with a $ figure not in that JSON falls back to the template.\n\
+             MINICI_LLM_MODEL / --llm-model names the model; MINICI_LLM_KEY is sent as a Bearer token and never printed.\n\n\
              OPTIONS:\n\
                --path, --repo <PATH_OR_URL>   Repository directory or GitHub slug [default: .]\n\
                --compare-to <REF_OR_PATH>     Optional base Git ref for PR diff questions\n\
-               --format <table|markdown|json> Output format [default: table]"
+               --format <table|markdown|json|md> Output format [default: table]\n\
+               --llm-url <BASE_URL>           OpenAI-compatible base URL (opt-in; env MINICI_LLM_URL)\n\
+               --llm-model <MODEL>            Model name for the LLM endpoint (env MINICI_LLM_MODEL)"
         ),
         "self-update" | "upgrade" => println!(
             "Usage: minici self-update [--install-dir <DIR>] [--quiet]\n\n\
@@ -2424,13 +2633,216 @@ fn load_or_analyze_ext(path: &Path, cfg: Option<UsageConfig>, force_refresh: boo
     load_or_analyze_in_repo(path, None, cfg, force_refresh, quiet)
 }
 
+/// Shared implementation of the surgical-optimizer subcommands: `shrink`, `migrate`, and
+/// `accelerate`. `sub` sets the defaults: `accelerate` targets `rust-everywhere` and enables
+/// the Rust tool swaps; the other two target ARM64. Flags and positional targets are the same.
+fn run_surgical_command(sub: &str, rest: &[String]) {
+    let mut path = PathBuf::from(".");
+    let mut target_mode = if sub == "accelerate" {
+        "rust-everywhere".to_string()
+    } else {
+        "arm64".to_string()
+    };
+    let mut from_vendor: Option<String> = None;
+    let mut out_file: Option<PathBuf> = None;
+    let mut security_mode = false;
+    let mut with_fixer = false;
+    let mut rust_tools = sub == "accelerate";
+    let mut rust_everywhere = sub == "accelerate";
+    let mut apply = false;
+    let mut allow_near = false;
+    let mut trial = false;
+    let mut format = "table".to_string();
+    let mut live = false;
+    let mut win_args = window::WindowArgs::default();
+    let mut i = 0;
+    while i < rest.len() {
+        let takes_value = matches!(
+            rest[i].as_str(),
+            "--path" | "--repo" | "--from" | "--source" | "--target" | "--to" | "--out" | "--out-file" | "--format"
+                | "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz"
+                | "--prs-per-week" | "--pushes-per-pr" | "--dev-hourly-rate"
+        );
+        if takes_value && i + 1 >= rest.len() {
+            eprintln!("⚠️ minici: option '{}' needs a value (see `minici {} --help`)", rest[i], sub);
+            std::process::exit(2);
+        }
+        match rest[i].as_str() {
+            "--path" | "--repo" => {
+                if i + 1 < rest.len() {
+                    path = PathBuf::from(&rest[i + 1]);
+                    i += 1;
+                }
+            }
+            "--live" => live = true,
+            "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz" => {
+                if i + 1 < rest.len() {
+                    win_args.set(&rest[i], &rest[i + 1]);
+                    i += 1;
+                }
+            }
+            "--from" | "--source" => {
+                if i + 1 < rest.len() {
+                    from_vendor = Some(rest[i + 1].clone());
+                    i += 1;
+                }
+            }
+            "--target" | "--to" => {
+                if i + 1 < rest.len() {
+                    target_mode = rest[i + 1].clone();
+                    i += 1;
+                }
+            }
+            "--out" | "--out-file" => {
+                if i + 1 < rest.len() {
+                    out_file = Some(PathBuf::from(&rest[i + 1]));
+                    i += 1;
+                }
+            }
+            "--security" => security_mode = true,
+            "--with-fixer" => {
+                security_mode = true;
+                with_fixer = true;
+            }
+            "--rust-tools" => rust_tools = true,
+            "--rust-everywhere" => {
+                rust_tools = true;
+                rust_everywhere = true;
+            }
+            "--apply" | "--write" => apply = true,
+            "--allow-near" => allow_near = true,
+            "--trial" => trial = true,
+            "--suggest-pr" | "--pr-suggestions" => format = "markdown".to_string(),
+            "--format" => {
+                if i + 1 < rest.len() {
+                    format = rest[i + 1].clone();
+                    i += 1;
+                }
+            }
+            // Legacy assumption flags: main() already registered their value, so only skip it here.
+            "--prs-per-week" | "--pushes-per-pr" | "--dev-hourly-rate" => i += 1,
+            arg if !arg.starts_with('-') => {
+                target_mode = arg.to_string();
+            }
+            other => {
+                eprintln!("⚠️ minici: unknown option '{}' (see `minici {} --help`)", other, sub);
+                std::process::exit(2);
+            }
+        }
+        i += 1;
+    }
+    if !path.exists() {
+        eprintln!(
+            "⚠️ minici: path '{}' does not exist (pass a repository directory or workflow YAML with --path)",
+            path.display()
+        );
+        std::process::exit(2);
+    }
+    if !matches!(format.as_str(), "table" | "json" | "markdown" | "md") {
+        eprintln!("⚠️ minici: unknown --format '{}' (use table, markdown, md, or json)", format);
+        std::process::exit(2);
+    }
+    if sub == "migrate" {
+        const MIGRATE_TARGETS: &[&str] = &[
+            "github-arm64", "ubuntu-arm64", "ubuntu-24.04-arm", "arm64", "ubuntu-slim", "slim",
+            "self-hosted", "aws-ec2", "aws-spot", "spot", "gcp-spot", "azure-spot",
+            "gitlab-ci", "gitlab", "circleci", "azure-pipelines", "azure", "azure-devops",
+            "gcp-cloud-build", "gcp", "cloudbuild", "cloud-build", "aws-codebuild", "codebuild",
+            "codebuild-github-runner", "github-actions", "github", "bitbucket", "bitbucket-pipelines",
+            "buildkite", "jenkins", "blacksmith", "high-speed", "warpbuild", "buildjet", "depot",
+            "namespace", "runs-on", "runson", "macos-m2pro", "macos-arm64", "security",
+        ];
+        if !MIGRATE_TARGETS.contains(&target_mode.trim().to_ascii_lowercase().as_str()) {
+            eprintln!(
+                "⚠️ minici: unknown migration target '{}'. Use one of: {}",
+                target_mode,
+                MIGRATE_TARGETS.join(", ")
+            );
+            std::process::exit(2);
+        }
+    }
+    let telemetry = explicit_window_telemetry(&path, &win_args, live, format == "json");
+    let plan = optimizer::run_surgical_optimizer_with_opts(
+        &path,
+        sub,
+        &target_mode,
+        apply,
+        optimizer::MigrateOptions {
+            from_vendor,
+            out_file,
+            security_mode,
+            with_fixer,
+            rust_tools,
+            rust_everywhere,
+            allow_near,
+            telemetry,
+        },
+    );
+    let out = match format.as_str() {
+        "json" => plan.to_json(),
+        "markdown" | "md" => plan.render_pr_suggestions_markdown(),
+        _ => plan.render_table(),
+    };
+    println!("{}", out);
+    if trial {
+        if !apply {
+            eprintln!("--trial needs --apply");
+            std::process::exit(2);
+        }
+        let mut files: Vec<String> = plan.edits.iter().map(|e| e.workflow_file.clone()).collect();
+        files.sort();
+        files.dedup();
+        if files.is_empty() {
+            println!("Trial skipped: no edits to try.");
+        } else {
+            match optimizer_trial::run_trial(&path, &files) {
+                Ok(msg) => println!("{msg}"),
+                Err(e) => {
+                    eprintln!("trial failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+}
+
+fn run_shrink_command(rest: &[String]) {
+    run_surgical_command("shrink", rest);
+}
+
+fn run_migrate_command(rest: &[String]) {
+    run_surgical_command("migrate", rest);
+}
+
+fn run_accelerate_command(rest: &[String]) {
+    run_surgical_command("accelerate", rest);
+}
+
 fn main() {
     let raw_args: Vec<String> = env::args().skip(1).collect();
     let mut args: Vec<String> = Vec::with_capacity(raw_args.len());
+    // `--assume key=value` feeds the assumptions registry; legacy per-flag options also register.
+    let mut assume_next = false;
+    let mut legacy_key: Option<&'static str> = None;
     for a in raw_args {
-        if a == "--consent" || a == "--yes" {
+        if std::mem::take(&mut assume_next) {
+            assumption_flag(&a);
+        } else if let Some(key) = legacy_key.take() {
+            assumption_flag(&format!("{}={}", key, a));
+            args.push(a);
+        } else if let Some(pair) = a.strip_prefix("--assume=") {
+            assumption_flag(pair);
+        } else if a == "--assume" {
+            assume_next = true;
+        } else if a == "--consent" || a == "--yes" {
             permissions::set_session_consent(true);
         } else {
+            legacy_key = match a.as_str() {
+                "--prs-per-week" => Some("prs_per_week"),
+                "--pushes-per-pr" => Some("pushes_per_pr"),
+                "--dev-hourly-rate" => Some("dev_hourly_rate_usd"),
+                _ => None,
+            };
             args.push(a);
         }
     }
@@ -2457,20 +2869,22 @@ fn main() {
 
     match sub {
         "breakdown" => {
+            // Resolve the signed catalog once; `--offline` and MINICI_NO_UPDATE=1 force embedded rates.
+            let cat = catalog_remote::init(env::args().any(|a| a == "--offline"));
             let mut path = PathBuf::from(".");
             let mut format = "table".to_string();
             let mut out_file: Option<PathBuf> = None;
             let mut tier = "auto".to_string();
-            let mut prs_per_week = 25.0_f64;
-            let mut pushes_per_pr = 4.0_f64;
-            let mut dev_hourly_rate = 65.0_f64;
+            let mut prs_per_week = assumptions::get("prs_per_week");
+            let mut pushes_per_pr = assumptions::get("pushes_per_pr");
+            let mut dev_hourly_rate = assumptions::get("dev_hourly_rate_usd");
             let mut hook: Option<String> = None;
             let mut benchmark = false;
             let mut quiet = false;
             let mut compact_json = false;
             let mut force_refresh = false;
             let mut live_sync = false;
-            let mut window_days: u32 = 30;
+            let mut win_args = window::WindowArgs::default();
             let mut max_runs: usize = 300;
             let mut billing_csv: Option<PathBuf> = None;
 
@@ -2484,9 +2898,9 @@ fn main() {
                         }
                     }
                     "--live" => live_sync = true,
-                    "--days" | "--window-days" => {
+                    "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz" => {
                         if i + 1 < rest.len() {
-                            window_days = rest[i + 1].parse::<u32>().unwrap_or(30).clamp(1, 365);
+                            win_args.set(&rest[i], &rest[i + 1]);
                             i += 1;
                         }
                     }
@@ -2539,19 +2953,19 @@ fn main() {
                     }
                     "--prs-per-week" => {
                         if i + 1 < rest.len() {
-                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", 25.0);
+                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", assumptions::get("prs_per_week"));
                             i += 1;
                         }
                     }
                     "--pushes-per-pr" => {
                         if i + 1 < rest.len() {
-                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", 4.0);
+                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", assumptions::get("pushes_per_pr"));
                             i += 1;
                         }
                     }
                     "--dev-hourly-rate" => {
                         if i + 1 < rest.len() {
-                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", 65.0);
+                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", assumptions::get("dev_hourly_rate_usd"));
                             i += 1;
                         }
                     }
@@ -2586,9 +3000,29 @@ fn main() {
                         print_help();
                         return;
                     }
-                    _ => {}
+                    other => {
+                        eprintln!("minici: unknown option or argument '{}'. Run `minici breakdown --help` for usage.", other);
+                        std::process::exit(2);
+                    }
                 }
                 i += 1;
+            }
+
+            if !matches!(format.as_str(), "table" | "markdown" | "md" | "json" | "html" | "htm" | "csv") {
+                eprintln!("minici: unsupported --format '{}'. Use one of: table, markdown, json, html, csv.", format);
+                std::process::exit(2);
+            }
+            let raw_path = path.to_string_lossy().to_string();
+            let is_remote_spec = raw_path.starts_with("https://")
+                || raw_path.starts_with("http://")
+                || raw_path.starts_with("git@")
+                || (raw_path.split('/').count() == 2 && !raw_path.starts_with('.') && !raw_path.contains(' '));
+            if !path.exists() && !is_remote_spec {
+                eprintln!(
+                    "minici: path '{}' does not exist. Pass a repository directory (e.g. --path .), a GitHub URL, or owner/repo.",
+                    raw_path
+                );
+                std::process::exit(2);
             }
 
             let cfg = UsageConfig {
@@ -2624,26 +3058,16 @@ fn main() {
                 return;
             }
 
+            // An explicit window asks for measured data, so `--window`/`--date`/`--since` imply `--live`.
+            if win_args.window.is_some() || win_args.date.is_some() || win_args.since.is_some() {
+                live_sync = true;
+            }
+            let Some(win) = resolve_window_or_report(&win_args) else {
+                std::process::exit(2);
+            };
             let mut telem_override: Option<telemetry::CanonicalTelemetrySnapshot> = None;
             if live_sync {
-                let raw_s = path.to_str().unwrap_or(".");
-                let (res_dir, _, _) = resolve_target_to_dir_ext(raw_s, force_refresh, quiet || format == "json");
-                let slug = if raw_s.contains('/') && !Path::new(raw_s).exists() {
-                    Some(
-                        raw_s
-                            .trim_start_matches("https://github.com/")
-                            .trim_end_matches(".git")
-                            .trim_end_matches('/')
-                            .to_string(),
-                    )
-                } else {
-                    infer_github_slug_from_dir(&res_dir)
-                };
-                if let Some(repo_slug) = slug {
-                    if let Ok(snap) = telemetry::sync_github_live_telemetry_window(&repo_slug, Some(&res_dir), max_runs, window_days) {
-                        telem_override = Some(snap);
-                    }
-                }
+                telem_override = sync_live_window_telemetry(&path, &win, max_runs, force_refresh, quiet || format == "json");
             }
             if let Some(ref csv_path) = billing_csv {
                 let slug_hint = infer_github_slug_from_dir(&path);
@@ -2736,11 +3160,12 @@ fn main() {
 
             let rendered = match format.as_str() {
                 "json" => {
-                    if compact_json {
+                    let json = if compact_json {
                         report.to_compact_json()
                     } else {
                         report.to_json()
-                    }
+                    };
+                    catalog_remote::inject_metadata(&json, cat)
                 }
                 "markdown" | "md" => render_breakdown_markdown(&report),
                 "html" | "htm" => render_breakdown_html(&report),
@@ -2792,13 +3217,31 @@ fn main() {
             let mut compact_json = false;
             let mut custom_usage = false;
             let mut tier = "auto".to_string();
-            let mut prs_per_week = 25.0_f64;
-            let mut pushes_per_pr = 4.0_f64;
-            let mut dev_hourly_rate = 65.0_f64;
+            let mut prs_per_week = assumptions::get("prs_per_week");
+            let mut pushes_per_pr = assumptions::get("pushes_per_pr");
+            let mut dev_hourly_rate = assumptions::get("dev_hourly_rate_usd");
+            let mut live = false;
+            let mut win_args = window::WindowArgs::default();
+
+            const DIFF_VALUE_FLAGS: &[&str] = &[
+                "--path", "--repo", "--head-path", "--compare-to", "--base-path", "--format", "--report",
+                "--out-file", "--tier", "--prs-per-week", "--pushes-per-pr", "--dev-hourly-rate", "--region",
+            ];
+            if let Some(last) = rest.last().filter(|f| DIFF_VALUE_FLAGS.contains(&f.as_str())) {
+                eprintln!("error: option '{}' needs a value. Run `minici diff --help` for usage.", last);
+                std::process::exit(2);
+            }
 
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
+                    "--live" => live = true,
+                    "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz" => {
+                        if i + 1 < rest.len() {
+                            win_args.set(&rest[i], &rest[i + 1]);
+                            i += 1;
+                        }
+                    }
                     "--path" | "--repo" | "--head-path" => {
                         if i + 1 < rest.len() {
                             path = PathBuf::from(&rest[i + 1]);
@@ -2846,21 +3289,21 @@ fn main() {
                     }
                     "--prs-per-week" => {
                         if i + 1 < rest.len() {
-                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", 25.0);
+                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", assumptions::get("prs_per_week"));
                             custom_usage = true;
                             i += 1;
                         }
                     }
                     "--pushes-per-pr" => {
                         if i + 1 < rest.len() {
-                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", 4.0);
+                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", assumptions::get("pushes_per_pr"));
                             custom_usage = true;
                             i += 1;
                         }
                     }
                     "--dev-hourly-rate" => {
                         if i + 1 < rest.len() {
-                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", 65.0);
+                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", assumptions::get("dev_hourly_rate_usd"));
                             custom_usage = true;
                             i += 1;
                         }
@@ -2879,9 +3322,21 @@ fn main() {
                     "--ascii" | "--no-unicode" => {
                         env::set_var("MINICI_ASCII", "1");
                     }
-                    _ => {}
+                    other => {
+                        eprintln!("error: unknown option '{}' for `minici diff`. Run `minici diff --help` for usage.", other);
+                        std::process::exit(2);
+                    }
                 }
                 i += 1;
+            }
+
+            if !matches!(format.as_str(), "table" | "markdown" | "md" | "json") {
+                eprintln!("error: invalid --format '{}' (expected table, markdown, md, or json)", format);
+                std::process::exit(2);
+            }
+            if !path.exists() {
+                eprintln!("error: --path '{}' does not exist. Pass a repository directory or workflow file (default: .)", path.display());
+                std::process::exit(2);
             }
 
             let usage_opt = if custom_usage {
@@ -2904,7 +3359,13 @@ fn main() {
                 quiet || format == "json",
             );
             let head = load_or_analyze_in_repo(&path, None, Some(base.usage.clone()), false, true);
-            let diff = compute_diff(&base, &head);
+            let mut diff = compute_diff(&base, &head);
+            // Measured mode: `--window`/`--date`/`--live`, else the head repo's cached window metrics.
+            let telemetry = explicit_window_telemetry(&path, &win_args, live, quiet || format == "json")
+                .or_else(|| telemetry::CanonicalTelemetrySnapshot::load_lockfile(&path));
+            if let Some(m) = telemetry.as_ref().and_then(|t| t.window_metrics.as_ref()).filter(|m| m.headline_is_measured()) {
+                diff.measured = Some(engine::measured_monthly_delta(&base, &head, m));
+            }
 
             let rendered = match format.as_str() {
                 "json" => {
@@ -2947,9 +3408,9 @@ fn main() {
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false);
             let mut tier = "auto".to_string();
-            let mut prs_per_week = 25.0_f64;
-            let mut pushes_per_pr = 4.0_f64;
-            let mut dev_hourly_rate = 65.0_f64;
+            let mut prs_per_week = assumptions::get("prs_per_week");
+            let mut pushes_per_pr = assumptions::get("pushes_per_pr");
+            let mut dev_hourly_rate = assumptions::get("dev_hourly_rate_usd");
             let mut custom_usage = false;
             let mut quiet = false;
 
@@ -3028,21 +3489,21 @@ fn main() {
                     }
                     "--prs-per-week" => {
                         if i + 1 < rest.len() {
-                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", 25.0);
+                            prs_per_week = parse_non_negative_finite_f64(&rest[i + 1], "--prs-per-week", assumptions::get("prs_per_week"));
                             custom_usage = true;
                             i += 1;
                         }
                     }
                     "--pushes-per-pr" => {
                         if i + 1 < rest.len() {
-                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", 4.0);
+                            pushes_per_pr = parse_non_negative_finite_f64(&rest[i + 1], "--pushes-per-pr", assumptions::get("pushes_per_pr"));
                             custom_usage = true;
                             i += 1;
                         }
                     }
                     "--dev-hourly-rate" => {
                         if i + 1 < rest.len() {
-                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", 65.0);
+                            dev_hourly_rate = parse_non_negative_finite_f64(&rest[i + 1], "--dev-hourly-rate", assumptions::get("dev_hourly_rate_usd"));
                             custom_usage = true;
                             i += 1;
                         }
@@ -3187,26 +3648,13 @@ fn main() {
                 };
                 if let Some(ref url) = resolved_webhook {
                     if !url.trim().is_empty() {
-                        let tmp_sl = env::temp_dir().join(format!("minici_slack_{}.json", std::process::id()));
-                        let _ = fs::write(&tmp_sl, &output);
-                        let data_arg = format!("@{}", tmp_sl.display());
-                        let _ = Command::new("curl")
-                            .args([
-                                "-sSL",
-                                "--connect-timeout",
-                                "4",
-                                "-m",
-                                "10",
-                                "-X",
-                                "POST",
-                                "-H",
-                                "Content-Type: application/json",
-                                "--data-binary",
-                                &data_arg,
-                                url.trim(),
-                            ])
-                            .status();
-                        let _ = fs::remove_file(&tmp_sl);
+                        // The webhook URL is itself a secret, so it goes to curl on stdin with the body.
+                        let _ = curl_auth::request(
+                            url.trim(),
+                            &["-sSL", "--connect-timeout", "4", "-m", "10", "-X", "POST", "-H", "Content-Type: application/json"],
+                            None,
+                            Some(&output),
+                        );
                     }
                 }
             } else if post_live {
@@ -3409,7 +3857,7 @@ fn main() {
             let mut circleci_slug: Option<String> = None;
             let mut billing_csv: Option<PathBuf> = None;
             let mut max_runs: usize = 300;
-            let mut window_days: u32 = 30;
+            let mut win_args = window::WindowArgs::default();
             let mut format = "table".to_string();
             let mut i = 0;
             while i < rest.len() {
@@ -3456,9 +3904,9 @@ fn main() {
                             i += 1;
                         }
                     }
-                    "--days" | "--window-days" => {
+                    "--days" | "--window-days" | "--window" | "--date" | "--since" | "--until" | "--tz" => {
                         if i + 1 < rest.len() {
-                            window_days = rest[i + 1].parse::<u32>().unwrap_or(30).clamp(1, 365);
+                            win_args.set(&rest[i], &rest[i + 1]);
                             i += 1;
                         }
                     }
@@ -3472,16 +3920,25 @@ fn main() {
                 }
                 i += 1;
             }
+            // Fetch failures are reported on stderr and exit 1; they never print a success marker.
+            let mut failed = false;
             if let Some(ref gl) = gitlab_proj {
                 let csv_dest = path.join(".minici").join("gitlab_telemetry.csv");
-                match telemetry::pull_gitlab_telemetry_csv(gl, &csv_dest) {
-                    Ok(n) => {
+                match telemetry::pull_gitlab_telemetry_csv(gl, 30, None, false, &csv_dest) {
+                    Ok(p) if p.rows == 0 && !p.partial_reasons.is_empty() => {
+                        eprintln!("error: minici sync --gitlab failed: {}", p.partial_reasons.join("; "));
+                        failed = true;
+                    }
+                    Ok(p) => {
                         if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(gl)) {
                             let _ = snap.save_lockfile(&path);
                         }
-                        println!("✅ Pulled {} GitLab CI jobs -> {}", n, csv_dest.display());
+                        println!("✅ Pulled {} GitLab CI jobs -> {}", p.rows, csv_dest.display());
                     }
-                    Err(e) => println!("✓ minici sync --gitlab offline fallback: {}", e),
+                    Err(e) => {
+                        eprintln!("error: minici sync --gitlab failed: {}", e);
+                        failed = true;
+                    }
                 }
             } else if let Some(ref bb) = bitbucket_slug {
                 let csv_dest = path.join(".minici").join("bitbucket_telemetry.csv");
@@ -3492,11 +3949,14 @@ fn main() {
                         }
                         println!("✅ Pulled {} Bitbucket Pipelines steps -> {}", n, csv_dest.display());
                     }
-                    Err(e) => println!("✓ minici sync --bitbucket offline fallback: {}", e),
+                    Err(e) => {
+                        eprintln!("error: minici sync --bitbucket failed: {}", e);
+                        failed = true;
+                    }
                 }
             } else if let Some(ref cc) = circleci_slug {
                 let csv_dest = path.join(".minici").join("circleci_telemetry.csv");
-                let win_str = window_days.to_string();
+                let win_str = resolve_window_or_report(&win_args).map_or(30, |w| w.days).to_string();
                 match telemetry::pull_circleci_telemetry_csv(cc, &win_str, &csv_dest) {
                     Ok(n) => {
                         if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(cc)) {
@@ -3504,7 +3964,10 @@ fn main() {
                         }
                         println!("✅ Pulled {} CircleCI v2 workflow insights -> {}", n, csv_dest.display());
                     }
-                    Err(e) => println!("✓ minici sync --circleci offline fallback: {}", e),
+                    Err(e) => {
+                        eprintln!("error: minici sync --circleci failed: {}", e);
+                        failed = true;
+                    }
                 }
             } else if let Some(ref csv_file) = billing_csv {
                 match telemetry::parse_universal_billing_csv(csv_file, repo_slug.as_deref()) {
@@ -3528,7 +3991,10 @@ fn main() {
                 let slug = repo_slug
                     .or_else(|| infer_github_slug_from_dir(&path))
                     .unwrap_or_else(|| path.display().to_string());
-                match telemetry::sync_github_live_telemetry_window(&slug, Some(&path), max_runs, window_days) {
+                match resolve_window_or_report(&win_args)
+                    .ok_or_else(|| "invalid window".to_string())
+                    .and_then(|win| telemetry::sync_github_live_telemetry_range(&slug, Some(&path), max_runs, &win))
+                {
                     Ok(snap) => {
                         if format == "json" {
                             println!("{}", snap.to_json());
@@ -3544,6 +4010,7 @@ fn main() {
                         }
                     }
                     Err(e) => {
+                        failed = true;
                         if format == "json" {
                             println!(
                                 "{{\"status\":\"offline_fallback\",\"repo\":\"{}\",\"note\":\"{}\"}}",
@@ -3551,106 +4018,27 @@ fn main() {
                                 engine::json_escape(&e)
                             );
                         } else {
-                            println!("✓ minici sync: offline fallback active for `{}` ({})", slug, e);
+                            eprintln!("error: minici sync failed for `{}`: {}", slug, e);
                         }
                     }
                 }
+            }
+            if failed {
+                std::process::exit(1);
             }
         }
 
-        "shrink" | "migrate" | "accelerate" => {
-            let mut path = PathBuf::from(".");
-            let mut target_mode = if sub == "accelerate" {
-                "rust-everywhere".to_string()
-            } else {
-                "arm64".to_string()
-            };
-            let mut from_vendor: Option<String> = None;
-            let mut out_file: Option<PathBuf> = None;
-            let mut security_mode = false;
-            let mut with_fixer = false;
-            let mut rust_tools = sub == "accelerate";
-            let mut rust_everywhere = sub == "accelerate";
-            let mut apply = false;
-            let mut format = "table".to_string();
-            let mut i = 0;
-            while i < rest.len() {
-                match rest[i].as_str() {
-                    "--path" | "--repo" => {
-                        if i + 1 < rest.len() {
-                            path = PathBuf::from(&rest[i + 1]);
-                            i += 1;
-                        }
-                    }
-                    "--from" | "--source" => {
-                        if i + 1 < rest.len() {
-                            from_vendor = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--target" | "--to" => {
-                        if i + 1 < rest.len() {
-                            target_mode = rest[i + 1].clone();
-                            i += 1;
-                        }
-                    }
-                    "--out" | "--out-file" => {
-                        if i + 1 < rest.len() {
-                            out_file = Some(PathBuf::from(&rest[i + 1]));
-                            i += 1;
-                        }
-                    }
-                    "--security" => security_mode = true,
-                    "--with-fixer" => {
-                        security_mode = true;
-                        with_fixer = true;
-                    }
-                    "--rust-tools" => rust_tools = true,
-                    "--rust-everywhere" => {
-                        rust_tools = true;
-                        rust_everywhere = true;
-                    }
-                    "--apply" | "--write" => apply = true,
-                    "--suggest-pr" | "--pr-suggestions" => format = "markdown".to_string(),
-                    "--format" => {
-                        if i + 1 < rest.len() {
-                            format = rest[i + 1].clone();
-                            i += 1;
-                        }
-                    }
-                    arg if !arg.starts_with('-') => {
-                        target_mode = arg.to_string();
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-            let plan = optimizer::run_surgical_optimizer_with_opts(
-                &path,
-                sub,
-                &target_mode,
-                apply,
-                optimizer::MigrateOptions {
-                    from_vendor,
-                    out_file,
-                    security_mode,
-                    with_fixer,
-                    rust_tools,
-                    rust_everywhere,
-                },
-            );
-            let out = match format.as_str() {
-                "json" => plan.to_json(),
-                "markdown" | "md" => plan.render_pr_suggestions_markdown(),
-                _ => plan.render_table(),
-            };
-            println!("{}", out);
-        }
+        "shrink" => run_shrink_command(rest),
+        "migrate" => run_migrate_command(rest),
+        "accelerate" => run_accelerate_command(rest),
+        "apply" => trial::run_apply_command(rest),
 
         "ask" => {
             let mut path = PathBuf::from(".");
             let mut compare_to: Option<PathBuf> = None;
             let mut format = "table".to_string();
+            let mut llm_url: Option<String> = None;
+            let mut llm_model: Option<String> = None;
             let mut q_words: Vec<String> = Vec::new();
             let mut i = 0;
             while i < rest.len() {
@@ -3673,6 +4061,18 @@ fn main() {
                             i += 1;
                         }
                     }
+                    "--llm-url" => {
+                        if i + 1 < rest.len() {
+                            llm_url = Some(rest[i + 1].clone());
+                            i += 1;
+                        }
+                    }
+                    "--llm-model" => {
+                        if i + 1 < rest.len() {
+                            llm_model = Some(rest[i + 1].clone());
+                            i += 1;
+                        }
+                    }
                     other if !other.starts_with('-') => {
                         q_words.push(other.to_string());
                     }
@@ -3683,10 +4083,12 @@ fn main() {
             let raw_s = path.to_str().unwrap_or(".");
             let (res_dir, cleanup, _) = resolve_target_to_dir_ext(raw_s, false, true);
             let question = q_words.join(" ");
-            let ans = jev::answer_natural_language_finops_query(
+            let llm_cfg = llm::LlmConfig::resolve(llm_url.as_deref(), llm_model.as_deref());
+            let ans = jev::answer_natural_language_finops_query_with_llm(
                 &question,
                 &res_dir,
                 compare_to.as_deref(),
+                llm_cfg.as_ref(),
             );
             if let Some(tmp) = cleanup {
                 let _ = fs::remove_dir_all(tmp);
@@ -3699,150 +4101,89 @@ fn main() {
         }
 
         "cloud-price" => {
-            let mut instance = "c7g.xlarge".to_string();
+            let mut instance: Option<String> = None;
             let mut region = env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
             let mut live = false;
             let mut format = "table".to_string();
             let mut i = 0;
             while i < rest.len() {
-                match rest[i].as_str() {
-                    "--region" => {
-                        if i + 1 < rest.len() {
-                            region = rest[i + 1].clone();
-                            i += 1;
+                let flag = rest[i].as_str();
+                match flag {
+                    "--instance" | "--region" | "--format" => {
+                        if i + 1 >= rest.len() || rest[i + 1].starts_with("--") {
+                            eprintln!("❌ `{}` needs a value. See `minici cloud-price --help`.", flag);
+                            std::process::exit(1);
                         }
+                        match flag {
+                            "--instance" => instance = Some(rest[i + 1].clone()),
+                            "--region" => region = rest[i + 1].clone(),
+                            _ => format = rest[i + 1].clone(),
+                        }
+                        i += 1;
                     }
                     "--live" => live = true,
-                    "--format" => {
-                        if i + 1 < rest.len() {
-                            format = rest[i + 1].clone();
-                            i += 1;
-                        }
+                    arg if !arg.starts_with('-') => instance = Some(arg.to_string()),
+                    other => {
+                        eprintln!("❌ Unknown option `{}` for `minici cloud-price`. See `minici cloud-price --help`.", other);
+                        std::process::exit(1);
                     }
-                    arg if !arg.starts_with('-') => instance = arg.to_string(),
-                    _ => {}
                 }
                 i += 1;
             }
+            let Some(instance) = instance else {
+                eprintln!("❌ Missing instance type, e.g. `minici cloud-price c7g.xlarge --region us-east-1`.");
+                std::process::exit(1);
+            };
+            if format != "table" && format != "json" && format != "markdown" {
+                eprintln!("❌ Invalid --format `{}` (expected `table`, `markdown` or `json`).", format);
+                std::process::exit(1);
+            }
             let quote = providers::resolve_cloud_instance_price(&instance, &region, live);
+            if quote.source == "estimated_family_rate" {
+                eprintln!(
+                    "ℹ️ `{}` is not in the embedded catalog; the prices below are an estimate from the per-vCPU family rate.",
+                    quote.instance_type
+                );
+            }
+            let price_source = catalog_remote::price_source_for(&quote.source);
             if format == "json" {
                 println!(
-                    "{{\"cloud\":\"{}\",\"instance_type\":\"{}\",\"region\":\"{}\",\"on_demand_hourly_usd\":{:.4},\"spot_hourly_usd\":{:.4},\"rate_per_min_usd\":{:.5},\"source\":\"{}\"}}",
+                    "{{\"cloud\":\"{}\",\"instance_type\":\"{}\",\"region\":\"{}\",\"on_demand_hourly_usd\":{:.4},\"spot_hourly_usd\":{:.4},\"rate_per_min_usd\":{:.5},\"source\":\"{}\",\"price_source\":\"{}\"}}",
                     quote.vendor,
                     engine::json_escape(&quote.instance_type),
                     engine::json_escape(&quote.region),
                     quote.on_demand_hourly_usd,
                     quote.spot_hourly_usd,
                     quote.on_demand_hourly_usd / 60.0,
-                    quote.source
+                    quote.source,
+                    price_source
+                );
+            } else if format == "markdown" {
+                println!(
+                    "| Instance | Region | On-demand $/hr | $/min | Spot $/hr | price_source |\n|---|---|---|---|---|---|\n| `{}` | {} | ${:.4} | ${:.5} | ${:.4} | {} |",
+                    quote.instance_type,
+                    quote.region,
+                    quote.on_demand_hourly_usd,
+                    quote.on_demand_hourly_usd / 60.0,
+                    quote.spot_hourly_usd,
+                    price_source
                 );
             } else {
                 println!(
-                    "Cloud VM Quote: `{}` ({} • {}) | On-Demand: ${:.4}/hr (${:.5}/min) | Spot: ${:.4}/hr | Source: {}",
+                    "Cloud VM Quote: `{}` ({} • {}) | On-Demand: ${:.4}/hr (${:.5}/min) | Spot: ${:.4}/hr | Price: {} | Source: {}",
                     quote.instance_type,
                     quote.vendor,
                     quote.region,
                     quote.on_demand_hourly_usd,
                     quote.on_demand_hourly_usd / 60.0,
                     quote.spot_hourly_usd,
+                    price_source,
                     quote.source
                 );
             }
         }
 
-        "telemetry" => {
-            let mut gh_repo: Option<String> = None;
-            let mut path = PathBuf::from(".");
-            let mut gitlab_proj: Option<String> = None;
-            let mut bitbucket_slug: Option<String> = None;
-            let mut circleci_slug: Option<String> = None;
-            let mut out_csv = PathBuf::from(".minici/vendor_telemetry.csv");
-            let mut max_runs: usize = 300;
-            let mut window_days: u32 = 30;
-            let mut i = 0;
-            while i < rest.len() {
-                match rest[i].as_str() {
-                    "pull" => {}
-                    "--repo" => {
-                        if i + 1 < rest.len() {
-                            gh_repo = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--path" => {
-                        if i + 1 < rest.len() {
-                            path = PathBuf::from(&rest[i + 1]);
-                            i += 1;
-                        }
-                    }
-                    "--gitlab" => {
-                        if i + 1 < rest.len() {
-                            gitlab_proj = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--bitbucket" => {
-                        if i + 1 < rest.len() {
-                            bitbucket_slug = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--circleci" => {
-                        if i + 1 < rest.len() {
-                            circleci_slug = Some(rest[i + 1].clone());
-                            i += 1;
-                        }
-                    }
-                    "--out" | "--out-file" => {
-                        if i + 1 < rest.len() {
-                            out_csv = PathBuf::from(&rest[i + 1]);
-                            i += 1;
-                        }
-                    }
-                    "--max-runs" => {
-                        if i + 1 < rest.len() {
-                            max_runs = rest[i + 1].parse().unwrap_or(300);
-                            i += 1;
-                        }
-                    }
-                    "--days" | "--window-days" => {
-                        if i + 1 < rest.len() {
-                            window_days = rest[i + 1].parse::<u32>().unwrap_or(30).clamp(1, 365);
-                            i += 1;
-                        }
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-            if let Some(slug) = gh_repo {
-                match telemetry::sync_github_live_telemetry_window(&slug, Some(&path), max_runs, window_days) {
-                    Ok(snap) => println!(
-                        "✅ Synced GitHub live telemetry for {} ({}d window, {} API calls, {} ETag 304 hits) -> .minici/telemetry.lock.json",
-                        snap.repo_slug, snap.window_days, snap.api_calls_used, snap.etag_304_hits
-                    ),
-                    Err(e) => println!("✓ minici telemetry pull --repo offline fallback: {}", e),
-                }
-            } else if let Some(gl) = gitlab_proj {
-                match telemetry::pull_gitlab_telemetry_csv(&gl, &out_csv) {
-                    Ok(n) => println!("✅ Pulled {} GitLab CI job records -> {}", n, out_csv.display()),
-                    Err(e) => println!("✓ minici telemetry pull --gitlab offline fallback: {}", e),
-                }
-            } else if let Some(bb) = bitbucket_slug {
-                match telemetry::pull_bitbucket_telemetry_csv(&bb, &out_csv) {
-                    Ok(n) => println!("✅ Pulled {} Bitbucket Pipelines step records -> {}", n, out_csv.display()),
-                    Err(e) => println!("✓ minici telemetry pull --bitbucket offline fallback: {}", e),
-                }
-            } else if let Some(cc) = circleci_slug {
-                let win_str = window_days.to_string();
-                match telemetry::pull_circleci_telemetry_csv(&cc, &win_str, &out_csv) {
-                    Ok(n) => println!("✅ Pulled {} CircleCI v2 workflow insights -> {}", n, out_csv.display()),
-                    Err(e) => println!("✓ minici telemetry pull --circleci offline fallback: {}", e),
-                }
-            } else {
-                println!("Usage: minici telemetry pull --repo <owner/repo> | --gitlab <group/project> | --bitbucket <workspace/repo> | --circleci <org/repo> [--days 7..365] [--out <file.csv>]");
-            }
-        }
+        "telemetry" => std::process::exit(telemetry::run_telemetry_pull(rest)),
 
         "catalog" => {
             let action = rest.first().map(|s| s.as_str()).unwrap_or("list");
@@ -3889,12 +4230,13 @@ fn main() {
                     let etag_path = catalog::overrides_file_path().with_extension("etag");
                     let prev_etag = fs::read_to_string(&etag_path).unwrap_or_default();
                     let hdr_tmp = env::temp_dir().join(format!("minici_rates_hdr_{}.txt", std::process::id()));
-                    let mut curl_cmd = Command::new("curl");
-                    curl_cmd.args(["-sSL", "--connect-timeout", "3", "-m", "6", "-D"]).arg(&hdr_tmp);
+                    let hdr_tmp_s = hdr_tmp.to_string_lossy();
+                    let etag_hdr = format!("If-None-Match: {}", prev_etag.trim());
+                    let mut curl_args = vec!["-sSL", "--connect-timeout", "3", "-m", "6", "-D", &hdr_tmp_s];
                     if !prev_etag.trim().is_empty() {
-                        curl_cmd.arg("-H").arg(format!("If-None-Match: {}", prev_etag.trim()));
+                        curl_args.extend(["-H", &etag_hdr]);
                     }
-                    if let Ok(out) = curl_cmd.arg(feed_url).output() {
+                    if let Ok(out) = curl_auth::request(feed_url, &curl_args, None, None) {
                         let hdrs = fs::read_to_string(&hdr_tmp).unwrap_or_default();
                         let _ = fs::remove_file(&hdr_tmp);
                         let (final_code, final_hdr_block, _) =
@@ -4292,16 +4634,13 @@ fn main() {
                 }
             }
 
-            let auth_hdr = format!("Authorization: Bearer {}", k.trim());
+            let auth = Auth::bearer(Provider::MiniciCloud, &k);
             let me_url = format!("{}/v1/cloud/me", api_url);
-            if let Ok(out) = Command::new("curl")
-                .args(["-fsSL", "--connect-timeout", "4", "-m", "10", "-H", &auth_hdr, &me_url])
-                .output()
-            {
+            if let Ok(out) = curl_auth::request(&me_url, &["-fsSL", "--connect-timeout", "4", "-m", "10"], Some(&auth), None) {
                 if out.status.success() {
                     let raw = String::from_utf8_lossy(&out.stdout);
                     let plan = extract_json_str(&raw, "plan").unwrap_or_else(|| "starter".to_string());
-                    let ret = extract_json_u32(&raw, "retention_days").unwrap_or(30);
+                    let ret = extract_json_u32(&raw, "retention_days").unwrap_or(assumptions::get("artifact_retention_days") as u32);
                     let max_r = extract_json_u32(&raw, "max_repos").unwrap_or(3);
                     if !quiet {
                         println!(
@@ -4385,30 +4724,14 @@ fn main() {
                 compact_js,
                 engine::json_escape(&html)
             );
-            let tmp_p = env::temp_dir().join(format!("minici_share_{}.json", std::process::id()));
-            let _ = fs::write(&tmp_p, &payload);
-            let data_arg = format!("@{}", tmp_p.display());
-            let auth_hdr = format!("Authorization: Bearer {}", cloud_key.trim());
+            let auth = Auth::bearer(Provider::MiniciCloud, &cloud_key);
             let endpoint = format!("{}/v1/cloud/share", api_url);
-            let out = Command::new("curl")
-                .args([
-                    "-fsSL",
-                    "--connect-timeout",
-                    "5",
-                    "-m",
-                    "15",
-                    "-X",
-                    "POST",
-                    "-H",
-                    "Content-Type: application/json",
-                    "-H",
-                    &auth_hdr,
-                    "--data-binary",
-                    &data_arg,
-                    &endpoint,
-                ])
-                .output();
-            let _ = fs::remove_file(&tmp_p);
+            let out = curl_auth::request(
+                &endpoint,
+                &["-fsSL", "--connect-timeout", "5", "-m", "15", "-X", "POST", "-H", "Content-Type: application/json"],
+                Some(&auth),
+                Some(&payload),
+            );
 
             match out {
                 Ok(o) if o.status.success() => {
@@ -4521,30 +4844,14 @@ fn main() {
                 report.cost_components.spend_anomaly_alert_active,
                 pr_delta_usd
             );
-            let tmp_p = env::temp_dir().join(format!("minici_ingest_{}.json", std::process::id()));
-            let _ = fs::write(&tmp_p, &payload);
-            let data_arg = format!("@{}", tmp_p.display());
-            let auth_hdr = format!("Authorization: Bearer {}", cloud_key.trim());
+            let auth = Auth::bearer(Provider::MiniciCloud, &cloud_key);
             let endpoint = format!("{}/v1/cloud/ingest", api_url);
-            let out = Command::new("curl")
-                .args([
-                    "-fsSL",
-                    "--connect-timeout",
-                    "5",
-                    "-m",
-                    "12",
-                    "-X",
-                    "POST",
-                    "-H",
-                    "Content-Type: application/json",
-                    "-H",
-                    &auth_hdr,
-                    "--data-binary",
-                    &data_arg,
-                    &endpoint,
-                ])
-                .output();
-            let _ = fs::remove_file(&tmp_p);
+            let out = curl_auth::request(
+                &endpoint,
+                &["-fsSL", "--connect-timeout", "5", "-m", "12", "-X", "POST", "-H", "Content-Type: application/json"],
+                Some(&auth),
+                Some(&payload),
+            );
 
             if let Ok(o) = out {
                 if o.status.success() {
@@ -4661,6 +4968,76 @@ jobs:
         assert!(rep.monthly_artifact_storage_vendor_usd > rep.monthly_artifact_storage_s3_usd);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Every hosted runner type in `docs/RUNNER_MATRIX.md`: the exact vendor label, placed in a sample
+    /// config for that vendor, must resolve to the official $/min (see docs/pricing-sources/).
+    #[test]
+    fn runner_matrix_labels_map_to_official_price() {
+        let cases = include_str!("../../../docs/runner_matrix_cases.csv");
+        let base = std::env::temp_dir().join(format!("minici_runner_matrix_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let mut checked = 0;
+        for (n, line) in cases.lines().skip(1).enumerate() {
+            let f: Vec<&str> = line.split(',').collect();
+            let (vendor, label, key, provider, os, arch, vcpus, usd) = (f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]);
+            // 1. label resolver (Azure vmImage names collide with GitHub names, so Azure is config-only)
+            if vendor != "azure" {
+                let sku = catalog::resolve_runner_sku(label);
+                assert_eq!(sku.provider, provider, "{label}: provider");
+                assert_eq!(sku.os, os, "{label}: os");
+                assert_eq!(sku.arch, arch, "{label}: arch");
+                if !usd.is_empty() {
+                    let want: f64 = usd.parse().unwrap();
+                    assert!((sku.rate_per_min_usd - want).abs() < 1e-9, "{label}: resolver rate {} != official {}", sku.rate_per_min_usd, want);
+                }
+                if !vcpus.is_empty() {
+                    assert_eq!(sku.vcpus, vcpus.parse::<u32>().unwrap(), "{label}: vcpus");
+                }
+
+            }
+            // 2. sample config using that exact label
+            let dir = base.join(format!("c{n}"));
+            let (file, body) = match (vendor, key) {
+                ("github", _) => (".github/workflows/ci.yml".to_string(), format!("name: m\non: [push]\njobs:\n  j:\n    runs-on: {label}\n    est-minutes: 1\n    steps:\n      - run: echo hi\n")),
+                ("gitlab", _) => (".gitlab-ci.yml".to_string(), format!("stages: [test]\njob:\n  stage: test\n  tags: [{label}]\n  est-minutes: 1\n  script:\n    - echo hi\n")),
+                ("circleci", k) => {
+                    let (exec, rc) = k.split_once('|').unwrap();
+                    let exec_block = match exec {
+                        "docker" => "    docker:\n      - image: cimg/base:stable\n".to_string(),
+                        "machine" => "    machine:\n      image: ubuntu-2204:current\n".to_string(),
+                        _ => "    macos:\n      xcode: 16.0.0\n".to_string(),
+                    };
+                    (".circleci/config.yml".to_string(), format!("version: 2.1\njobs:\n  build:\n{exec_block}    resource_class: {rc}\n    est-minutes: 1\n    steps:\n      - run: echo hi\nworkflows:\n  w:\n    jobs: [build]\n"))
+                }
+                ("bitbucket", k) if !k.is_empty() => ("bitbucket-pipelines.yml".to_string(), format!("pipelines:\n  default:\n    - step:\n        size: {k}\n        est-minutes: 1\n        script:\n          - echo hi\n")),
+                ("azure", k) => ("azure-pipelines.yml".to_string(), format!("pool:\n  vmImage: {k}\nsteps:\n  - script: echo hi\n")),
+                ("gcp", k) if !label.starts_with("private-") => {
+                    let opt = if k.is_empty() { String::new() } else { format!("options:\n  machineType: '{k}'\n") };
+                    ("cloudbuild.yaml".to_string(), format!("steps:\n  - name: gcr.io/cloud-builders/docker\n    args: ['build', '.']\n{opt}"))
+                }
+                _ => continue, // resolver-only types (CodeBuild compute types, Cloud Build private pools, Bitbucket self-hosted/ARM)
+            };
+            let path = dir.join(&file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, body).unwrap();
+            let rep = analyze_path(&dir, None);
+            let j = rep.jobs.first().unwrap_or_else(|| panic!("{vendor}/{label}: no job parsed"));
+            assert_eq!(j.provider, provider, "{vendor}/{label}: config provider (runner_label {})", j.runner_label);
+            assert_eq!(j.os, os, "{vendor}/{label}: config os (runner_label {})", j.runner_label);
+            if vendor != "azure" {
+                if !usd.is_empty() {
+                    let want: f64 = usd.parse().unwrap();
+                    assert!((j.rate_per_min_usd - want).abs() < 1e-9, "{vendor}/{label}: config rate {} != official {} (runner_label {})", j.rate_per_min_usd, want, j.runner_label);
+                }
+                if !vcpus.is_empty() {
+                    assert_eq!(j.vcpus, vcpus.parse::<u32>().unwrap(), "{vendor}/{label}: config vcpus");
+                }
+            }
+            checked += 1;
+        }
+        let _ = fs::remove_dir_all(&base);
+        assert!(checked >= 100, "only {checked} config cases ran");
     }
 
     #[test]
@@ -4834,6 +5211,64 @@ jobs:
     }
 
     #[test]
+    fn test_mcp_defaults_return_digests_and_accept_to_alias() {
+        let tmp = std::env::temp_dir().join("minici_mcp_digest_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".github/workflows")).unwrap();
+        fs::write(
+            tmp.join(".github/workflows/ci.yml"),
+            "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: cargo test\n",
+        )
+        .unwrap();
+        let call = |name: &str, args: &str| {
+            handle_mcp_jsonrpc_line(
+                &format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"{}","arguments":{}}}}}"#, name, args),
+                &tmp,
+            )
+            .unwrap()
+        };
+        assert!(call("minici_breakdown", "{}").contains("minici.compact.v1"));
+        assert!(!call("minici_breakdown", r#"{"compact":false}"#).contains("minici.compact.v1"));
+        let shrink = call("minici_shrink", "{}");
+        assert!(shrink.contains("minici.shrink.compact.v1") && shrink.contains("verified_monthly_savings_usd"));
+        assert!(!shrink.contains("modeled_upper_bound"));
+        assert!(call("minici_shrink", r#"{"full":true}"#).contains("verified_diff"));
+        assert!(call("minici_migrate", r#"{"to":"ubuntu-slim"}"#).contains("ubuntu-slim"));
+        assert!(handle_mcp_jsonrpc_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#, &tmp)
+            .unwrap()
+            .contains(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn test_mcp_rejects_bad_arguments_per_tool() {
+        let tmp = std::env::temp_dir().join("minici_mcp_args_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join(".github/workflows")).unwrap();
+        let p = tmp.display();
+        // (tool, one bad argument, expected error fragment, one good argument)
+        let cases: Vec<(&str, String, &str, String)> = vec![
+            ("minici_breakdown", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", format!(r#"{{"path":"{}"}}"#, p)),
+            ("minici_diff", r#"{"compare_to":"no-such-ref"}"#.into(), "unknown ref", format!(r#"{{"compare_to":"{}"}}"#, p)),
+            ("minici_sync_live", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", r#"{"path":"owner/repo"}"#.into()),
+            ("minici_permissions", r#"{"vendor":"nonsense"}"#.into(), "unknown vendor", r#"{"vendor":"gitlab-ci"}"#.into()),
+            ("minici_anomalies", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", format!(r#"{{"path":"{}"}}"#, p)),
+            ("minici_shrink", r#"{"path":"/no/such/dir"}"#.into(), "unknown path", format!(r#"{{"path":"{}"}}"#, p)),
+            ("minici_migrate", r#"{"target":"no-such-runner"}"#.into(), "unknown target", r#"{"target":"ubuntu-slim"}"#.into()),
+            ("minici_ask", r#"{"path":"/no/such/dir","question":"x"}"#.into(), "unknown path", r#"{"question":"How much?"}"#.into()),
+            ("minici_ask", r#"{"path":"."}"#.into(), "non-empty 'question'", r#"{"question":"How much?"}"#.into()),
+            ("list_assumptions", r#"{"window":"400d"}"#.into(), "", r#"{"window":"30d"}"#.into()),
+        ];
+        for (tool, bad, expect, good) in &cases {
+            let req = |args: &str| {
+                format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{}","arguments":{}}}}}"#, tool, args)
+            };
+            let resp = handle_mcp_jsonrpc_line(&req(bad), &tmp).unwrap();
+            assert!(resp.contains("\"isError\":true") && resp.contains(expect), "{} bad arg not rejected: {}", tool, resp);
+            assert!(mcp_validate_args(tool, good, &tmp).is_ok(), "{} good arg rejected", tool);
+        }
+    }
+
+    #[test]
     fn test_mcp_jsonrpc_handshake_and_tool_execution() {
         let tmp = std::env::temp_dir().join("minici_mcp_test");
         let _ = fs::remove_dir_all(&tmp);
@@ -4844,13 +5279,13 @@ jobs:
         )
         .unwrap();
 
-        // 1. initialize handshake
+        // 1. initialize handshake (no version requested -> latest)
         let init_resp = handle_mcp_jsonrpc_line(
             r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
             &tmp,
         )
         .unwrap();
-        assert!(init_resp.contains("\"protocolVersion\":\"2024-11-05\""));
+        assert!(init_resp.contains("\"protocolVersion\":\"2025-06-18\""));
         assert!(init_resp.contains("\"id\":1"));
 
         // 2. tools/list
@@ -4861,6 +5296,10 @@ jobs:
         .unwrap();
         assert!(list_resp.contains("\"name\":\"minici_breakdown\""));
         assert!(list_resp.contains("\"name\":\"minici_diff\""));
+        assert!(init_resp.contains(&format!("\"version\":\"{}\"", env!("CARGO_PKG_VERSION"))));
+        // Every tool accepts the same window/assumptions params (window is ignored where it has no effect).
+        assert_eq!(list_resp.matches("\"window\":{").count(), 9);
+        assert_eq!(list_resp.matches("\"assumptions\":{").count(), 9);
 
         // 3. tools/call -> minici_breakdown
         let call_resp = handle_mcp_jsonrpc_line(
@@ -4898,6 +5337,7 @@ jobs:
                 "shrink",
                 "accelerate",
                 "migrate",
+                "apply",
                 "ask",
                 "catalog",
                 "cloud-price",
@@ -4927,6 +5367,10 @@ jobs:
                 "--path",
                 "--repo",
                 "--live",
+                "--window",
+                "--date",
+                "--since",
+                "--tz",
                 "--billing-csv",
                 "--refresh",
                 "--format",
@@ -5717,11 +6161,11 @@ jobs:
 
     #[test]
     fn test_receipt_aws_codebuild_lambda_scaling_and_24h_mac_dedicated_host() {
-        // Bug #19: CodeBuild Lambda scales linearly by GB ($0.0009/min @ 1GB -> $0.0090/min @ 10GB = exact 10x)
+        // Bug #19: CodeBuild Lambda scales linearly by GB (AWS Price List: x86-64 $0.00002/s @ 1GB -> $0.0002/s @ 10GB = $0.0012 -> $0.0120/min)
         let l1 = catalog::resolve_runner_sku("BUILD_LAMBDA_1GB");
         let l10 = catalog::resolve_runner_sku("BUILD_LAMBDA_10GB");
-        assert!((l1.rate_per_min_usd - 0.0009).abs() < 0.0001);
-        assert!((l10.rate_per_min_usd - 0.0090).abs() < 0.0001);
+        assert!((l1.rate_per_min_usd - 0.0012).abs() < 1e-9);
+        assert!((l10.rate_per_min_usd - 0.0120).abs() < 1e-9);
         // Bug #22: EC2 Dedicated Mac host has 24-hour minimum allocation ($657/mo on-demand)
         let (lbl, _od_hr, od_mo, _sp_hr) = catalog::infracost_ec2_runner_profile(4, false, true);
         assert!(lbl.contains("Dedicated 24h"));
@@ -5842,7 +6286,9 @@ jobs:
         let _ = fs::remove_dir_all(&gl_dir);
         fs::create_dir_all(&gl_dir).unwrap();
         fs::write(gl_dir.join(".gitlab-ci.yml"), "stages: [test]\ntest-job:\n  script: [echo ok]\n").unwrap();
-        let gl_shrink = optimizer::run_surgical_optimizer(&gl_dir, "shrink", "in-place", false);
+        // GL1 is EXACT on the release line: written without --allow-near.
+        let gl_opts = optimizer::MigrateOptions { allow_near: true, ..Default::default() };
+        let gl_shrink = optimizer::run_surgical_optimizer_with_opts(&gl_dir, "shrink", "in-place", false, gl_opts);
         let gl1 = gl_shrink.edits.iter().find(|e| e.rule_id == "MINICI-SHRINK-GL1").unwrap();
         assert!(gl1.replacement_snippet.ends_with("stages: [test]"));
         let _ = fs::remove_dir_all(&dir);
@@ -5887,7 +6333,7 @@ jobs:
         fs::create_dir_all(dir.join(".minici")).unwrap();
         fs::write(
             dir.join(".github/workflows/ci.yml"),
-            "name: HW\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    est-minutes: 4.0\n    steps:\n      - uses: minici-dev/minici-cost-action/telemetry-step@v1\n      - run: cargo test\n",
+            "name: HW\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    est-minutes: 4.0\n    steps:\n      - uses: minici-dev/minici-cost-action/telemetry-step@v0.9.4\n      - run: cargo test\n",
         ).unwrap();
         fs::write(
             dir.join(".minici/step_hardware_telemetry.json"),
@@ -5924,7 +6370,7 @@ jobs:
         // Guardrail B: RAM >= 85% on a short job (`0.5m` where default is `standard-2-core`) upgrades to `larger-4-core` to prevent OOM!
         fs::write(
             dir.join(".github/workflows/ci.yml"),
-            "name: HW\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    est-minutes: 0.5\n    steps:\n      - uses: minici-dev/minici-cost-action/telemetry-step@v1\n      - run: echo fast\n",
+            "name: HW\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    est-minutes: 0.5\n    steps:\n      - uses: minici-dev/minici-cost-action/telemetry-step@v0.9.4\n      - run: echo fast\n",
         ).unwrap();
         fs::write(
             dir.join(".minici/step_hardware_telemetry.json"),
@@ -6108,13 +6554,27 @@ jobs:
         assert!(resp_bad_tool.contains("\"isError\":true"));
 
         // 4. LSP `Content-Length` framing without trailing newline
-        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}"#;
         let framed = format!("Content-Length: {}\r\n\r\n{}", body.len(), body);
         let mut out_buf: Vec<u8> = Vec::new();
         run_mcp_stdio_stream(std::io::Cursor::new(framed.into_bytes()), &mut out_buf, &dir);
         let out_str = String::from_utf8(out_buf).unwrap();
         assert!(out_str.starts_with("Content-Length: "));
         assert!(out_str.contains("\"protocolVersion\":\"2024-11-05\""));
+
+        // Protocol negotiation: echo supported versions, fall back to latest otherwise.
+        for (requested, expected) in [
+            ("2025-03-26", "2025-03-26"),
+            ("2025-06-18", "2025-06-18"),
+            ("2099-01-01", "2025-06-18"),
+        ] {
+            let req = format!(
+                r#"{{"jsonrpc":"2.0","id":7,"method":"initialize","params":{{"protocolVersion":"{}"}}}}"#,
+                requested
+            );
+            let resp = handle_mcp_jsonrpc_line(&req, &dir).unwrap();
+            assert!(resp.contains(&format!("\"protocolVersion\":\"{}\"", expected)), "{requested} -> {resp}");
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -6384,7 +6844,8 @@ jobs:
         let appendix = render_pr_autofix_appendix(&dir);
         assert!(appendix.contains("Ready-to-Apply"));
         assert!(appendix.contains("```yaml"));
-        assert!(appendix.contains("MINICI-SHRINK-001"));
+        // SHRINK-001 is EXACT on the release line: the appendix writes it without --allow-near.
+        assert!(appendix.contains("concurrency:"));
         assert!(appendix.contains("ubuntu-24.04-arm"));
         assert!(appendix.contains("@minici shrink"));
 
@@ -6544,6 +7005,7 @@ jobs:
         assert!(dir.join(".vscode/mcp.json").is_file());
         assert!(dir.join(".cursor/mcp.json").is_file());
         assert!(dir.join(".git/hooks/pre-commit").is_file());
+        assert!(fs::read_to_string(dir.join(".git/hooks/pre-commit")).unwrap().contains("checkout-index"));
         assert!(dir.join(".agents/skills/minici-cost/SKILL.md").is_file());
         assert!(dir.join(".agents/skills/minici-cost/agents/openai.yaml").is_file());
         assert!(dir.join(".claude/skills/minici-cost/SKILL.md").is_file());
@@ -6845,10 +7307,12 @@ jobs:
             optimizer::MigrateOptions {
                 rust_tools: true,
                 rust_everywhere: true,
+                allow_near: true,
                 ..Default::default()
             },
         );
         assert!(receipt.applied_to_disk);
+        assert!(receipt.suggestions.iter().any(|e| e.rule_id == "MINICI-RUST-EVERYWHERE-013"));
         assert!(
             receipt.verified_diff.delta_monthly_compute_usd < 0.0,
             "Expected negative compute delta from Rust CI acceleration, got {:.2}",
@@ -6858,10 +7322,13 @@ jobs:
         let patched = fs::read_to_string(dir.join(".github/workflows/ci.yml")).unwrap();
         assert!(patched.contains("uv pip install --system -r requirements.txt"));
         assert!(patched.contains("uvx ruff check . && uvx ruff format --check ."));
-        assert!(patched.contains("npx --yes @biomejs/biome ci ."));
+        // NOT_EQUIVALENT: eslint/prettier stay; biome is a held-back suggestion even with `--allow-near`.
+        assert!(!patched.contains("@biomejs/biome"));
+        assert!(receipt.suggestions.iter().any(|e| e.rule_id == "MINICI-RUST-012C"));
         assert!(patched.contains("uvx prek run --all-files"));
         assert!(patched.contains("cargo nextest run --workspace && cargo test --doc"));
-        assert!(patched.contains(".minici/rust-everywhere/re_verify_release_manifest/target/release/re_verify_release_manifest --strict"));
+        // NOT_EQUIVALENT: the Python script stays; the Rust rewrite is a held-back suggestion only.
+        assert!(patched.contains("run: python3 scripts/verify_release_manifest.py --strict"));
         // Customer's application code (`src/app.py`) MUST remain untouched!
         assert!(patched.contains("run: python3 src/app.py"));
         assert_eq!(
@@ -6871,23 +7338,7 @@ jobs:
 
         // 3. Compile & execute the generated `.minici/rust-everywhere/re_verify_release_manifest` native Rust binary!
         let gen_manifest = dir.join(".minici/rust-everywhere/re_verify_release_manifest/Cargo.toml");
-        assert!(gen_manifest.is_file(), "Generated rust-everywhere Cargo.toml must exist on disk");
-        let build_status = Command::new("cargo")
-            .args(["build", "--release", "--manifest-path", &gen_manifest.to_string_lossy(), "--quiet"])
-            .status()
-            .expect("cargo build on generated rust-everywhere crate");
-        assert!(build_status.success(), "Generated rust-everywhere crate must compile cleanly in release mode");
-
-        let bin_path = dir.join(".minici/rust-everywhere/re_verify_release_manifest/target/release/re_verify_release_manifest");
-        let run_out = Command::new(&bin_path)
-            .current_dir(&dir)
-            .arg("--strict")
-            .output()
-            .expect("run generated rust-everywhere binary");
-        assert!(run_out.status.success());
-        let stdout_s = String::from_utf8_lossy(&run_out.stdout);
-        // The helper delegates to the original script; it must never print an unconditional pass banner.
-        assert!(!stdout_s.contains("Native Rust CI check passed"));
+        assert!(!gen_manifest.exists(), "NOT_EQUIVALENT: --apply must never write a rust-everywhere crate");
 
         // 4. Strict YAML 1.2 AST check (`Psych.parse_file` via ruby if installed)
         if let Ok(rb) = Command::new("ruby")
@@ -7121,5 +7572,224 @@ jobs:
         assert!((inv_row_sum - 18.20).abs() < 1e-6);
 
         let _ = fs::remove_dir_all(&mix_dir);
+    }
+
+    #[test]
+    fn test_window_totals_reach_every_output_and_lockfile() {
+        let dir = std::env::temp_dir().join("minici_window_totals_outputs");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        fs::write(
+            dir.join(".github/workflows/ci.yml"),
+            "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
+        )
+        .unwrap();
+
+        let mut acc = window::WindowAcc::default();
+        acc.jobs_all = 2;
+        acc.add_job("success", Some(100), Some(105), Some(166), "ubuntu-latest");
+        acc.add_job("failure", Some(200), Some(200), Some(260), "ubuntu-latest");
+        let metrics = acc.into_metrics("octo/demo", window::ReportWindow::rolling(7, 1_795_000_000), 2, 3, 2);
+        let mut snap = telemetry::CanonicalTelemetrySnapshot::default();
+        snap.provenance_mode = "live_telemetry".to_string();
+        snap.window_metrics = Some(metrics);
+        let rep = analyze_path_with_telemetry(&dir, None, Some(snap.clone()));
+
+        let md = crate::renderer::render_breakdown_markdown(&rep);
+        let cli = crate::renderer::render_cli_compact_summary_with_opts(&rep, true, false);
+        let html = crate::renderer::render_breakdown_html(&rep);
+        let json = rep.to_json();
+        for (name, out) in [("markdown", &md), ("cli", &cli), ("html", &html), ("json", &json)] {
+            assert!(out.contains("UTC"), "{} must state the timezone", name);
+            assert!(out.contains("7d"), "{} must state the window length", name);
+            assert!(out.contains("7d actuals x 30/7"), "{} must state the projection basis", name);
+        }
+        assert!(md.starts_with("<!-- minici-cost-comment -->"), "PR-comment marker must stay first");
+        assert!(json.contains("\"metrics\": {"), "json must carry the metrics object");
+        assert!(json.contains("\"job_runs\":2"));
+        assert!(json.contains("\"billed_minutes\":3"));
+
+        // CSV has no caption, so its window columns carry the period on every row.
+        let csv = crate::renderer::render_breakdown_csv(&rep);
+        assert!(csv.lines().next().unwrap_or("").ends_with(",window_from,window_to,window_timezone,window_days,window_mode,window_runs,window_job_runs"));
+        assert!(csv.lines().skip(1).all(|row| row.contains(",UTC,7,full,2,2")), "every CSV row must carry the window");
+        // Compact JSON (`--compact`, MCP compact) keeps the same window keys as the full JSON.
+        let compact = rep.to_compact_json();
+        assert!(compact.contains("\"window\": {\"from\":"), "compact json must carry the window");
+        assert!(compact.contains("\"monthly_projection_basis\": \"7d actuals x 30/7\""));
+        assert!(compact.contains("\"job_runs\":2"));
+
+        // Lockfile round-trip keeps the window totals so a later `breakdown` still shows the period.
+        let back = telemetry::CanonicalTelemetrySnapshot::from_json_str(&snap.to_json());
+        assert_eq!(
+            back.window_metrics.map(|m| m.to_json()),
+            snap.window_metrics.map(|m| m.to_json())
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Strict RFC 8259 syntax check; the crate has no JSON parser and no serde_json dependency.
+    fn json_is_valid(s: &str) -> bool {
+        fn ws(b: &[u8], i: &mut usize) {
+            while matches!(b.get(*i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+                *i += 1;
+            }
+        }
+        fn string(b: &[u8], i: &mut usize) -> bool {
+            if b.get(*i) != Some(&b'"') {
+                return false;
+            }
+            *i += 1;
+            while let Some(&c) = b.get(*i) {
+                *i += 1;
+                match c {
+                    b'"' => return true,
+                    b'\\' => match b.get(*i) {
+                        Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => *i += 1,
+                        Some(b'u') => {
+                            let hex = b.get(*i + 1..*i + 5).unwrap_or(&[]);
+                            if hex.len() != 4 || !hex.iter().all(|h| h.is_ascii_hexdigit()) {
+                                return false;
+                            }
+                            *i += 5;
+                        }
+                        _ => return false,
+                    },
+                    c if c < 0x20 => return false,
+                    _ => {}
+                }
+            }
+            false
+        }
+        fn number(b: &[u8], i: &mut usize) -> bool {
+            let digits = |i: &mut usize| {
+                let start = *i;
+                while b.get(*i).is_some_and(|c| c.is_ascii_digit()) {
+                    *i += 1;
+                }
+                *i > start
+            };
+            if b.get(*i) == Some(&b'-') {
+                *i += 1;
+            }
+            if b.get(*i) == Some(&b'0') {
+                *i += 1;
+            } else if !digits(i) {
+                return false;
+            }
+            if b.get(*i) == Some(&b'.') {
+                *i += 1;
+                if !digits(i) {
+                    return false;
+                }
+            }
+            if matches!(b.get(*i), Some(b'e' | b'E')) {
+                *i += 1;
+                if matches!(b.get(*i), Some(b'+' | b'-')) {
+                    *i += 1;
+                }
+                if !digits(i) {
+                    return false;
+                }
+            }
+            true
+        }
+        fn value(b: &[u8], i: &mut usize) -> bool {
+            ws(b, i);
+            let ok = match b.get(*i) {
+                Some(b'{') | Some(b'[') => {
+                    let close = if b[*i] == b'{' { b'}' } else { b']' };
+                    *i += 1;
+                    ws(b, i);
+                    if b.get(*i) == Some(&close) {
+                        *i += 1;
+                        return true;
+                    }
+                    loop {
+                        if close == b'}' {
+                            if !string(b, i) {
+                                return false;
+                            }
+                            ws(b, i);
+                            if b.get(*i) != Some(&b':') {
+                                return false;
+                            }
+                            *i += 1;
+                        }
+                        if !value(b, i) {
+                            return false;
+                        }
+                        ws(b, i);
+                        match b.get(*i) {
+                            Some(&c) if c == b',' => *i += 1,
+                            Some(&c) if c == close => {
+                                *i += 1;
+                                return true;
+                            }
+                            _ => return false,
+                        }
+                    }
+                }
+                Some(b'"') => string(b, i),
+                Some(b't') => b.get(*i..*i + 4) == Some(b"true") && { *i += 4; true },
+                Some(b'f') => b.get(*i..*i + 5) == Some(b"false") && { *i += 5; true },
+                Some(b'n') => b.get(*i..*i + 4) == Some(b"null") && { *i += 4; true },
+                Some(_) => number(b, i),
+                None => false,
+            };
+            ok
+        }
+        let b = s.as_bytes();
+        let mut i = 0;
+        value(b, &mut i) && {
+            ws(b, &mut i);
+            i == b.len()
+        }
+    }
+
+    #[test]
+    fn test_mcp_tools_list_is_valid_json_with_window_and_t42_wording() {
+        let out = handle_mcp_jsonrpc_line(r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#, Path::new(".")).unwrap();
+        assert!(json_is_valid(&out), "tools/list is not valid JSON: {out}");
+        assert!(!out.contains('\n'), "NDJSON stdio needs tools/list on one line");
+        let tools: Vec<&str> = out.split("{\"name\":\"").skip(1).collect();
+        assert_eq!(tools.len(), 9, "expected 9 tools");
+        for tool in &tools {
+            let name = &tool[..tool.find('"').unwrap()];
+            for prop in ["\"window\":{", "\"days\":{", "\"date\":{", "\"since\":{", "\"until\":{", "\"tz\":{", "\"assumptions\":{"] {
+                assert!(tool.contains(prop), "{name} is missing {prop}");
+            }
+        }
+        for wording in [
+            "Answers 'what costs the most in this repo CI'",
+            "Answers 'what will this PR add'",
+            "compare_to defaults to main",
+            "Quote numbers exactly as returned",
+            "Never set apply or confirm_write for a question",
+            "To write files set BOTH apply=true and confirm_write=true",
+            "pass full=true for every edit",
+            "github-arm64 (default), ubuntu-slim",
+            "Quote verified_monthly_savings_usd",
+        ] {
+            assert!(out.contains(wording), "tools/list is missing T42 wording: {wording}");
+        }
+    }
+
+    #[test]
+    fn test_mcp_window_params_match_cli_flags() {
+        let now = 1_795_000_000;
+        let by_range = mcp_window_args(r#"{"name":"minici_breakdown","arguments":{"since":"2026-11-01","until":"2026-11-07"}}"#);
+        let w = by_range.resolve(now).unwrap();
+        assert_eq!((w.from.as_str(), w.to.as_str(), w.days), ("2026-11-01", "2026-11-07", 7));
+        let by_window = mcp_window_args(r#"{"arguments":{"window":"90d"}}"#);
+        assert_eq!(by_window.resolve(now).unwrap().days, 90);
+        let by_days = mcp_window_args(r#"{"arguments":{"window_days":7}}"#);
+        assert_eq!(by_days.resolve(now).unwrap().days, 7);
+        let by_date = mcp_window_args(r#"{"arguments":{"date":"2026-11-22"}}"#);
+        assert_eq!(by_date.resolve(now).unwrap().days, 1);
+        let bad_tz = mcp_window_args(r#"{"arguments":{"tz":"Europe/Berlin"}}"#);
+        assert!(bad_tz.resolve(now).is_err());
+        assert_eq!(mcp_window_args(r#"{"arguments":{}}"#), window::WindowArgs::default());
     }
 }

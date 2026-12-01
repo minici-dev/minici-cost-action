@@ -1,6 +1,6 @@
 # MiniCI (`minici-cost-action`) — Installation & Usage Guide
 
-This guide covers installing and running `minici` (`v0.9.2`) as a **Local CLI**, **GitHub Action**, **Interactive `@minici` PR Bot**, **Shift-Left Git / IDE Hook**, and **`8`-Tool MCP Server**.
+This guide covers installing and running `minici` (`v0.9.4`) as a **Local CLI**, **GitHub Action**, **Interactive `@minici` PR Bot**, **Shift-Left Git / IDE Hook**, and **`8`-Tool MCP Server**.
 
 * **Terminal Demo (`.mp4`):** [`../web/how-to-install-and-use.mp4`](../web/how-to-install-and-use.mp4)
 * **Asciinema Recording (`.cast`):** [`../web/how-to-install-and-use.cast`](../web/how-to-install-and-use.cast)
@@ -33,7 +33,7 @@ cp crates/minici/target/release/minici ~/.local/bin/minici
 ### Option C: Install a verified release binary (Linux and macOS)
 
 ```bash
-MINICI_VERSION=v0.9.2 bash scripts/install.sh
+MINICI_VERSION=v0.9.4 bash scripts/install.sh
 ```
 
 ---

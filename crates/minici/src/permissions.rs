@@ -13,6 +13,7 @@
 //!    - Tier 3: Read Token + Billing CSV (`99 / 108` = `91.7%`; `104 / 108` = `96.3%` on CircleCI `44`-col CSV)
 //!    - Tier 4: + In-Workflow `/proc` Kernel Telemetry Step (`108 / 108` = `100.0%`)
 
+use crate::curl_auth::{self, Auth, Provider};
 use crate::engine::json_escape;
 use std::env;
 use std::fs;
@@ -817,50 +818,44 @@ fn csv_has_cpu_ram_columns(billing_csv: Option<&Path>) -> bool {
 }
 
 fn probe_github_status(url: &str, token: Option<&str>) -> (u16, String, String) {
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-sS",
-        "-i",
-        "--connect-timeout",
-        "2",
-        "-m",
-        "4",
-        "-H",
-        "Accept: application/vnd.github+json",
-        "-H",
-        "User-Agent: minici-security-check/0.9.1",
-    ]);
-    if let Some(tok) = token {
-        cmd.arg("-H").arg(format!("Authorization: Bearer {}", tok));
-    }
-    cmd.arg(url);
-    if let Ok(out) = cmd.output() {
-        if out.status.success() {
-            let raw = String::from_utf8_lossy(&out.stdout);
-            let (code, headers, body) = parse_final_curl_http_response(&raw);
-            return (code, headers.to_string(), body.to_string());
-        }
-    }
-    (0, String::new(), String::new())
+    let auth = token.map(|t| Auth::bearer(Provider::GitHub, t));
+    probe_request(
+        url,
+        &[
+            "-sS",
+            "-i",
+            "--connect-timeout",
+            "2",
+            "-m",
+            "4",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: minici-security-check/0.9.4",
+        ],
+        auth.as_ref(),
+    )
 }
 
-fn probe_http_status_with_header(url: &str, auth_header: Option<&str>) -> (u16, String, String) {
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-sS",
-        "-i",
-        "--connect-timeout",
-        "2",
-        "-m",
-        "4",
-        "-H",
-        "User-Agent: minici-security-check/0.9.1",
-    ]);
-    if let Some(hdr) = auth_header {
-        cmd.arg("-H").arg(hdr);
-    }
-    cmd.arg(url);
-    if let Ok(out) = cmd.output() {
+fn probe_http_status_with_header(url: &str, auth: Option<&Auth>) -> (u16, String, String) {
+    probe_request(
+        url,
+        &[
+            "-sS",
+            "-i",
+            "--connect-timeout",
+            "2",
+            "-m",
+            "4",
+            "-H",
+            "User-Agent: minici-security-check/0.9.4",
+        ],
+        auth,
+    )
+}
+
+fn probe_request(url: &str, args: &[&str], auth: Option<&Auth>) -> (u16, String, String) {
+    if let Ok(out) = curl_auth::request(url, args, auth, None) {
         if out.status.success() {
             let raw = String::from_utf8_lossy(&out.stdout);
             let (code, headers, body) = parse_final_curl_http_response(&raw);
@@ -880,7 +875,7 @@ fn format_probe_status(code: u16) -> String {
     }
 }
 
-fn normalize_vendor_override(v: &str) -> Option<&'static str> {
+pub(crate) fn normalize_vendor_override(v: &str) -> Option<&'static str> {
     let low = v.trim().to_ascii_lowercase();
     match low.as_str() {
         "github" | "github-actions" | "gh" => Some("github"),
@@ -917,6 +912,27 @@ pub fn run_permissions_audit_with_vendor(
     explicit_token: Option<&str>,
     vendor_override: Option<&str>,
 ) -> PermissionsAuditReport {
+    run_permissions_audit_with_token_source(
+        repo_or_path,
+        billing_csv,
+        allow_network,
+        explicit_token,
+        vendor_override,
+        discover_provider_token_with_consent,
+    )
+}
+
+/// Same as [`run_permissions_audit_with_vendor`], but the ambient token lookup is injected
+/// (`discover(provider, allow_network, purpose)`) so callers and tests can control it
+/// without depending on the process environment.
+fn run_permissions_audit_with_token_source(
+    repo_or_path: &str,
+    billing_csv: Option<&Path>,
+    allow_network: bool,
+    explicit_token: Option<&str>,
+    vendor_override: Option<&str>,
+    discover: impl FnOnce(&str, bool, &str) -> Option<String>,
+) -> PermissionsAuditReport {
     let provider = vendor_override
         .and_then(normalize_vendor_override)
         .unwrap_or_else(|| infer_provider_from_input(repo_or_path));
@@ -925,13 +941,7 @@ pub fn run_permissions_audit_with_vendor(
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
-        .or_else(|| {
-            discover_provider_token_with_consent(
-                provider,
-                allow_network,
-                "least-privilege token audit",
-            )
-        });
+        .or_else(|| discover(provider, allow_network, "least-privilege token audit"));
     let token_present = token_opt.is_some();
     let has_csv = billing_csv.map(|p| p.exists()).unwrap_or(false);
     let has_cpu_ram_csv = csv_has_cpu_ram_columns(billing_csv);
@@ -1067,14 +1077,14 @@ pub fn run_permissions_audit_with_vendor(
         }
     } else if allow_network && slug != "local/workspace" && provider == "gitlab" {
         let enc_slug = slug.replace('/', "%2F");
-        let hdr = token_opt.as_ref().map(|t| format!("PRIVATE-TOKEN: {}", t));
+        let hdr = token_opt.as_ref().map(|t| Auth::named(Provider::GitLab, "PRIVATE-TOKEN", t));
         let u_proj = format!("https://gitlab.com/api/v4/projects/{}", enc_slug);
         let u_pipes = format!("https://gitlab.com/api/v4/projects/{}/pipelines?per_page=1", enc_slug);
         let u_jobs = format!("https://gitlab.com/api/v4/projects/{}/jobs?per_page=1", enc_slug);
         let (r_proj, r_pipes, r_jobs) = std::thread::scope(|s| {
-            let h1 = s.spawn(|| probe_http_status_with_header(&u_proj, hdr.as_deref()));
-            let h2 = s.spawn(|| probe_http_status_with_header(&u_pipes, hdr.as_deref()));
-            let h3 = s.spawn(|| probe_http_status_with_header(&u_jobs, hdr.as_deref()));
+            let h1 = s.spawn(|| probe_http_status_with_header(&u_proj, hdr.as_ref()));
+            let h2 = s.spawn(|| probe_http_status_with_header(&u_pipes, hdr.as_ref()));
+            let h3 = s.spawn(|| probe_http_status_with_header(&u_jobs, hdr.as_ref()));
             (
                 h1.join().unwrap_or((0, String::new(), String::new())),
                 h2.join().unwrap_or((0, String::new(), String::new())),
@@ -1100,12 +1110,12 @@ pub fn run_permissions_audit_with_vendor(
             });
         }
     } else if allow_network && slug != "local/workspace" && provider == "circleci" {
-        let hdr = token_opt.as_ref().map(|t| format!("Circle-Token: {}", t));
+        let hdr = token_opt.as_ref().map(|t| Auth::named(Provider::CircleCi, "Circle-Token", t));
         let u_pipe = format!("https://circleci.com/api/v2/project/gh/{}/pipeline", slug);
         let u_ins = format!("https://circleci.com/api/v2/insights/gh/{}/workflows", slug);
         let (r_pipe, r_ins) = std::thread::scope(|s| {
-            let h1 = s.spawn(|| probe_http_status_with_header(&u_pipe, hdr.as_deref()));
-            let h2 = s.spawn(|| probe_http_status_with_header(&u_ins, hdr.as_deref()));
+            let h1 = s.spawn(|| probe_http_status_with_header(&u_pipe, hdr.as_ref()));
+            let h2 = s.spawn(|| probe_http_status_with_header(&u_ins, hdr.as_ref()));
             (
                 h1.join().unwrap_or((0, String::new(), String::new())),
                 h2.join().unwrap_or((0, String::new(), String::new())),
@@ -1124,12 +1134,12 @@ pub fn run_permissions_audit_with_vendor(
             });
         }
     } else if allow_network && slug != "local/workspace" && provider == "bitbucket" {
-        let hdr = token_opt.as_ref().map(|t| format!("Authorization: Bearer {}", t));
+        let hdr = token_opt.as_ref().map(|t| Auth::bearer(Provider::Bitbucket, t));
         let u_repo = format!("https://api.bitbucket.org/2.0/repositories/{}", slug);
         let u_pipes = format!("https://api.bitbucket.org/2.0/repositories/{}/pipelines/?pagelen=1", slug);
         let (r_repo, r_pipes) = std::thread::scope(|s| {
-            let h1 = s.spawn(|| probe_http_status_with_header(&u_repo, hdr.as_deref()));
-            let h2 = s.spawn(|| probe_http_status_with_header(&u_pipes, hdr.as_deref()));
+            let h1 = s.spawn(|| probe_http_status_with_header(&u_repo, hdr.as_ref()));
+            let h2 = s.spawn(|| probe_http_status_with_header(&u_pipes, hdr.as_ref()));
             (
                 h1.join().unwrap_or((0, String::new(), String::new())),
                 h2.join().unwrap_or((0, String::new(), String::new())),
@@ -1269,7 +1279,7 @@ pub fn run_permissions_audit_with_vendor(
         minimal_bundle_guide.to_string()
     } else if attributes_unlocked >= 99 {
         format!(
-            "Tier 3 Invoice-Reconciled ({:.1}% — {}/108 attributes). Optional: add `uses: minici-dev/minici-cost-action/telemetry-step@v1` in workflow YAML to unlock the final kernel CPU/RAM attributes (108/108 = 100.0%).",
+            "Tier 3 Invoice-Reconciled ({:.1}% — {}/108 attributes). Optional: add `uses: minici-dev/minici-cost-action/telemetry-step@v0.9.4` in workflow YAML to unlock the final kernel CPU/RAM attributes (108/108 = 100.0%).",
             coverage_pct, attributes_unlocked
         )
     } else if attributes_unlocked >= 89 {
@@ -1316,8 +1326,40 @@ pub fn run_permissions_audit_with_vendor(
 mod tests {
     use super::*;
 
+    /// Audit with no ambient provider token, so results never depend on the host's
+    /// `GH_TOKEN` / `GITLAB_TOKEN` / `CIRCLECI_TOKEN` / ... environment variables.
+    fn audit_without_ambient_token(
+        repo_or_path: &str,
+        billing_csv: Option<&Path>,
+        allow_network: bool,
+        explicit_token: Option<&str>,
+    ) -> PermissionsAuditReport {
+        audit_without_ambient_token_with_vendor(repo_or_path, billing_csv, allow_network, explicit_token, None)
+    }
+
+    fn audit_without_ambient_token_with_vendor(
+        repo_or_path: &str,
+        billing_csv: Option<&Path>,
+        allow_network: bool,
+        explicit_token: Option<&str>,
+        vendor_override: Option<&str>,
+    ) -> PermissionsAuditReport {
+        run_permissions_audit_with_token_source(
+            repo_or_path,
+            billing_csv,
+            allow_network,
+            explicit_token,
+            vendor_override,
+            |_, _, _| None,
+        )
+    }
+
     #[test]
     fn test_write_scope_detection_and_all_5_coverage_tiers() {
+        // Tier counts assume no ambient provider token; clear them so a dev or CI shell can't skew the test.
+        for var in ["GITHUB_TOKEN", "GH_TOKEN", "MINICI_GITHUB_TOKEN", "GITLAB_TOKEN", "CIRCLE_TOKEN", "BITBUCKET_TOKEN"] {
+            env::remove_var(var);
+        }
         let risky = classify_scopes_for_write_risk(&[
             "repo".to_string(),
             "workflow".to_string(),
@@ -1333,13 +1375,13 @@ mod tests {
         assert!(clean.is_empty());
 
         // Tier 0: Offline static = 33/108 (30.6%)
-        let rep_t0 = run_permissions_audit("local/workspace", None, false, None);
+        let rep_t0 = audit_without_ambient_token("local/workspace", None, false, None);
         assert_eq!(rep_t0.attributes_unlocked, 33);
         assert!((rep_t0.coverage_pct - 30.6).abs() < 0.1);
         assert!(!rep_t0.source_code_access_required);
 
         // Tier 2: Fine-Grained Read PAT = 89/108 (82.4%)
-        let rep_t2 = run_permissions_audit(
+        let rep_t2 = audit_without_ambient_token(
             "owner/repo",
             None,
             false,
@@ -1355,7 +1397,7 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         let gh_csv = tmp.join("gh.csv");
         fs::write(&gh_csv, "date,product,sku,gross_amount,net_amount\n2026-11-01,actions,linux,1.0,1.0\n").unwrap();
-        let rep_t3 = run_permissions_audit(
+        let rep_t3 = audit_without_ambient_token(
             "owner/repo",
             Some(&gh_csv),
             false,
@@ -1366,7 +1408,7 @@ mod tests {
 
         let cci_csv = tmp.join("cci.csv");
         fs::write(&cci_csv, "PROJECT_NAME,MEDIAN_CPU_UTILIZATION_PCT,MAX_RAM_UTILIZATION_PCT,TOTAL_CREDITS\napp,30,50,100\n").unwrap();
-        let rep_cci = run_permissions_audit(
+        let rep_cci = audit_without_ambient_token(
             "https://circleci.com/gh/owner/repo",
             Some(&cci_csv),
             false,
@@ -1376,11 +1418,11 @@ mod tests {
         assert_eq!(rep_cci.attributes_unlocked, 104);
         assert!((rep_cci.coverage_pct - 96.3).abs() < 0.1);
 
-        // Tier 4: + `minici-dev/minici-cost-action/telemetry-step@v1` in workflow YAML = 108/108 (100.0%)
+        // Tier 4: + `minici-dev/minici-cost-action/telemetry-step@v0.9.4` in workflow YAML = 108/108 (100.0%)
         let wf_dir = tmp.join(".github").join("workflows");
         fs::create_dir_all(&wf_dir).unwrap();
-        fs::write(wf_dir.join("ci.yml"), "steps:\n  - uses: minici-dev/minici-cost-action/telemetry-step@v1\n").unwrap();
-        let rep_t4 = run_permissions_audit(
+        fs::write(wf_dir.join("ci.yml"), "steps:\n  - uses: minici-dev/minici-cost-action/telemetry-step@v0.9.4\n").unwrap();
+        let rep_t4 = audit_without_ambient_token(
             tmp.to_str().unwrap(),
             Some(&gh_csv),
             false,
@@ -1390,16 +1432,12 @@ mod tests {
         assert!((rep_t4.coverage_pct - 100.0).abs() < 0.1);
 
         // Vendor override must set provider without treating vendor_override as a token
-        let rep_gl = run_permissions_audit_with_vendor("owner/repo", None, false, None, Some("gitlab-ci"));
+        let rep_gl = audit_without_ambient_token_with_vendor("owner/repo", None, false, None, Some("gitlab-ci"));
         assert_eq!(rep_gl.provider, "gitlab");
-        if env::var("GITLAB_TOKEN").unwrap_or_default().trim().is_empty() {
-            assert!(!rep_gl.token_present);
-        }
-        let rep_bb = run_permissions_audit_with_vendor("owner/repo", None, false, None, Some("bitbucket-pipelines"));
+        assert!(!rep_gl.token_present);
+        let rep_bb = audit_without_ambient_token_with_vendor("owner/repo", None, false, None, Some("bitbucket-pipelines"));
         assert_eq!(rep_bb.provider, "bitbucket");
-        if env::var("BITBUCKET_TOKEN").unwrap_or_default().trim().is_empty() {
-            assert!(!rep_bb.token_present);
-        }
+        assert!(!rep_bb.token_present);
 
         let _ = fs::remove_dir_all(&tmp);
     }

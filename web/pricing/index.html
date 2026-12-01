@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiniCI Pricing — Free CLI, Action &amp; MCP, plus Paid FinOps Plans</title>
+  <meta name="description" content="MiniCI is free and Apache-2.0 for the CLI, GitHub Action, and MCP server. Paid plans add cloud share links, cross-run ledgers, Slack digests, and multi-repo dashboards." />
+  <link rel="canonical" href="https://minici.dev/pricing/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <link rel="stylesheet" href="/site.css" />
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="/">MiniCI</a>
+      <nav class="links">
+        <a href="/install/">Install</a>
+        <a href="/pricing/" aria-current="page">Pricing</a>
+        <a href="/docs/">Docs</a>
+        <a href="/blog/">Blog</a>
+        <a href="/security/">Security</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <h1>Simple, transparent pricing</h1>
+    <p class="lead">The open-source core is free forever. Paid plans are not on sale yet. Pro is planned as an optional FinOps add-on for teams that want history, alerts, and shared dashboards. Join the waitlist to tell us what you would pay for.</p>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Free (Open Source)</h3>
+        <div class="price">$0 <small>forever</small></div>
+        <ul>
+          <li>The full local CLI, 8 MCP tools, and the GitHub Action</li>
+          <li>Sticky PR cost diffs and 1-click YAML fixes</li>
+          <li>All 7 CI providers, runner prices checked against official pricing pages, and local billing CSVs</li>
+        </ul>
+        <a class="btn" href="/install/">Install the free CLI</a>
+      </div>
+
+      <div class="card featured" id="pro">
+        <h3>Pro: join the waitlist</h3>
+        <div class="price">Planned <small>not yet for sale</small></div>
+        <ul>
+          <li>Automated Friday Slack FinOps digest</li>
+          <li>Real-time 1.5&times; spend velocity alerts</li>
+          <li>Multi-repo dashboard (15 repos, 365 days)</li>
+        </ul>
+        <form id="waitlist-form" class="waitlist" novalidate>
+          <label>Work email
+            <input type="email" name="email" required maxlength="254" autocomplete="email" />
+          </label>
+          <label>CI provider
+            <select name="ci_provider" required>
+              <option value="">Choose one</option>
+              <option value="github">GitHub Actions</option>
+              <option value="gitlab">GitLab CI</option>
+              <option value="circleci">CircleCI</option>
+              <option value="bitbucket">Bitbucket Pipelines</option>
+              <option value="aws">AWS CodeBuild</option>
+              <option value="gcp">Google Cloud Build</option>
+              <option value="azure">Azure Pipelines</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <label>Team size
+            <select name="team_size" required>
+              <option value="">Choose one</option>
+              <option value="1">Just me</option>
+              <option value="2-5">2 to 5</option>
+              <option value="6-20">6 to 20</option>
+              <option value="21-100">21 to 100</option>
+              <option value="100+">More than 100</option>
+            </select>
+          </label>
+          <fieldset>
+            <legend>What would you pay for? (pick any)</legend>
+            <label><input type="checkbox" name="interests" value="history_trends" /> History and trends</label>
+            <label><input type="checkbox" name="interests" value="slack_alerts" /> Slack alerts</label>
+            <label><input type="checkbox" name="interests" value="pr_comments_org" /> PR comments across the whole org</label>
+            <label><input type="checkbox" name="interests" value="multi_repo_dashboard" /> Multi-repo dashboard</label>
+            <label><input type="checkbox" name="interests" value="budgets" /> Budgets and spend gates</label>
+            <label><input type="checkbox" name="interests" value="other" /> Other</label>
+            <label>Other, in your words
+              <input type="text" name="other_text" maxlength="500" />
+            </label>
+          </fieldset>
+          <div class="hp" aria-hidden="true">
+            <label>Leave this empty <input type="text" name="website" tabindex="-1" autocomplete="off" /></label>
+          </div>
+          <button class="btn primary" type="submit">Join the Pro waitlist</button>
+          <p id="waitlist-status" role="status"></p>
+        </form>
+      </div>
+    </div>
+
+    <h2>Questions</h2>
+    <h3>Can I use MiniCI without paying?</h3>
+    <p>Yes. The CLI, GitHub Action, and MCP server are free and Apache-2.0 licensed. Paid plans only add cloud features on top.</p>
+    <h3>When does Pro launch?</h3>
+    <p>Pro is not available to buy yet. Join the waitlist above and we will email you when it opens. Nothing is charged today.</p>
+    <h3>Where do I get support?</h3>
+    <p>Open an issue on the <a href="https://github.com/minici-dev/minici-cost-action/issues">GitHub issue tracker</a>. For security reports, see the <a href="/security/">security page</a>.</p>
+  </main>
+
+  <script>
+    (function () {
+      var form = document.getElementById("waitlist-form");
+      var status = document.getElementById("waitlist-status");
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var data = new FormData(form);
+        var payload = {
+          email: data.get("email") || "",
+          ci_provider: data.get("ci_provider") || "",
+          team_size: data.get("team_size") || "",
+          interests: data.getAll("interests"),
+          other_text: data.get("other_text") || "",
+          website: data.get("website") || ""
+        };
+        status.textContent = "Sending...";
+        fetch("/api/waitlist", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload)
+        })
+          .then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (body) {
+              status.textContent = body.message || ("Something went wrong (HTTP " + res.status + "). Please try again later.");
+            });
+          })
+          .catch(function () {
+            status.textContent = "Network error. Please try again later.";
+          });
+      });
+    })();
+  </script>
+
+  <footer>
+    <div class="container">
+      <span>Apache-2.0 · Built by the MiniCI maintainers</span>
+      <span><a href="/install/">Install</a> · <a href="/docs/">Docs</a> · <a href="/privacy/">Privacy</a> · <a href="/security/">Security</a> · <a href="/sitemap.xml">Sitemap</a></span>
+    </div>
+  </footer>
+</body>
+</html>

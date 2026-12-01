@@ -10,13 +10,14 @@
 //!   4. Free-form natural-language FinOps queries (`minici ask`, MCP `minici_ask`, `@minici <question>`,
 //!      and `/minici` Slack mentions) grounded 100% in live `BreakdownReport` / `OptimizationReceipt` math!
 
+use crate::curl_auth::{self, Auth, Provider};
 use crate::engine::{analyze_path, compute_diff, json_escape};
+use crate::llm::{self, LlmConfig};
 use crate::optimizer::{run_surgical_optimizer_with_opts, MigrateOptions};
 use crate::permissions;
 use std::env;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -79,6 +80,8 @@ pub struct ClassifierAskResponse {
     pub headline_answer: String,
     pub bullet_receipts: Vec<String>,
     pub recommended_command: String,
+    /// "template" (engine answer), "llm:<model>" (rephrased and grounded), or "template (LLM fallback: <reason>)".
+    pub answer_source: String,
 }
 
 impl ClassifierAskResponse {
@@ -90,7 +93,7 @@ impl ClassifierAskResponse {
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "{{\n  \"question\": \"{}\",\n  \"routed_intent\": \"{}\",\n  \"confidence_score\": {:.3},\n  \"routing_source\": \"{}\",\n  \"latency_ms\": {:.3},\n  \"headline_answer\": \"{}\",\n  \"bullet_receipts\": [{}],\n  \"recommended_command\": \"{}\"\n}}",
+            "{{\n  \"question\": \"{}\",\n  \"routed_intent\": \"{}\",\n  \"confidence_score\": {:.3},\n  \"routing_source\": \"{}\",\n  \"latency_ms\": {:.3},\n  \"headline_answer\": \"{}\",\n  \"bullet_receipts\": [{}],\n  \"recommended_command\": \"{}\",\n  \"answer_source\": \"{}\"\n}}",
             json_escape(&self.question),
             json_escape(&self.routed_intent),
             self.confidence_score,
@@ -98,7 +101,8 @@ impl ClassifierAskResponse {
             self.latency_ms,
             json_escape(&self.headline_answer),
             bullets,
-            json_escape(&self.recommended_command)
+            json_escape(&self.recommended_command),
+            json_escape(&self.answer_source)
         )
     }
 
@@ -116,6 +120,9 @@ impl ClassifierAskResponse {
         out.push_str(&format!("  A: {}\n", self.headline_answer));
         for b in &self.bullet_receipts {
             out.push_str(&format!("     • {}\n", b));
+        }
+        if self.answer_source != "template" {
+            out.push_str(&format!("  Answer source: {}\n", self.answer_source));
         }
         out.push_str(&format!("  ▶ Next Action: `{}`\n", self.recommended_command));
         out.push_str("+====================================================================================+\n");
@@ -141,6 +148,9 @@ impl ClassifierAskResponse {
             "\n**Recommended Next Step:** `{}`\n",
             self.recommended_command
         ));
+        if self.answer_source != "template" {
+            md.push_str(&format!("\n_Answer source: {}_\n", self.answer_source));
+        }
         md
     }
 }
@@ -179,24 +189,21 @@ pub fn query_systemone_single_choice(
         choice_json.join(","),
         allow_noul
     );
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-fsSL",
-        "--connect-timeout",
-        "2",
-        "-m",
-        "12",
-        "-X",
-        "POST",
-        "-H",
-        "Content-Type: application/json",
-    ]);
-    if let Ok(key) = env::var("TYPESAFE_API_KEY") {
-        if !key.trim().is_empty() {
-            cmd.arg("-H").arg(format!("Authorization: Bearer {}", key.trim()));
-        }
-    }
-    let out = cmd.arg("-d").arg(&payload).arg(url.trim()).output().ok()?;
+    // The Typesafe key is only attached when the endpoint is Typesafe's own host; otherwise the
+    // classifier is called without it.
+    let url = url.trim();
+    let auth = env::var("TYPESAFE_API_KEY")
+        .ok()
+        .filter(|key| !key.trim().is_empty())
+        .map(|key| Auth::bearer(Provider::Typesafe, &key))
+        .filter(|_| curl_auth::check_host(Provider::Typesafe, url).is_ok());
+    let out = curl_auth::request(
+        url,
+        &["-fsSL", "--connect-timeout", "2", "-m", "12", "-X", "POST", "-H", "Content-Type: application/json"],
+        auth.as_ref(),
+        Some(&payload),
+    )
+    .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -735,9 +742,9 @@ pub fn answer_natural_language_finops_query(
             }
             (
                 format!(
-                    "Gross CI compute is `${:.2}/mo` (`${:.2}/mo` net billed • `${:.2}`/merged PR), driven primarily by `{}` (`{:.1}%` top-workflow share).",
+                    "Gross CI compute is `${:.2}/mo` (`{}` • `${:.2}`/merged PR), driven primarily by `{}` (`{:.1}%` top-workflow share).",
                     rep.gross_monthly_compute_cost_usd,
-                    rep.net_billed_monthly_compute_cost_usd,
+                    rep.billed_display(),
                     cc.cost_per_merged_pr_usd,
                     top_job_desc,
                     cc.top_workflow_cost_share_pct
@@ -760,13 +767,13 @@ pub fn answer_natural_language_finops_query(
             let cc = &rep.cost_components;
             (
                 format!(
-                    "`{}` runs `{}` workflow(s) (`{}` expanded jobs, `{:.1}m` billed/run) at `${:.2}/mo` gross (`${:.2}/mo` net billed on `{}`) + `${:.2}/mo` developer wait.",
+                    "`{}` runs `{}` workflow(s) (`{}` expanded jobs, `{:.1}m` billed/run) at `${:.2}/mo` gross (`{}` on `{}`) + `${:.2}/mo` developer wait.",
                     rep.target_path,
                     rep.total_workflows,
                     rep.total_expanded_matrix_jobs,
                     rep.billed_mins_per_run,
                     rep.gross_monthly_compute_cost_usd,
-                    rep.net_billed_monthly_compute_cost_usd,
+                    rep.billed_display(),
                     rep.effective_tier,
                     rep.monthly_dev_wait_cost_usd
                 ),
@@ -798,7 +805,22 @@ pub fn answer_natural_language_finops_query(
         headline_answer: headline,
         bullet_receipts: bullets,
         recommended_command: next_cmd,
+        answer_source: "template".to_string(),
     }
+}
+
+/// `answer_natural_language_finops_query` plus an opt-in LLM rephrase of the headline. The engine answer is always computed first and is the fallback.
+pub fn answer_natural_language_finops_query_with_llm(
+    question: &str,
+    repo_dir: &Path,
+    compare_to: Option<&Path>,
+    llm: Option<&LlmConfig>,
+) -> ClassifierAskResponse {
+    let mut ans = answer_natural_language_finops_query(question, repo_dir, compare_to);
+    if let Some(cfg) = llm {
+        llm::rephrase_answer(&mut ans, cfg);
+    }
+    ans
 }
 
 #[cfg(test)]

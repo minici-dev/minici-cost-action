@@ -3,6 +3,7 @@
 //! and 3-Tier Universal Billing CSV Normalizer (`crates/minici/src/telemetry.rs` — Zero External Dependencies).
 
 use crate::catalog::resolve_runner_sku;
+use crate::curl_auth::{self, Auth, Provider};
 use crate::engine::json_escape;
 use crate::permissions::{
     discover_github_token_with_keyring, infer_repo_slug, parse_final_curl_http_response,
@@ -11,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Default)]
@@ -60,6 +60,8 @@ pub struct CanonicalTelemetrySnapshot {
     pub job_runtime_labels: Vec<(String, String)>,
     pub job_observed_matrix_counts: Vec<(String, usize)>,
     pub real_phase_shares: Option<[f64; 6]>,
+    /// Totals over the synced window (`--date`/`--window`), in the `metrics.json` shape.
+    pub window_metrics: Option<crate::window::WindowMetrics>,
 }
 
 impl CanonicalTelemetrySnapshot {
@@ -128,7 +130,7 @@ impl CanonicalTelemetrySnapshot {
             .unwrap_or_else(|| "null".to_string());
 
         let eff_win = if self.window_days == 0 { 30 } else { self.window_days };
-        format!(
+        let mut out = format!(
             "{{\n  \"provenance_mode\": \"{}\",\n  \"repo_slug\": \"{}\",\n  \"visibility\": \"{}\",\n  \"window_days\": {},\n  \"synced_at_epoch_s\": {},\n  \"api_calls_used\": {},\n  \"etag_304_hits\": {},\n  \"rate_limit_remaining\": {},\n  \"observed_runs_in_window\": {},\n  \"observed_skipped_noop_runs\": {},\n  \"observed_monthly_runs\": {},\n  \"observed_human_pr_monthly_runs\": {},\n  \"observed_bot_run_share_pct\": {},\n  \"observed_runs_last_7d\": {},\n  \"observed_runs_prev_23d\": {},\n  \"observed_merged_prs_30d\": {},\n  \"observed_deploys_30d\": {},\n  \"observed_active_devs_30d\": {},\n  \"observed_flake_rate_pct\": {},\n  \"observed_p95_queue_wait_sec\": {},\n  \"observed_off_hours_run_share_pct\": {},\n  \"observed_peak_concurrent_jobs\": {},\n  \"observed_cancelled_wasted_mins\": {},\n  \"observed_timed_out_jobs\": {},\n  \"observed_active_caches_count\": {},\n  \"observed_merge_queue_runs\": {},\n  \"observed_cache_active_gb\": {},\n  \"observed_artifact_storage_gb\": {},\n  \"observed_ghcr_storage_gb\": {},\n  \"invoice_gross_usd\": {},\n  \"invoice_discount_usd\": {},\n  \"invoice_net_billed_usd\": {},\n  \"invoice_compute_gross_usd\": {},\n  \"invoice_compute_discount_usd\": {},\n  \"invoice_compute_net_usd\": {},\n  \"median_cpu_util_pct\": {},\n  \"median_ram_util_pct\": {},\n  \"real_phase_shares\": {},\n  \"workflow_monthly_runs\": [{}],\n  \"job_durations_mins\": [{}],\n  \"job_billed_mins\": [{}],\n  \"job_p90_durations_mins\": [{}],\n  \"job_runtime_labels\": [{}],\n  \"job_observed_matrix_counts\": [{}]\n}}\n",
             json_escape(&self.provenance_mode),
             json_escape(&self.repo_slug),
@@ -174,7 +176,12 @@ impl CanonicalTelemetrySnapshot {
             jobs_p90_json,
             labels_json,
             mat_counts_json
-        )
+        );
+        if let Some(m) = &self.window_metrics {
+            out.pop();
+            out.push_str(&format!(",\"window_metrics\":{}}}", m.to_json()));
+        }
+        out
     }
 
     /// Atomic write-rename (`telemetry.lock.json.tmp` -> `telemetry.lock.json`) so concurrent readers never see torn JSON.
@@ -235,7 +242,7 @@ impl CanonicalTelemetrySnapshot {
             repo_slug: parse_str_field(raw, "repo_slug").unwrap_or_default(),
             visibility: parse_str_field(raw, "visibility")
                 .unwrap_or_else(|| "unknown".to_string()),
-            window_days: parse_num_field(raw, "window_days").unwrap_or(30.0).max(1.0) as u32,
+            window_days: parse_num_field(raw, "window_days").unwrap_or(crate::assumptions::get("analysis_window_days")).max(1.0) as u32,
             synced_at_epoch_s: parse_num_field(raw, "synced_at_epoch_s").unwrap_or(0.0) as u64,
             api_calls_used: parse_num_field(raw, "api_calls_used").unwrap_or(0.0) as usize,
             etag_304_hits: parse_num_field(raw, "etag_304_hits").unwrap_or(0.0) as usize,
@@ -277,6 +284,10 @@ impl CanonicalTelemetrySnapshot {
             median_ram_util_pct: parse_num_field(raw, "median_ram_util_pct"),
             workflow_monthly_runs: Vec::new(),
             job_durations_mins: Vec::new(),
+            window_metrics: raw
+                .find("\"window_metrics\":")
+                .and_then(|_| crate::window::json_object_slice(raw, "window_metrics"))
+                .and_then(crate::window::WindowMetrics::from_json_str),
             job_billed_mins: Vec::new(),
             job_p90_durations_mins: Vec::new(),
             job_runtime_labels: Vec::new(),
@@ -416,7 +427,7 @@ impl CanonicalTelemetrySnapshot {
     }
 }
 
-fn iter_json_array_objects<'a>(raw: &'a str, key: &str) -> Vec<&'a str> {
+pub(crate) fn iter_json_array_objects<'a>(raw: &'a str, key: &str) -> Vec<&'a str> {
     let mut out = Vec::new();
     let needle = format!("\"{}\":", key);
     let Some(idx) = raw.find(&needle) else {
@@ -471,7 +482,35 @@ fn iter_json_array_objects<'a>(raw: &'a str, key: &str) -> Vec<&'a str> {
     out
 }
 
-fn parse_str_field(raw: &str, key: &str) -> Option<String> {
+/// The job's runner labels joined the way the YAML overlay keys them. `self-hosted` stays a prefix, so a self-hosted job
+/// never resolves as a GitHub-hosted label. Empty when the record has no labels.
+pub(crate) fn job_joined_labels(jchunk: &str) -> String {
+    let Some(l_idx) = jchunk.find("\"labels\":[") else {
+        return String::new();
+    };
+    let l_sub = &jchunk[l_idx + 10..];
+    let Some(end_b) = l_sub.find(']') else {
+        return String::new();
+    };
+    let raw_toks: Vec<&str> = l_sub[..end_b]
+        .split(',')
+        .map(|t| t.trim().trim_matches('"'))
+        .filter(|t| !t.is_empty())
+        .collect();
+    let has_sh = raw_toks.iter().any(|t| t.eq_ignore_ascii_case("self-hosted"));
+    let rest_toks: Vec<&str> = raw_toks.into_iter().filter(|t| !t.eq_ignore_ascii_case("self-hosted")).collect();
+    if has_sh {
+        if rest_toks.is_empty() {
+            "self-hosted".to_string()
+        } else {
+            format!("self-hosted-{}", rest_toks.join("-"))
+        }
+    } else {
+        rest_toks.join("-")
+    }
+}
+
+pub(crate) fn parse_str_field(raw: &str, key: &str) -> Option<String> {
     let needle = format!("\"{}\":", key);
     let idx = raw.find(&needle)?;
     let rest = raw[idx + needle.len()..].trim_start();
@@ -500,7 +539,7 @@ fn parse_str_field(raw: &str, key: &str) -> Option<String> {
     None
 }
 
-fn parse_num_field(raw: &str, key: &str) -> Option<f64> {
+pub(crate) fn parse_num_field(raw: &str, key: &str) -> Option<f64> {
     let needle = format!("\"{}\":", key);
     let idx = raw.find(&needle)?;
     let rest = raw[idx + needle.len()..].trim_start();
@@ -576,15 +615,15 @@ pub struct EtagHttpResponse {
 
 pub fn http_get_with_etag(
     url: &str,
-    auth_header: Option<&str>,
+    auth: Option<&Auth>,
     accept_header: &str,
 ) -> Option<EtagHttpResponse> {
-    http_get_with_etag_inner(url, auth_header, accept_header, true)
+    http_get_with_etag_inner(url, auth, accept_header, true)
 }
 
 fn http_get_with_etag_inner(
     url: &str,
-    auth_header: Option<&str>,
+    auth: Option<&Auth>,
     accept_header: &str,
     use_cached_etag: bool,
 ) -> Option<EtagHttpResponse> {
@@ -621,28 +660,24 @@ fn http_get_with_etag_inner(
         None
     };
 
-    let mut cmd = Command::new("curl");
-    cmd.args([
+    let accept = format!("Accept: {}", accept_header);
+    let etag = cached_etag.as_ref().map(|et| format!("If-None-Match: {}", et));
+    let mut args = vec![
         "-sS",
         "-i",
         "--connect-timeout",
         "2",
         "-m",
-        "6",
+        "30",
         "-H",
-        &format!("Accept: {}", accept_header),
+        accept.as_str(),
         "-H",
         "User-Agent: minici-telemetry-sync/0.9.1",
-    ]);
-    if let Some(hdr) = auth_header {
-        cmd.arg("-H").arg(hdr);
+    ];
+    if let Some(ref h) = etag {
+        args.extend(["-H", h.as_str()]);
     }
-    if let Some(ref et) = cached_etag {
-        cmd.arg("-H").arg(format!("If-None-Match: {}", et));
-    }
-    cmd.arg(url);
-
-    let out = cmd.output().ok()?;
+    let out = curl_auth::request(url, &args, auth, None).ok()?;
     if !out.status.success() {
         return None;
     }
@@ -675,7 +710,7 @@ fn http_get_with_etag_inner(
         // Cached body file missing on disk: delete stale `.etag` and re-fetch unconditionally
         let _ = fs::remove_file(&etag_file);
         if use_cached_etag {
-            return http_get_with_etag_inner(url, auth_header, accept_header, false);
+            return http_get_with_etag_inner(url, auth, accept_header, false);
         }
     }
 
@@ -734,8 +769,8 @@ fn http_get_with_etag_inner(
 }
 
 fn github_get_with_etag(url: &str, token: Option<&str>) -> Option<EtagHttpResponse> {
-    let auth = token.map(|t| format!("Authorization: Bearer {}", t));
-    http_get_with_etag(url, auth.as_deref(), "application/vnd.github+json")
+    let auth = token.map(|t| Auth::bearer(Provider::GitHub, t));
+    http_get_with_etag(url, auth.as_ref(), "application/vnd.github+json")
 }
 
 // =====================================================================================
@@ -832,14 +867,184 @@ pub fn sync_github_live_telemetry_window(
     max_runs: usize,
     window_days: u32,
 ) -> Result<CanonicalTelemetrySnapshot, String> {
+    let now_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let win = crate::window::ReportWindow::rolling(window_days, now_epoch);
+    sync_github_live_telemetry_range(repo_or_path, save_dir, max_runs, &win)
+}
+
+fn split_run_objects(body: &str) -> Vec<&str> {
+    top_level_objects(body, "workflow_runs")
+}
+
+/// Returns the raw text of every top-level object in the array stored under `key`, using a string-aware
+/// brace walker. Nested objects (`pull_requests[].head.repo`, job `steps[]`) stay inside their parent.
+fn top_level_objects<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
+    iter_json_array_objects(body, key)
+}
+
+/// Raw value text of `key` at depth 1 of the object `obj` (strings keep their quotes), or `None`.
+/// Unlike `parse_str_field`, a nested `"id"`/`"name"` can never be returned.
+fn top_level_field<'a>(obj: &'a str, key: &str) -> Option<&'a str> {
+    let b = obj.as_bytes();
+    let (mut depth, mut i) = (0i32, 0usize);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                let start = i + 1;
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                let tok = &obj[start..i.min(b.len())];
+                i += 1;
+                if depth == 1 && tok == key {
+                    let rest = obj[i.min(b.len())..].trim_start();
+                    if let Some(v) = rest.strip_prefix(':') {
+                        let v = v.trim_start();
+                        let end = if v.starts_with('"') {
+                            let vb = v.as_bytes();
+                            let mut j = 1;
+                            while j < vb.len() && vb[j] != b'"' {
+                                j += if vb[j] == b'\\' { 2 } else { 1 };
+                            }
+                            j + 1
+                        } else {
+                            v.find(|c| c == ',' || c == '}' || c == ']').unwrap_or(v.len())
+                        };
+                        return Some(v[..end.min(v.len())].trim());
+                    }
+                }
+                continue;
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Top-level numeric `id` of a run/job/artifact object as a string, or empty.
+fn top_level_id(obj: &str) -> String {
+    top_level_field(obj, "id")
+        .filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit()))
+        .unwrap_or("")
+        .to_string()
+}
+
+/// GitHub caps one runs query at 1000 results (10 pages of 100).
+const RUNS_QUERY_CAP: usize = 1000;
+/// Safety ceiling on runs collected for one window (bounds job-fetch API calls).
+const SHARD_RUN_CEILING: usize = 5000;
+
+#[derive(Debug, Default)]
+struct RunCollection {
+    /// Run objects, de-duplicated by run id, in fetch order.
+    runs: Vec<String>,
+    /// False when any range stayed truncated or a page failed.
+    complete: bool,
+    /// Why `complete` is false.
+    note: String,
+    api_calls: usize,
+}
+
+/// Collects every run created in `[from, to]` (inclusive epoch seconds). `get(from, to, page)` must return the
+/// raw runs-list body (100 per page) for `created=from..to`. A range whose `total_count` exceeds the 1000-run
+/// query cap is split in half recursively, so each fetched range fits; results are merged and de-duplicated
+/// by run id. A single-second range that still exceeds the cap is reported as truncated.
+fn collect_runs_sharded(
+    get: &mut dyn FnMut(u64, u64, usize) -> Option<String>,
+    from: u64,
+    to: u64,
+) -> RunCollection {
+    let mut col = RunCollection { complete: true, ..Default::default() };
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut lost = 0usize;
+    shard_range(get, from, to, &mut col, &mut seen, &mut lost);
+    if lost > 0 {
+        col.complete = false;
+        col.note = format!(
+            "{} run(s) not fetched: a created= range stayed over the {}-run API query cap or a page failed",
+            lost, RUNS_QUERY_CAP
+        );
+    }
+    col
+}
+
+fn shard_range(
+    get: &mut dyn FnMut(u64, u64, usize) -> Option<String>,
+    a: u64,
+    b: u64,
+    col: &mut RunCollection,
+    seen: &mut HashSet<String>,
+    lost: &mut usize,
+) {
+    col.api_calls += 1;
+    let Some(p1) = get(a, b, 1) else {
+        *lost += 1;
+        return;
+    };
+    let total = parse_num_field(&p1, "total_count").unwrap_or(0.0) as usize;
+    if total == 0 {
+        return;
+    }
+    if total > RUNS_QUERY_CAP && b > a {
+        let mid = a + (b - a) / 2;
+        shard_range(get, a, mid, col, seen, lost);
+        shard_range(get, mid + 1, b, col, seen, lost);
+        return;
+    }
+    let fetchable = total.min(RUNS_QUERY_CAP);
+    if total > fetchable {
+        *lost += total - fetchable;
+    }
+    let mut bodies = vec![p1];
+    for page in 2..=((fetchable + 99) / 100) {
+        col.api_calls += 1;
+        match get(a, b, page) {
+            Some(p) => bodies.push(p),
+            None => {
+                *lost += 1;
+                break;
+            }
+        }
+    }
+    for body in &bodies {
+        for obj in top_level_objects(body, "workflow_runs") {
+            let id = top_level_id(obj);
+            if id.is_empty() || seen.insert(id) {
+                col.runs.push(obj.to_string());
+            }
+        }
+    }
+}
+
+/// Job fetches per thread-scope batch, so a 1,000-run window never spawns 1,000 threads at once.
+const JOB_FETCH_BATCH: usize = 16;
+
+/// Syncs live telemetry over an explicit [`crate::window::ReportWindow`] (rolling or absolute UTC dates).
+/// Runs outside `[from, to)` are skipped; totals in `window_metrics` are measured over every in-window run.
+pub fn sync_github_live_telemetry_range(
+    repo_or_path: &str,
+    save_dir: Option<&Path>,
+    max_runs: usize,
+    win: &crate::window::ReportWindow,
+) -> Result<CanonicalTelemetrySnapshot, String> {
     let slug = infer_repo_slug(repo_or_path);
     if slug == "local/workspace" {
         return Err("Cannot infer GitHub `owner/repo` slug; pass `--repo owner/repo`.".to_string());
     }
     let token = discover_github_token_with_keyring(true);
     let tok_ref = token.as_deref();
-    let eff_window_days = window_days.clamp(1, 365);
-    let effective_max_runs = if token.is_some() {
+    let eff_window_days = win.days.clamp(1, 365);
+    let sharded = token.is_some() && win.to_epoch != u64::MAX;
+    let effective_max_runs = if sharded {
+        SHARD_RUN_CEILING
+    } else if token.is_some() {
         max_runs.clamp(1, 1000)
     } else {
         max_runs.clamp(1, 100)
@@ -855,12 +1060,19 @@ pub fn sync_github_live_telemetry_window(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let cutoff_window = now_epoch.saturating_sub((eff_window_days as u64) * 86400);
+    let cutoff_window = win.from_epoch;
+    let window_to = win.to_epoch;
 
     let repo_url = format!("https://api.github.com/repos/{}", slug);
+    // Absolute windows ask GitHub for their UTC dates, so busy repos reach the day inside the page cap.
+    let created_q = if window_to == u64::MAX {
+        String::new()
+    } else {
+        format!("&created={}..{}", win.from, win.to)
+    };
     let runs_url_p1 = format!(
-        "https://api.github.com/repos/{}/actions/runs?per_page={}&page=1",
-        slug, per_page
+        "https://api.github.com/repos/{}/actions/runs?per_page={}&page=1{}",
+        slug, per_page, created_q
     );
     let pulls_url = format!(
         "https://api.github.com/repos/{}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1",
@@ -934,10 +1146,36 @@ pub fn sync_github_live_telemetry_window(
     // Multi-page pagination (`page=2..=max_pages`) until we either cover `cutoff_window` or hit `effective_max_runs`!
     let mut all_run_bodies: Vec<String> = Vec::new();
     let mut hit_cutoff_or_end = false;
-    if let Some(r1) = runs_p1_resp {
+    let mut shard_note = String::new();
+    if let (true, Some(r1)) = (sharded, runs_p1_resp.as_ref()) {
+        let seed = r1.body.clone();
+        let (win_from, win_to) = (win.from_epoch, window_to - 1);
+        let col = collect_runs_sharded(
+            &mut |a, b, page| {
+                if (a, b, page) == (win_from, win_to, 1) {
+                    return Some(seed.clone());
+                }
+                let u = format!(
+                    "https://api.github.com/repos/{}/actions/runs?per_page=100&page={}&created={}..{}",
+                    slug, page, iso_utc(a), iso_utc(b)
+                );
+                let r = github_get_with_etag(&u, tok_ref);
+                record_resp(&r);
+                r.map(|x| x.body)
+            },
+            win_from,
+            win_to,
+        );
+        hit_cutoff_or_end = col.complete;
+        if !col.complete {
+            eprintln!("warning: {} window {}..{} is partial: {}", slug, win.from, win.to, col.note);
+            shard_note = col.note.clone();
+        }
+        all_run_bodies.push(format!("{{\"workflow_runs\":[{}]}}", col.runs.join(",")));
+    } else if let Some(r1) = runs_p1_resp {
         let mut oldest_seen = u64::MAX;
         let mut p1_count = 0usize;
-        for c in r1.body.split("{\"id\":") {
+        for c in split_run_objects(&r1.body).iter() {
             if c.contains("\"run_number\":") {
                 p1_count += 1;
                 if let Some(cat) = parse_str_field(c, "created_at") {
@@ -954,14 +1192,14 @@ pub fn sync_github_live_telemetry_window(
         let mut page = 2usize;
         while page <= max_pages && !hit_cutoff_or_end {
             let p_url = format!(
-                "https://api.github.com/repos/{}/actions/runs?per_page=100&page={}",
-                slug, page
+                "https://api.github.com/repos/{}/actions/runs?per_page=100&page={}{}",
+                slug, page, created_q
             );
             let p_resp = github_get_with_etag(&p_url, tok_ref);
             record_resp(&p_resp);
             if let Some(pr) = p_resp {
                 let mut cnt = 0usize;
-                for c in pr.body.split("{\"id\":") {
+                for c in split_run_objects(&pr.body).iter() {
                     if c.contains("\"run_number\":") {
                         cnt += 1;
                         if let Some(cat) = parse_str_field(c, "created_at") {
@@ -983,6 +1221,23 @@ pub fn sync_github_live_telemetry_window(
         }
     }
 
+    let pagination_complete = hit_cutoff_or_end;
+    let wf_list_resp = github_get_with_etag(
+        &format!("https://api.github.com/repos/{}/actions/workflows?per_page=100", slug),
+        tok_ref,
+    );
+    record_resp(&wf_list_resp);
+    let workflows_list_ok = wf_list_resp.is_some();
+    let (workflows_total, workflows_active) = wf_list_resp
+        .as_ref()
+        .map(|r| {
+            (
+                parse_num_field(&r.body, "total_count").unwrap_or(0.0) as usize,
+                r.body.matches("\"state\":\"active\"").count(),
+            )
+        })
+        .unwrap_or((0, 0));
+
     let visibility = repo_resp
         .as_ref()
         .map(|r| {
@@ -996,6 +1251,7 @@ pub fn sync_github_live_telemetry_window(
         })
         .unwrap_or_else(|| "unknown".to_string());
 
+    let mut truncated_by_cap = false;
     let mut runs_in_window_opt = None;
     let mut skipped_noop_opt = None;
     let mut monthly_runs = None;
@@ -1027,10 +1283,10 @@ pub fn sync_github_live_telemetry_window(
         let mut actors: Vec<String> = Vec::new();
         let mut sha_outcomes: HashMap<(String, String), (bool, bool)> = HashMap::new();
         let mut retry_success_count = 0usize;
-        let mut truncated_by_cap = false;
+        truncated_by_cap = false;
 
         'outer_runs: for body in &all_run_bodies {
-            for chunk in body.split("{\"id\":") {
+            for chunk in split_run_objects(body).iter() {
                 if !chunk.contains("\"run_number\":") {
                     continue;
                 }
@@ -1041,6 +1297,9 @@ pub fn sync_github_live_telemetry_window(
                 let created_ep_info = parse_str_field(chunk, "created_at")
                     .and_then(|cat| parse_iso8601_utc_epoch(&cat));
                 if let Some((ep, _, _)) = created_ep_info {
+                    if ep >= window_to {
+                        continue;
+                    }
                     if ep < cutoff_window {
                         hit_cutoff_or_end = true;
                         continue;
@@ -1061,7 +1320,7 @@ pub fn sync_github_live_telemetry_window(
                 }
                 total_runs_parsed += 1;
 
-                let rid: String = chunk.chars().take_while(|c| c.is_ascii_digit()).collect();
+                let rid: String = top_level_id(chunk);
                 let wf_path = parse_str_field(chunk, "path").unwrap_or_default();
                 let wf_base = wf_path
                     .rsplit('/')
@@ -1071,9 +1330,8 @@ pub fn sync_github_live_telemetry_window(
                     .to_string();
                 *wf_counts.entry(wf_base.clone()).or_insert(0) += 1;
 
-                let max_job_samples = if token.is_some() { 24 } else { 10 };
                 let wf_sample_cnt = seen_wf_samples.entry(wf_base.clone()).or_insert(0);
-                if !rid.is_empty() && stratified_run_ids.len() < max_job_samples && *wf_sample_cnt < 4 {
+                if !rid.is_empty() && stratified_run_ids.len() < effective_max_runs {
                     *wf_sample_cnt += 1;
                     stratified_run_ids.push((rid, wf_base.clone()));
                 }
@@ -1295,27 +1553,35 @@ pub fn sync_github_live_telemetry_window(
     let mut cancelled_wasted_mins_by_wf: HashMap<String, f64> = HashMap::new();
     let mut timed_out_jobs = 0usize;
     let mut queue_waits_sec: Vec<f64> = Vec::new();
+    let mut win_acc = crate::window::WindowAcc::default();
+    let mut job_fetch_failures = 0usize;
     let mut phase_seconds = [0.0_f64; 6];
+    // Same-sample audit totals: every executed (non-skipped) job of every attempt, per-job ceil minutes, cancelled included
+    let mut audit = GithubWindowAudit::default();
 
     if !stratified_run_ids.is_empty() {
-        let job_resps: Vec<(String, String, Option<EtagHttpResponse>)> = std::thread::scope(|s| {
-            let handles: Vec<_> = stratified_run_ids
-                .iter()
-                .map(|(rid, wf_base)| {
-                    let u = format!(
-                        "https://api.github.com/repos/{}/actions/runs/{}/jobs?per_page=100",
-                        slug, rid
-                    );
-                    let wfb = wf_base.clone();
-                    let r_id = rid.clone();
-                    s.spawn(move || (r_id, wfb, github_get_with_etag(&u, tok_ref)))
-                })
-                .collect();
-            handles
-                .into_iter()
-                .filter_map(|h| h.join().ok())
-                .collect()
-        });
+        // Jobs are fetched for every in-window run (not a per-workflow sample) so window totals are complete.
+        let mut job_resps: Vec<(String, String, Option<EtagHttpResponse>)> = Vec::new();
+        for batch in stratified_run_ids.chunks(JOB_FETCH_BATCH) {
+            let part: Vec<(String, String, Option<EtagHttpResponse>)> = std::thread::scope(|s| {
+                let handles: Vec<_> = batch
+                    .iter()
+                    .map(|(rid, wf_base)| {
+                        let u = github_jobs_url(&slug, rid, 1);
+                        let wfb = wf_base.clone();
+                        let r_id = rid.clone();
+                        s.spawn(move || (r_id, wfb, github_get_with_etag(&u, tok_ref)))
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .filter_map(|h| h.join().ok())
+                    .collect()
+            });
+            job_resps.extend(part);
+        }
+        job_fetch_failures = stratified_run_ids.len().saturating_sub(job_resps.len())
+            + job_resps.iter().filter(|(_, _, r)| r.is_none()).count();
 
         for (rid, wf_base, jr_opt) in job_resps {
             record_resp(&jr_opt);
@@ -1325,10 +1591,7 @@ pub fn sync_github_live_telemetry_window(
                 job_page_bodies.push(jr.body);
                 if first_cnt >= 100 && token.is_some() {
                     for jp in 2..=3 {
-                        let jp_url = format!(
-                            "https://api.github.com/repos/{}/actions/runs/{}/jobs?per_page=100&page={}",
-                            slug, rid, jp
-                        );
+                        let jp_url = github_jobs_url(&slug, &rid, jp);
                         let jp_resp = github_get_with_etag(&jp_url, tok_ref);
                         record_resp(&jp_resp);
                         if let Some(jpr) = jp_resp {
@@ -1345,10 +1608,14 @@ pub fn sync_github_live_telemetry_window(
             }
 
             for jbody in &job_page_bodies {
-                for jchunk in jbody.split("{\"id\":") {
+                audit.add_jobs_body(jbody);
+            }
+            for jbody in &job_page_bodies {
+                for jchunk in top_level_objects(jbody, "jobs") {
                     if !jchunk.contains("\"started_at\":") || !jchunk.contains("\"completed_at\":") {
                         continue;
                     }
+                    win_acc.jobs_all += 1;
                     let conclusion = parse_str_field(jchunk, "conclusion").unwrap_or_default();
                     if matches!(
                         conclusion.as_str(),
@@ -1370,43 +1637,15 @@ pub fn sync_github_live_telemetry_window(
 
                     // Fixes C4: Preserve `"self-hosted"` prefix so `["self-hosted","linux","x64"]` NEVER resolves as paid GitHub `ubuntu-latest`,
                     // and scope all keys strictly to `wf_base#...` (zero bare cross-workflow collisions!).
-                    let mut joined_lbl = String::new();
-                    if !jname.is_empty() {
-                        if let Some(l_idx) = jchunk.find("\"labels\":[") {
-                            let l_sub = &jchunk[l_idx + 10..];
-                            if let Some(end_b) = l_sub.find(']') {
-                                let raw_toks: Vec<&str> = l_sub[..end_b]
-                                    .split(',')
-                                    .map(|t| t.trim().trim_matches('"'))
-                                    .filter(|t| !t.is_empty())
-                                    .collect();
-                                let has_sh = raw_toks
-                                    .iter()
-                                    .any(|t| t.eq_ignore_ascii_case("self-hosted"));
-                                let rest_toks: Vec<&str> = raw_toks
-                                    .into_iter()
-                                    .filter(|t| !t.eq_ignore_ascii_case("self-hosted"))
-                                    .collect();
-                                joined_lbl = if has_sh {
-                                    if rest_toks.is_empty() {
-                                        "self-hosted".to_string()
-                                    } else {
-                                        format!("self-hosted-{}", rest_toks.join("-"))
-                                    }
-                                } else {
-                                    rest_toks.join("-")
-                                };
-                                if !joined_lbl.is_empty() {
-                                    job_label_map
-                                        .entry(format!("{}#{}", wf_base, jname))
-                                        .or_insert_with(|| joined_lbl.clone());
-                                    if !is_matrix_leg {
-                                        job_label_map
-                                            .entry(format!("{}#{}", wf_base, base_jname))
-                                            .or_insert_with(|| joined_lbl.clone());
-                                    }
-                                }
-                            }
+                    let joined_lbl = if jname.is_empty() { String::new() } else { job_joined_labels(jchunk) };
+                    if !joined_lbl.is_empty() {
+                        job_label_map
+                            .entry(format!("{}#{}", wf_base, jname))
+                            .or_insert_with(|| joined_lbl.clone());
+                        if !is_matrix_leg {
+                            job_label_map
+                                .entry(format!("{}#{}", wf_base, base_jname))
+                                .or_insert_with(|| joined_lbl.clone());
                         }
                     }
 
@@ -1428,6 +1667,8 @@ pub fn sync_github_live_telemetry_window(
                     let completed = parse_str_field(jchunk, "completed_at")
                         .and_then(|s| parse_iso8601_utc_epoch(&s))
                         .map(|x| x.0);
+                    let runner_key = crate::window::job_runner_key(jchunk);
+                    win_acc.add_run_job(&rid, &wf_base, &jname, &conclusion, created, started, completed, &runner_key);
                     if let (Some(c), Some(st)) = (created, started) {
                         if st >= c && (st - c) < 7200 {
                             queue_waits_sec.push((st - c) as f64);
@@ -1630,7 +1871,7 @@ pub fn sync_github_live_telemetry_window(
             if let Some(ar) = a_resp {
                 got_any_art_resp = true;
                 let mut page_cnt = 0usize;
-                for achunk in ar.body.split("{\"id\":") {
+                for achunk in top_level_objects(&ar.body, "artifacts") {
                     if !achunk.contains("\"size_in_bytes\":") {
                         continue;
                     }
@@ -1652,6 +1893,51 @@ pub fn sync_github_live_telemetry_window(
         if got_any_art_resp {
             artifact_gb = Some(((sum_bytes / 1_073_741_824.0) * 100.0).round() / 100.0);
         }
+    }
+
+    let mut window = win.clone();
+    let mut partial_reasons: Vec<String> = Vec::new();
+    if !shard_note.is_empty() {
+        partial_reasons.push(shard_note.clone());
+    } else if !pagination_complete {
+        partial_reasons.push("API page cap reached before window start".to_string());
+    }
+    if truncated_by_cap {
+        partial_reasons.push(format!("run cap of {} reached", effective_max_runs));
+    }
+    if job_fetch_failures > 0 {
+        partial_reasons.push(format!("{} job fetch(es) failed", job_fetch_failures));
+    }
+    if !workflows_list_ok {
+        partial_reasons.push("workflow list unavailable".to_string());
+    }
+    if !partial_reasons.is_empty() {
+        window.mode = "partial".to_string();
+        window.partial_reason = partial_reasons.join("; ");
+    }
+    let mut window_metrics = win_acc.into_metrics(
+        &slug,
+        window,
+        runs_in_window_opt.unwrap_or(0),
+        workflows_total,
+        workflows_active,
+    );
+    // Runs whose job list came back. A partial window's measured minutes cover only these runs.
+    window_metrics.runs_measured = Some(stratified_run_ids.len().saturating_sub(job_fetch_failures));
+
+    if let Some(dir) = save_dir {
+        let ids: Vec<&str> = stratified_run_ids.iter().map(|(r, _)| r.as_str()).collect();
+        let audit = format!(
+            "{{\"repo\":\"{}\",\"window_days\":{},\"sampled_run_ids\":[{}],\"jobs\":{},\"billed_mins\":{:.0},\"usd\":{:.4}}}\n",
+            slug,
+            eff_window_days,
+            ids.join(","),
+            audit.jobs,
+            audit.mins,
+            audit.usd
+        );
+        let _ = fs::create_dir_all(dir.join(".minici"));
+        let _ = fs::write(dir.join(".minici").join("github_window_audit.json"), audit);
     }
 
     let snap = CanonicalTelemetrySnapshot {
@@ -1688,6 +1974,7 @@ pub fn sync_github_live_telemetry_window(
         observed_cache_active_gb: cache_gb,
         observed_artifact_storage_gb: artifact_gb,
         observed_ghcr_storage_gb: None,
+        window_metrics: Some(window_metrics),
         invoice_gross_usd: None,
         invoice_discount_usd: None,
         invoice_net_billed_usd: None,
@@ -1715,93 +2002,746 @@ pub fn sync_github_live_telemetry_window(
 // Native GitLab CI & Bitbucket Pipelines Telemetry -> Canonical `FOCUS v1.1` CSV Bridges
 // =====================================================================================
 
-pub fn pull_gitlab_telemetry_csv(project_id_or_slug: &str, out_csv: &Path) -> Result<usize, String> {
-    let encoded = project_id_or_slug.replace('/', "%2F");
-    let url = format!(
-        "https://gitlab.com/api/v4/projects/{}/jobs?per_page=100",
-        encoded
-    );
-    let tok = crate::permissions::discover_provider_token_with_consent(
-        "gitlab",
-        true,
-        "read-only GitLab CI telemetry",
-    );
-    let auth = tok.map(|t| format!("PRIVATE-TOKEN: {}", t));
-    let resp = http_get_with_etag(&url, auth.as_deref(), "application/json")
-        .ok_or_else(|| format!("Failed to reach GitLab Jobs API for {}", project_id_or_slug))?;
-
-    let now_epoch = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let cutoff_30d = now_epoch.saturating_sub(30 * 86400);
-    let mut oldest_ep = u64::MAX;
-    let mut raw_chunks = 0usize;
-    let mut job_items: Vec<(String, String, f64, f64)> = Vec::new();
-    for chunk in resp.body.split("{\"id\":") {
-        if !chunk.contains("\"duration\":") {
+/// Split a JSON array body into its top-level `{...}` objects (string/escape aware), so nested
+/// objects such as `"runner":{"id":..}` or `"pipeline":{"id":..}` are never mistaken for jobs.
+fn split_top_level_json_objects(body: &str) -> Vec<&str> {
+    let b = body.as_bytes();
+    let (mut out, mut depth, mut start, mut in_str, mut esc) = (Vec::new(), 0i32, 0usize, false, false);
+    for (i, &c) in b.iter().enumerate() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == b'\\' {
+                esc = true;
+            } else if c == b'"' {
+                in_str = false;
+            }
             continue;
         }
-        raw_chunks += 1;
-        let created = parse_str_field(chunk, "created_at").unwrap_or_else(|| "2026-11-01".to_string());
-        if let Some((ep, _, _)) = parse_iso8601_utc_epoch(&created) {
-            oldest_ep = oldest_ep.min(ep);
-            if ep < cutoff_30d {
-                continue;
+        match c {
+            b'"' => in_str = true,
+            b'{' => {
+                if depth == 0 {
+                    start = i;
+                }
+                depth += 1;
             }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push(&body[start..=i]);
+                }
+            }
+            _ => {}
         }
-        let dur_sec = parse_num_field(chunk, "duration").unwrap_or(0.0);
+    }
+    out
+}
+
+/// GitLab pull limits. Production values come from `pull_gitlab_telemetry_csv`; tests shrink them.
+#[derive(Clone, Copy)]
+struct GlLimits {
+    /// Keyset `/jobs` pages walked before switching to the per-pipeline walk (`MINICI_GITLAB_MAX_PAGES`).
+    jobs_pages: usize,
+    /// `per_page` for every list endpoint.
+    page_size: usize,
+    /// Offset pages per list query (pipelines in a time range, jobs per pipeline) before splitting or giving up.
+    list_pages: usize,
+}
+
+/// What one GitLab pull billed, how it fetched the jobs, and what it could not cover.
+pub struct GitlabPull {
+    pub project: String,
+    pub window_days: u32,
+    pub end_day: String,
+    pub rows: usize,
+    pub list_usd: f64,
+    pub effective_usd: f64,
+    pub auth: &'static str,
+    pub method: String,
+    pub public_oss: bool,
+    pub public_cost_factor: f64,
+    pub partial_reasons: Vec<String>,
+    pub public_fallback: bool,
+    pub csv: PathBuf,
+}
+
+impl GitlabPull {
+    pub fn to_json(&self) -> String {
+        let reasons: Vec<String> = self.partial_reasons.iter().map(|r| format!("\"{}\"", json_escape(r))).collect();
+        format!(
+            "{{\"provider\":\"gitlab-ci\",\"project\":\"{}\",\"window_days\":{},\"end_day\":\"{}\",\"auth\":\"{}\",\"public_fallback\":{},\"method\":\"{}\",\"jobs\":{},\"list_usd\":{:.4},\"effective_usd\":{:.4},\"public_project\":{{\"declared\":{},\"cost_factor\":{},\"applied\":{},\"source\":\"https://docs.gitlab.com/ci/pipelines/compute_minutes/\"}},\"partial\":{},\"partial_reasons\":[{}],\"csv\":\"{}\"}}",
+            json_escape(&self.project),
+            self.window_days,
+            self.end_day,
+            self.auth,
+            self.public_fallback,
+            self.method,
+            self.rows,
+            self.list_usd,
+            self.effective_usd,
+            self.public_oss,
+            self.public_cost_factor,
+            self.public_oss,
+            !self.partial_reasons.is_empty(),
+            reasons.join(","),
+            json_escape(&self.csv.display().to_string()),
+        )
+    }
+}
+
+#[derive(Default)]
+struct GlCollected {
+    rows: Vec<String>,
+    method: String,
+    partial_reasons: Vec<String>,
+}
+
+/// Convert one job list page into billed CSV rows for jobs created in `[start_ep, end_ep)`.
+/// `billed_factor` scales list price into the billed column (1.0 unless a public-project factor is declared).
+/// Returns the rows and the oldest `created_at` epoch seen on the page (for the pagination stop test).
+fn gitlab_jobs_page_to_rows(body: &str, project: &str, start_ep: u64, end_ep: u64, billed_factor: f64) -> (Vec<String>, u64) {
+    let mut rows = Vec::new();
+    let mut oldest_ep = u64::MAX;
+    for obj in split_top_level_json_objects(body) {
+        let created = parse_str_field(obj, "created_at").unwrap_or_default();
+        let Some((ep, _, _)) = parse_iso8601_utc_epoch(&created) else { continue };
+        oldest_ep = oldest_ep.min(ep);
+        if ep < start_ep || ep >= end_ep {
+            continue;
+        }
+        let status = parse_str_field(obj, "status").unwrap_or_default();
+        if !matches!(status.as_str(), "success" | "failed" | "canceled") {
+            continue;
+        }
+        if parse_str_field(obj, "finished_at").is_none() {
+            continue;
+        }
+        let dur_sec = parse_num_field(obj, "duration").unwrap_or(0.0);
         if dur_sec <= 0.0 {
             continue;
         }
-        let date_part = created.get(0..10).unwrap_or("2026-11-01").to_string();
-        let tag_label = if let Some(t_idx) = chunk.find("\"tag_list\":[") {
-            let sub = &chunk[t_idx + 12..];
-            sub.find(']')
-                .map(|e| {
-                    sub[..e]
-                        .split(',')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .trim_matches('"')
-                })
-                .filter(|s| !s.is_empty())
-                .unwrap_or("saas-linux-small-amd64")
-        } else {
-            "saas-linux-small-amd64"
-        };
-        let mins = dur_sec / 60.0;
-        let sku = resolve_runner_sku(tag_label);
-        let usd = mins * sku.rate_per_min_usd;
-        job_items.push((date_part, sku.sku_label.to_string(), mins, usd));
-    }
-    // Fixes B6: Extrapolate 100-job truncated sample to 30-day run-rate when `oldest_ep > cutoff_30d`
-    let scale_30d = if raw_chunks >= 100 && oldest_ep != u64::MAX && oldest_ep > cutoff_30d {
-        let span_days = (((now_epoch.saturating_sub(oldest_ep)) as f64) / 86400.0)
-            .max(1.0 / 1440.0)
-            .min(30.0);
-        30.0 / span_days
-    } else {
-        1.0
-    };
-    let mut rows = vec![
-        "ChargePeriodStart,ServiceName,ResourceName,SkuId,ConsumedQuantity,ConsumedUnit,ListCost,BilledCost".to_string(),
-    ];
-    let count = job_items.len();
-    for (date_part, sku_lbl, mins, usd) in job_items {
-        let m_scaled = mins * scale_30d;
-        let u_scaled = usd * scale_30d;
+        let runner_desc = obj
+            .find("\"runner\":")
+            .filter(|&i| obj[i + 9..].trim_start().starts_with('{'))
+            .and_then(|i| parse_str_field(&obj[i..], "description"))
+            .unwrap_or_default();
+        let (sku, rate) = crate::catalog::gitlab_saas_list_rate(&runner_desc).unwrap_or(("self-managed", 0.0));
+        let mins = (dur_sec / 60.0).ceil();
+        let list = mins * rate;
         rows.push(format!(
             "{},GitLab CI,{},{},{:.4},minutes,{:.4},{:.4}",
-            date_part, project_id_or_slug, sku_lbl, m_scaled, u_scaled, u_scaled
+            &created[0..10], project, sku, mins, list, list * billed_factor
         ));
     }
+    (rows, oldest_ep)
+}
+
+/// Unix epoch seconds -> `YYYY-MM-DDTHH:MM:SSZ` (civil-from-days, proleptic Gregorian).
+fn iso_utc(ep: u64) -> String {
+    let z = (ep / 86400) as i64 + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let secs = ep % 86400;
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", year, month, day, secs / 3600, secs % 3600 / 60, secs % 60)
+}
+
+/// One GET against the GitLab API. Retries 429/5xx/timeouts with back-off; any other status is final.
+/// Returns (JSON array body, `rel="next"` URL from the response headers when present).
+fn gitlab_http_get(project: &str, url: &str, tok: Option<&str>, hdr_file: &Path) -> Result<(String, Option<String>), String> {
+    let mut last = String::new();
+    for attempt in 1..=6u64 {
+        let auth = tok.map(|t| Auth::named(Provider::GitLab, "PRIVATE-TOKEN", t));
+        let hdr = hdr_file.to_string_lossy();
+        let out = curl_auth::request(
+            url,
+            &["-gs", "-m", "90", "-w", "\n%{http_code}", "-D", &*hdr],
+            auth.as_ref(),
+            None,
+        )
+        .map_err(|_| format!("Failed to reach GitLab API for {}", project))?;
+        // Transport failure (no route, refused, DNS): retrying only adds minutes of sleep.
+        if !out.status.success() {
+            return Err(format!("Failed to reach GitLab API for {}", project));
+        }
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let (body, code) = text.rsplit_once('\n').unwrap_or(("", ""));
+        if code == "200" && body.trim_start().starts_with('[') {
+            let hdr = fs::read_to_string(hdr_file).unwrap_or_default();
+            let next = hdr.lines().find_map(|l| {
+                let lower = l.to_lowercase();
+                if !lower.starts_with("link:") || !lower.contains("rel=\"next\"") {
+                    return None;
+                }
+                let s = l.find('<')?;
+                let e = l[s..].find('>')? + s;
+                Some(l[s + 1..e].to_string())
+            });
+            return Ok((body.to_string(), next));
+        }
+        last = format!("HTTP {} {}", code, body.chars().take(120).collect::<String>());
+        if code != "429" && code != "000" && !code.starts_with('5') {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(attempt * 15));
+    }
+    Err(format!("GitLab API for {} failed: {}", project, last.trim()))
+}
+
+/// Pipelines updated in `[lo, hi)`. Returns (pipeline ids, truncated) where truncated means the offset cap was hit.
+fn gitlab_list_pipelines(
+    fetch: &mut dyn FnMut(&str) -> Result<(String, Option<String>), String>,
+    enc: &str,
+    lo: u64,
+    hi: u64,
+    lim: GlLimits,
+) -> Result<(Vec<u64>, bool), String> {
+    let mut ids = Vec::new();
+    for page in 1..=lim.list_pages {
+        let url = format!(
+            "https://gitlab.com/api/v4/projects/{}/pipelines?per_page={}&page={}&updated_after={}&updated_before={}",
+            enc,
+            lim.page_size,
+            page,
+            iso_utc(lo),
+            iso_utc(hi)
+        );
+        let (body, _) = fetch(&url)?;
+        let objs = split_top_level_json_objects(&body);
+        ids.extend(objs.iter().filter_map(|o| parse_num_field(o, "id")).map(|v| v as u64));
+        if objs.len() < lim.page_size {
+            return Ok((ids, false));
+        }
+    }
+    Ok((ids, true))
+}
+
+/// Billed rows for one pipeline's jobs created in `[start_ep, end_ep)`, across all of its job pages.
+fn gitlab_pipeline_jobs(
+    fetch: &mut dyn FnMut(&str) -> Result<(String, Option<String>), String>,
+    project: &str,
+    enc: &str,
+    pipeline_id: u64,
+    start_ep: u64,
+    end_ep: u64,
+    billed_factor: f64,
+    lim: GlLimits,
+) -> Result<Vec<String>, String> {
+    let mut rows = Vec::new();
+    for page in 1..=lim.list_pages {
+        let url = format!(
+            "https://gitlab.com/api/v4/projects/{}/pipelines/{}/jobs?per_page={}&page={}",
+            enc, pipeline_id, lim.page_size, page
+        );
+        let (body, _) = fetch(&url)?;
+        let n = split_top_level_json_objects(&body).len();
+        rows.extend(gitlab_jobs_page_to_rows(&body, project, start_ep, end_ep, billed_factor).0);
+        if n < lim.page_size {
+            return Ok(rows);
+        }
+    }
+    Err(format!("pipeline {} has more than {} job pages", pipeline_id, lim.list_pages))
+}
+
+/// Per-pipeline walk for jobs created in `[start_ep, end_ep)`. A job's pipeline is updated no earlier than the job
+/// is created, so listing pipelines updated in `[start_ep, hi)` finds every such job. Pipeline listings that hit the
+/// offset cap are split in half by `updated_at` until they fit; a single hour that still overflows is marked partial.
+fn gitlab_walk_pipelines(
+    fetch: &mut dyn FnMut(&str) -> Result<(String, Option<String>), String>,
+    project: &str,
+    enc: &str,
+    start_ep: u64,
+    end_ep: u64,
+    hi: u64,
+    billed_factor: f64,
+    lim: GlLimits,
+    got: &mut GlCollected,
+) {
+    let mut seen = HashSet::new();
+    let mut ranges = vec![(start_ep, hi)];
+    while let Some((lo, hi)) = ranges.pop() {
+        let (ids, truncated) = match gitlab_list_pipelines(fetch, enc, lo, hi, lim) {
+            Ok(v) => v,
+            Err(e) => {
+                got.partial_reasons.push(format!("pipelines updated {}..{} unavailable: {}", iso_utc(lo), iso_utc(hi), e));
+                continue;
+            }
+        };
+        if truncated {
+            if hi - lo > 3600 {
+                let mid = lo + (hi - lo) / 2;
+                ranges.push((lo, mid));
+                ranges.push((mid, hi));
+            } else {
+                got.partial_reasons.push(format!(
+                    "more than {} pipelines updated {}..{}; jobs in that hour are missing",
+                    lim.page_size * lim.list_pages,
+                    iso_utc(lo),
+                    iso_utc(hi)
+                ));
+            }
+            continue;
+        }
+        for id in ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            match gitlab_pipeline_jobs(fetch, project, enc, id, start_ep, end_ep, billed_factor, lim) {
+                Ok(rows) => got.rows.extend(rows),
+                Err(e) => got.partial_reasons.push(format!("pipeline {} jobs unavailable: {}", id, e)),
+            }
+        }
+    }
+}
+
+/// Fill `[start_ep, end_ep)`. With a token, walk project-wide `/jobs` newest-first; if that hits the page cap,
+/// the rest comes from the per-pipeline walk. Without a token (`/jobs` answers 401 anonymously), use the walk only.
+fn gitlab_collect(
+    fetch: &mut dyn FnMut(&str) -> Result<(String, Option<String>), String>,
+    project: &str,
+    have_token: bool,
+    start_ep: u64,
+    end_ep: u64,
+    billed_factor: f64,
+    lim: GlLimits,
+    now_ep: u64,
+) -> Result<GlCollected, String> {
+    let enc = project.replace('/', "%2F");
+    let mut got = GlCollected::default();
+    // Jobs created at or after `covered_from` are already in `got.rows`; `[start_ep, covered_from)` is still owed.
+    let mut covered_from = end_ep;
+    let mut methods: Vec<&str> = Vec::new();
+    if have_token {
+        methods.push("project_jobs");
+        let mut url = format!(
+            "https://gitlab.com/api/v4/projects/{}/jobs?per_page={}&pagination=keyset&order_by=id&sort=desc",
+            enc, lim.page_size
+        );
+        let mut pages = 0usize;
+        loop {
+            let (body, next) = fetch(&url)?;
+            pages += 1;
+            let (rows, oldest) = gitlab_jobs_page_to_rows(&body, project, start_ep, end_ep, billed_factor);
+            got.rows.extend(rows);
+            if oldest != u64::MAX && oldest < start_ep {
+                covered_from = start_ep;
+                break;
+            }
+            let Some(next) = next else {
+                covered_from = start_ep;
+                break;
+            };
+            if pages >= lim.jobs_pages {
+                if oldest != u64::MAX {
+                    covered_from = oldest;
+                }
+                break;
+            }
+            url = next;
+        }
+    }
+    if covered_from > start_ep {
+        methods.push("per_pipeline");
+        let hi = now_ep.max(end_ep) + 86400;
+        gitlab_walk_pipelines(fetch, project, &enc, start_ep, covered_from, hi, billed_factor, lim, &mut got);
+    }
+    got.method = methods.join("+");
+    Ok(got)
+}
+
+/// Pull GitLab CI jobs for the last `window_days` UTC calendar days (ending on `end_day`, default today) and write
+/// them as a billing-style CSV. Each finished job with duration > 0 is billed `ceil(duration/60)` minutes at the
+/// catalog's list rate. `public_oss` declares an open-source-program public project: billed = list x the
+/// `gitlab.public_project_cost_factor` assumption (documented 0.5). The list column is always list price.
+pub fn pull_gitlab_telemetry_csv(
+    project_id_or_slug: &str,
+    window_days: u32,
+    end_day: Option<&str>,
+    public_oss: bool,
+    out_csv: &Path,
+) -> Result<GitlabPull, String> {
+    let lim = GlLimits {
+        jobs_pages: std::env::var("MINICI_GITLAB_MAX_PAGES").ok().and_then(|v| v.parse().ok()).unwrap_or(120),
+        page_size: 100,
+        list_pages: 100,
+    };
+    let tok = crate::permissions::discover_provider_token_with_consent("gitlab", true, "read-only GitLab CI telemetry");
+    let now_epoch = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    // Window = `window_days` UTC calendar days ending on `end_day` (YYYY-MM-DD, default today), inclusive.
+    let end_day_idx = end_day
+        .and_then(|d| parse_iso8601_utc_epoch(&format!("{}T00:00:00Z", d)))
+        .map(|(ep, _, _)| ep / 86400)
+        .unwrap_or(now_epoch / 86400);
+    let start_ep = end_day_idx.saturating_sub(window_days.max(1) as u64 - 1) * 86400;
+    let end_ep = (end_day_idx + 1) * 86400;
+    let public_cost_factor = crate::assumptions::get("gitlab.public_project_cost_factor");
+    let billed_factor = if public_oss { public_cost_factor } else { 1.0 };
+    let hdr_file = std::env::temp_dir().join(format!("minici_gl_hdr_{}", std::process::id()));
+    let mut fetch = |url: &str| gitlab_http_get(project_id_or_slug, url, tok.as_deref(), &hdr_file);
+    let collected = gitlab_collect(&mut fetch, project_id_or_slug, tok.is_some(), start_ep, end_ep, billed_factor, lim, now_epoch);
+    let _ = fs::remove_file(&hdr_file);
+    let got = collected?;
+
+    let (mut list_usd, mut effective_usd) = (0.0, 0.0);
+    for r in &got.rows {
+        let c: Vec<&str> = r.split(',').collect();
+        list_usd += c[6].parse::<f64>().unwrap_or(0.0);
+        effective_usd += c[7].parse::<f64>().unwrap_or(0.0);
+    }
+    let mut csv_lines = vec![
+        "ChargePeriodStart,ServiceName,ResourceName,SkuId,ConsumedQuantity,ConsumedUnit,ListCost,BilledCost".to_string(),
+    ];
+    csv_lines.extend(got.rows.iter().cloned());
     if let Some(p) = out_csv.parent() {
         let _ = fs::create_dir_all(p);
     }
-    fs::write(out_csv, rows.join("\n") + "\n").map_err(|e| e.to_string())?;
-    Ok(count)
+    fs::write(out_csv, csv_lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+    let pull = GitlabPull {
+        project: project_id_or_slug.to_string(),
+        window_days,
+        end_day: iso_utc(end_day_idx * 86400)[..10].to_string(),
+        rows: got.rows.len(),
+        list_usd,
+        effective_usd,
+        auth: if tok.is_some() { "token" } else { "anonymous" },
+        method: got.method,
+        public_oss,
+        public_cost_factor,
+        partial_reasons: got.partial_reasons,
+        public_fallback: !tok.is_some() && public_oss,
+        csv: out_csv.to_path_buf(),
+    };
+    fs::write(out_csv.with_extension("summary.json"), pull.to_json()).map_err(|e| e.to_string())?;
+    Ok(pull)
+}
+
+/// CircleCI Insights `reporting-window` for a day count. Insights only offers 24h/7d/30d/60d/90d buckets;
+/// 1 day used to fall through to the 30-day default (30x over-count), so map by the smallest bucket that covers it.
+fn circleci_reporting_window(reporting_window: &str) -> &'static str {
+    match reporting_window.trim() {
+        "last-24-hours" | "24h" => return "last-24-hours",
+        "last-7-days" => return "last-7-days",
+        "last-30-days" => return "last-30-days",
+        "last-60-days" => return "last-60-days",
+        "last-90-days" => return "last-90-days",
+        _ => {}
+    }
+    match reporting_window.trim().parse::<u32>() {
+        Ok(d) if d <= 1 => "last-24-hours",
+        Ok(d) if d <= 7 => "last-7-days",
+        Ok(d) if d <= 30 => "last-30-days",
+        Ok(d) if d <= 60 => "last-60-days",
+        Ok(_) => "last-90-days",
+        Err(_) => "last-30-days",
+    }
+}
+
+fn circleci_url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+/// Workflow items of an Insights `/workflows` page: (name, total_runs, total_credits_used).
+fn circleci_parse_workflows(body: &str) -> Vec<(String, f64, f64)> {
+    let mut v = Vec::new();
+    for chunk in body.split("{\"name\":") {
+        if !chunk.contains("\"total_credits_used\":") {
+            continue;
+        }
+        let name = chunk
+            .trim_start()
+            .strip_prefix('"')
+            .and_then(|s| s.find('"').map(|e| s[..e].to_string()))
+            .unwrap_or_else(|| "ci".to_string());
+        let runs = parse_num_field(chunk, "total_runs").unwrap_or(0.0);
+        let credits = parse_num_field(chunk, "total_credits_used").unwrap_or(0.0);
+        v.push((name, runs, credits));
+    }
+    v
+}
+
+/// Insights reports `total_credits_used: 0` for some workflows that did run (e.g. macOS jobs on cypress-io/cypress);
+/// dropping them on credits alone lost their minutes (2-3% of the repo total).
+fn circleci_keep_workflow(runs: f64, credits: f64) -> bool {
+    credits > 0.0 || runs > 0.0
+}
+
+/// Total job-seconds of an Insights `/workflows/<wf>/jobs` page: sum of total_runs x mean duration.
+fn circleci_parse_job_seconds(body: &str) -> f64 {
+    let mut secs = 0.0;
+    for chunk in body.split("{\"name\":") {
+        if !chunk.contains("\"total_runs\":") {
+            continue;
+        }
+        let runs = parse_num_field(chunk, "total_runs").unwrap_or(0.0);
+        let mean = parse_num_field(chunk, "mean").unwrap_or(0.0);
+        secs += runs * mean;
+    }
+    secs
+}
+
+/// Top-level objects of a v2 list payload's `"items":[...]` array (string- and nesting-aware).
+fn circleci_items(body: &str) -> Vec<&str> {
+    let Some(i) = body.find("\"items\":") else { return Vec::new() };
+    let b = body.as_bytes();
+    let mut p = i + 8;
+    while p < b.len() && b[p] != b'[' {
+        p += 1;
+    }
+    let (mut out, mut depth, mut start, mut in_str, mut esc) = (Vec::new(), 0i32, 0usize, false, false);
+    for (k, &c) in b.iter().enumerate().skip(p + 1) {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == b'\\' {
+                esc = true;
+            } else if c == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            b'"' => in_str = true,
+            b'{' => {
+                if depth == 0 {
+                    start = k;
+                }
+                depth += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push(&body[start..=k]);
+                }
+            }
+            b']' if depth == 0 => break,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// (year, month, day) of a unix day number (UTC, proleptic Gregorian).
+fn circleci_civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+fn circleci_days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+/// Insights' `last-N-days` window start: UTC midnight N calendar days before today, as `YYYY-MM-DDT00:00:00`.
+fn circleci_window_start(now_unix: i64, days: i64) -> String {
+    let (y, m, d) = circleci_civil_from_days(now_unix.div_euclid(86400) - days);
+    format!("{:04}-{:02}-{:02}T00:00:00", y, m, d)
+}
+
+fn circleci_window_days(win: &str) -> i64 {
+    match win {
+        "last-24-hours" => 1,
+        "last-7-days" => 7,
+        "last-30-days" => 30,
+        "last-60-days" => 60,
+        _ => 90,
+    }
+}
+
+/// Unix seconds of an RFC3339 UTC timestamp (`2026-01-02T03:04:05.678Z`).
+fn circleci_ts(s: &str) -> Option<i64> {
+    let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
+    Some(
+        circleci_days_from_civil(n(0, 4)?, n(5, 7)?, n(8, 10)?) * 86400 + n(11, 13)? * 3600 + n(14, 16)? * 60 + n(17, 19)?,
+    )
+}
+
+/// Per-job billed minutes: CircleCI rounds each job up to a whole minute.
+fn circleci_billed_minutes(started: &str, stopped: &str) -> Option<i64> {
+    let secs = (circleci_ts(stopped)? - circleci_ts(started)?).max(0);
+    Some((secs + 59) / 60)
+}
+
+/// Self-hosted runner classes (`namespace/class`, executor type `runner`) are not billed per minute
+/// (docs/pricing-sources/circleci-pricing.txt:1084).
+fn circleci_is_self_hosted(resource_class: &str, executor_type: &str) -> bool {
+    executor_type == "runner" || resource_class.contains('/')
+}
+
+/// Credits per minute, only where docs/pricing-sources/circleci-pricing.txt states one:
+/// line 1056 "10 credits per min (using Linux Medium)". Every other class returns None (rate missing).
+fn circleci_documented_credits_per_min(resource_class: &str, executor_type: &str) -> Option<f64> {
+    let base = resource_class.split("-gen").next().unwrap_or("");
+    (base == "medium" && matches!(executor_type, "docker" | "")).then_some(10.0)
+}
+
+/// Fully-walked billed totals per workflow: (workflow, billed_minutes, credits_at_documented_rates).
+struct CircleciWalk {
+    rows: Vec<(String, i64, f64)>,
+    excluded_runner_min: i64,
+    unpriced: Vec<String>,
+    pipelines: usize,
+}
+
+fn circleci_get_items(url: &str, auth: Option<&Auth>) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut tok: Option<String> = None;
+    for _ in 0..200 {
+        let u = match &tok {
+            Some(t) => format!("{}{}page-token={}", url, if url.contains('?') { '&' } else { '?' }, circleci_url_encode(t)),
+            None => url.to_string(),
+        };
+        let r = http_get_with_etag(&u, auth, "application/json").ok_or_else(|| "CircleCI v2 request failed".to_string())?;
+        if !r.body.contains("\"items\":") {
+            return Err("CircleCI v2 returned a non-list payload (auth/rate limit?)".into());
+        }
+        out.extend(circleci_items(&r.body).into_iter().map(String::from));
+        tok = parse_str_field(&r.body, "next_page_token").filter(|t| !t.is_empty());
+        if tok.is_none() {
+            return Ok(out);
+        }
+    }
+    Err("CircleCI v2 pagination did not terminate".into())
+}
+
+/// Authenticated v2 walk: pipelines (UTC-calendar window like Insights) -> workflows -> jobs, ceil(seconds/60) per job.
+/// Any failed request aborts so the caller falls back to Insights rather than reporting a partial walk as exact.
+fn circleci_walk(slug: &str, win: &str, auth: &Auth) -> Result<CircleciWalk, String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let from = circleci_window_start(now, circleci_window_days(win));
+    let api = "https://circleci.com/api/v2";
+
+    // 1) pipelines newest-first until one is older than the window
+    let mut pipes: Vec<String> = Vec::new();
+    let mut tok: Option<String> = None;
+    'pg: for _ in 0..2000 {
+        let url = match &tok {
+            Some(t) => format!("{}/project/{}/pipeline?page-token={}", api, slug, circleci_url_encode(t)),
+            None => format!("{}/project/{}/pipeline", api, slug),
+        };
+        let r = http_get_with_etag(&url, Some(auth), "application/json").ok_or("pipeline list request failed")?;
+        if !r.body.contains("\"items\":") {
+            return Err("pipeline list returned a non-list payload".into());
+        }
+        let items = circleci_items(&r.body);
+        for it in &items {
+            let created = parse_str_field(it, "created_at").unwrap_or_default();
+            if created.get(..19).map_or(true, |c| c < from.as_str()) {
+                break 'pg;
+            }
+            pipes.push(parse_str_field(it, "id").ok_or("pipeline without id")?);
+        }
+        tok = parse_str_field(&r.body, "next_page_token").filter(|t| !t.is_empty());
+        if items.is_empty() || tok.is_none() {
+            break;
+        }
+    }
+
+    // 2) workflows + jobs, 8 workers; resource class fetched once per (workflow, job name)
+    type Key = (String, String);
+    let classes: Mutex<HashMap<Key, (String, String)>> = Mutex::new(HashMap::new());
+    let per_wf: Mutex<HashMap<String, (i64, f64)>> = Mutex::new(HashMap::new());
+    let runner_min = Mutex::new(0i64);
+    let unpriced: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let failed: Mutex<Option<String>> = Mutex::new(None);
+    let chunk = ((pipes.len() + 7) / 8).max(1);
+    std::thread::scope(|s| {
+        for part in pipes.chunks(chunk) {
+            let (classes, per_wf, runner_min, unpriced, failed) = (&classes, &per_wf, &runner_min, &unpriced, &failed);
+            s.spawn(move || {
+                let res: Result<(), String> = (|| {
+                    for pid in part {
+                        for wf in circleci_get_items(&format!("{}/pipeline/{}/workflow", api, pid), Some(auth))? {
+                            let wid = parse_str_field(&wf, "id").unwrap_or_default();
+                            let wname = parse_str_field(&wf, "name").unwrap_or_else(|| "ci".into());
+                            for job in circleci_get_items(&format!("{}/workflow/{}/job", api, wid), Some(auth))? {
+                                if parse_str_field(&job, "type").as_deref() == Some("approval") {
+                                    continue;
+                                }
+                                let (Some(a), Some(b)) = (parse_str_field(&job, "started_at"), parse_str_field(&job, "stopped_at")) else {
+                                    continue;
+                                };
+                                let Some(min) = circleci_billed_minutes(&a, &b) else { continue };
+                                let jname = parse_str_field(&job, "name").unwrap_or_default();
+                                let key = (wname.clone(), jname);
+                                let known = classes.lock().unwrap().get(&key).cloned();
+                                let (rc, et) = match known {
+                                    Some(v) => v,
+                                    None => {
+                                        let jn = parse_num_field(&job, "job_number").ok_or("job without job_number")? as i64;
+                                        // A job whose detail is unavailable is still billed by its seconds; its class is reported as unknown.
+                                        let v = match http_get_with_etag(&format!("{}/project/{}/job/{}", api, slug, jn), Some(auth), "application/json") {
+                                            Some(r) => {
+                                                let ex = r.body.find("\"executor\":").map(|i| &r.body[i..]).unwrap_or("");
+                                                let v = (
+                                                    parse_str_field(ex, "resource_class").unwrap_or_default(),
+                                                    parse_str_field(ex, "type").unwrap_or_default(),
+                                                );
+                                                classes.lock().unwrap().insert(key, v.clone());
+                                                v
+                                            }
+                                            None => ("unknown".to_string(), "unknown".to_string()),
+                                        };
+                                        v
+                                    }
+                                };
+                                if circleci_is_self_hosted(&rc, &et) {
+                                    *runner_min.lock().unwrap() += min;
+                                    continue;
+                                }
+                                let rate = circleci_documented_credits_per_min(&rc, &et);
+                                if rate.is_none() {
+                                    unpriced.lock().unwrap().push(format!("{}:{}", et, rc));
+                                }
+                                let mut m = per_wf.lock().unwrap();
+                                let e = m.entry(wname.clone()).or_insert((0, 0.0));
+                                e.0 += min;
+                                e.1 += rate.unwrap_or(0.0) * min as f64;
+                            }
+                        }
+                    }
+                    Ok(())
+                })();
+                if let Err(e) = res {
+                    *failed.lock().unwrap() = Some(e);
+                }
+            });
+        }
+    });
+    if let Some(e) = failed.into_inner().unwrap() {
+        return Err(e);
+    }
+    let mut rows: Vec<(String, i64, f64)> = per_wf.into_inner().unwrap().into_iter().map(|(k, v)| (k, v.0, v.1)).collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut unpriced = unpriced.into_inner().unwrap();
+    unpriced.sort();
+    unpriced.dedup();
+    Ok(CircleciWalk { rows, excluded_runner_min: runner_min.into_inner().unwrap(), unpriced, pipelines: pipes.len() })
 }
 
 pub fn pull_circleci_telemetry_csv(
@@ -1814,47 +2754,100 @@ pub fn pull_circleci_telemetry_csv(
     } else {
         project_slug.trim_matches('/').to_string()
     };
-    let win = match reporting_window {
-        "7" | "last-7-days" => "last-7-days",
-        "60" | "last-60-days" => "last-60-days",
-        "90" | "last-90-days" => "last-90-days",
-        _ => "last-30-days",
-    };
-    let url = format!(
-        "https://circleci.com/api/v2/insights/{}/workflows?reporting-window={}",
-        clean_slug, win
-    );
+    let win = circleci_reporting_window(reporting_window);
     let tok = crate::permissions::discover_provider_token_with_consent(
         "circleci",
         true,
         "read-only CircleCI Insights telemetry",
     );
-    let auth = tok.map(|t| format!("Circle-Token: {}", t));
-    let resp = http_get_with_etag(&url, auth.as_deref(), "application/json")
-        .ok_or_else(|| format!("Failed to reach CircleCI v2 Insights API for {}", clean_slug))?;
+    let auth = tok.map(|t| Auth::named(Provider::CircleCi, "Circle-Token", &t));
+    if let Some(a) = auth.as_ref() {
+        match circleci_walk(&clean_slug, win, a) {
+            Ok(w) => {
+                let mut rows = vec![
+                    "PROJECT_NAME,WORKFLOW_NAME,TOTAL_CREDITS,JOB_RUN_SECONDS,JOB_BUILD_STATUS,METHOD".to_string(),
+                ];
+                for (wf, min, credits) in &w.rows {
+                    rows.push(format!("{},{},{:.0},{},success,v2 walk (ceil per job)", clean_slug, wf.replace(',', " "), credits, min * 60));
+                }
+                if let Some(p) = out_csv.parent() {
+                    let _ = fs::create_dir_all(p);
+                }
+                fs::write(out_csv, rows.join("\n") + "\n").map_err(|e| e.to_string())?;
+                eprintln!(
+                    "CircleCI v2 walk: {} pipelines, billed per job ceil(seconds/60); {} self-hosted runner minutes excluded (not billed per minute)",
+                    w.pipelines, w.excluded_runner_min
+                );
+                if !w.unpriced.is_empty() {
+                    eprintln!("CircleCI credits/min missing in docs/pricing-sources for: {} (credits left at 0, minutes still counted)", w.unpriced.join(", "));
+                }
+                return Ok(w.rows.len());
+            }
+            Err(e) => eprintln!("CircleCI v2 walk failed ({}); falling back to Insights (unceiled, est.)", e),
+        }
+    } else {
+        eprintln!("No CircleCI token; using Insights (unceiled, est.)");
+    }
+    // Insights scopes to the default branch unless `all-branches=true`; PR/feature branches are most of the spend.
+    let base = format!(
+        "https://circleci.com/api/v2/insights/{}/workflows?reporting-window={}&all-branches=true",
+        clean_slug, win
+    );
+    let mut workflows: Vec<(String, f64, f64)> = Vec::new();
+    let mut token: Option<String> = None;
+    for _ in 0..20 {
+        let url = match &token {
+            Some(t) => format!("{}&page-token={}", base, circleci_url_encode(t)),
+            None => base.clone(),
+        };
+        let resp = http_get_with_etag(&url, auth.as_ref(), "application/json")
+            .ok_or_else(|| format!("Failed to reach CircleCI v2 Insights API for {}", clean_slug))?;
+        workflows.extend(circleci_parse_workflows(&resp.body));
+        token = parse_str_field(&resp.body, "next_page_token").filter(|t| !t.is_empty());
+        if token.is_none() {
+            break;
+        }
+    }
 
+    // JOB_RUN_SECONDS is the workflow's total job-seconds (runs x mean per job), not a per-run mean.
     let mut rows = vec![
-        "PROJECT_NAME,WORKFLOW_NAME,TOTAL_CREDITS,JOB_RUN_SECONDS,JOB_BUILD_STATUS".to_string(),
+        "PROJECT_NAME,WORKFLOW_NAME,TOTAL_CREDITS,JOB_RUN_SECONDS,JOB_BUILD_STATUS,METHOD".to_string(),
     ];
     let mut count = 0usize;
-    for chunk in resp.body.split("{\"name\":") {
-        if !chunk.contains("\"total_credits_used\":") {
+    for (wf_name, runs, credits) in workflows {
+        if !circleci_keep_workflow(runs, credits) {
             continue;
         }
-        let wf_name = chunk
-            .trim_start()
-            .strip_prefix('"')
-            .and_then(|s| s.find('"').map(|e| &s[..e]))
-            .unwrap_or("ci");
-        let credits = parse_num_field(chunk, "total_credits_used").unwrap_or(0.0);
-        let mean_sec = parse_num_field(chunk, "mean").unwrap_or(120.0);
-        if credits > 0.0 {
-            rows.push(format!(
-                "{},{},{:.0},{:.0},success",
-                clean_slug, wf_name, credits, mean_sec
-            ));
-            count += 1;
+        let jobs_base = format!(
+            "https://circleci.com/api/v2/insights/{}/workflows/{}/jobs?reporting-window={}&all-branches=true",
+            clean_slug,
+            circleci_url_encode(&wf_name),
+            win
+        );
+        let mut job_secs = 0.0;
+        let mut jtok: Option<String> = None;
+        for _ in 0..20 {
+            let url = match &jtok {
+                Some(t) => format!("{}&page-token={}", jobs_base, circleci_url_encode(t)),
+                None => jobs_base.clone(),
+            };
+            let Some(resp) = http_get_with_etag(&url, auth.as_ref(), "application/json") else {
+                break;
+            };
+            job_secs += circleci_parse_job_seconds(&resp.body);
+            jtok = parse_str_field(&resp.body, "next_page_token").filter(|t| !t.is_empty());
+            if jtok.is_none() {
+                break;
+            }
         }
+        rows.push(format!(
+            "{},{},{:.0},{:.0},success,Insights (unceiled, est.)",
+            clean_slug,
+            wf_name.replace(',', " "),
+            credits,
+            job_secs
+        ));
+        count += 1;
     }
     if let Some(p) = out_csv.parent() {
         let _ = fs::create_dir_all(p);
@@ -1874,8 +2867,8 @@ pub fn pull_bitbucket_telemetry_csv(ws_repo: &str, out_csv: &Path) -> Result<usi
         true,
         "read-only Bitbucket Pipelines telemetry",
     );
-    let auth = tok.map(|t| format!("Authorization: Bearer {}", t));
-    let resp = http_get_with_etag(&url, auth.as_deref(), "application/json")
+    let auth = tok.map(|t| Auth::bearer(Provider::Bitbucket, &t));
+    let resp = http_get_with_etag(&url, auth.as_ref(), "application/json")
         .ok_or_else(|| format!("Failed to reach Bitbucket Pipelines API for {}", ws_repo))?;
 
     let now_epoch = SystemTime::now()
@@ -1915,7 +2908,7 @@ pub fn pull_bitbucket_telemetry_csv(ws_repo: &str, out_csv: &Path) -> Result<usi
                     "https://api.bitbucket.org/2.0/repositories/{}/pipelines/{}/steps/?pagelen=50",
                     clean_ws_repo, enc_uuid
                 );
-                if let Some(sr) = http_get_with_etag(&steps_url, auth.as_deref(), "application/json") {
+                if let Some(sr) = http_get_with_etag(&steps_url, auth.as_ref(), "application/json") {
                     steps_fetched += 1;
                     let mut sum_m = 0.0_f64;
                     let mut any_step = false;
@@ -2121,23 +3114,13 @@ fn tier3_jev_systemone_column_choice(raw_header: &str, sample_val: &str) -> Opti
             "{{\"prompt\":\"{}\",\"choice\":[{}],\"noul\":true,\"score\":true}}",
             prompt, choices_json
         );
-        let out = Command::new("curl")
-            .args([
-                "-fsSL",
-                "--connect-timeout",
-                "2",
-                "-m",
-                &timeout_secs,
-                "-X",
-                "POST",
-                "-H",
-                "Content-Type: application/json",
-                "-d",
-                &payload,
-                &endpoint,
-            ])
-            .output()
-            .ok()?;
+        let out = curl_auth::request(
+            &endpoint,
+            &["-fsSL", "--connect-timeout", "2", "-m", &timeout_secs, "-X", "POST", "-H", "Content-Type: application/json"],
+            None,
+            Some(&payload),
+        )
+        .ok()?;
         if !out.status.success() {
             return None;
         }
@@ -2654,7 +3637,7 @@ pub fn parse_universal_billing_csv(
     } else {
         ghcr_direct_gb
     };
-    let total_art_gb = (storage_gb_hours / 744.0) + avg_storage_direct;
+    let total_art_gb = (storage_gb_hours / crate::assumptions::get("storage_hours_per_month")) + avg_storage_direct;
     let ghcr_gb = (ghcr_gb_hours / 744.0) + avg_ghcr_direct;
     let mut wf_runs: Vec<(String, f64)> = wf_row_counts
         .into_iter()
@@ -2705,8 +3688,323 @@ pub fn parse_universal_billing_csv(
     })
 }
 
+/// Jobs-list URL for one run. `filter=all` returns every attempt: GitHub bills re-run attempts too, while the
+/// default `latest` filter silently drops the earlier attempts' minutes.
+pub(crate) fn github_jobs_url(slug: &str, run_id: &str, page: usize) -> String {
+    let base = format!(
+        "https://api.github.com/repos/{}/actions/runs/{}/jobs?per_page=100&filter=all",
+        slug, run_id
+    );
+    if page > 1 {
+        format!("{}&page={}", base, page)
+    } else {
+        base
+    }
+}
+
+/// Window-total audit of the sampled runs' jobs: every attempt (`filter=all`), cancelled included,
+/// per-job ceil minutes (GitHub billing), skipped excluded. Non-GitHub-billed runners add minutes but no USD.
+/// Written to `.minici/github_window_audit.json` for vendor reconciliation.
+#[derive(Default)]
+pub(crate) struct GithubWindowAudit {
+    pub jobs: usize,
+    pub mins: f64,
+    pub usd: f64,
+}
+
+/// True when GitHub bills the job's runner. Excludes `self-hosted`, off-platform fleets (s390x/ppc64le/riscv64)
+/// and custom labels (e.g. an ARC pool named `...-32core`) whose runner_name is not a `GitHub Actions N` /
+/// `Hosted Compute Agent` host: those are self-hosted machines, not GitHub larger runners.
+pub(crate) fn github_job_is_github_billed(labels: &[String], runner_name: &str) -> bool {
+    let low: Vec<String> = labels.iter().map(|l| l.to_ascii_lowercase()).collect();
+    if low.iter().any(|l| l == "self-hosted") {
+        return false;
+    }
+    let joined = low.join("-");
+    if ["s390x", "ppc64le", "riscv64"].iter().any(|a| joined.contains(a)) {
+        return false;
+    }
+    let standard = low
+        .iter()
+        .any(|l| l.starts_with("ubuntu") || l.starts_with("windows") || l.starts_with("macos"));
+    standard
+        || runner_name.starts_with("GitHub Actions")
+        || runner_name.starts_with("Hosted Compute Agent")
+}
+
+impl GithubWindowAudit {
+    pub(crate) fn add_jobs_body(&mut self, body: &str) {
+        for jchunk in body.split("{\"id\":") {
+            if parse_str_field(jchunk, "conclusion").as_deref() == Some("skipped") {
+                continue;
+            }
+            let ep = |k: &str| {
+                parse_str_field(jchunk, k)
+                    .and_then(|s| parse_iso8601_utc_epoch(&s))
+                    .map(|x| x.0)
+            };
+            let (Some(st), Some(co)) = (ep("started_at"), ep("completed_at")) else {
+                continue;
+            };
+            if co <= st || parse_str_field(jchunk, "name").is_none() {
+                continue;
+            }
+            let mins = ((co - st) as f64 / 60.0).ceil();
+            self.jobs += 1;
+            self.mins += mins;
+            let labels: Vec<String> = jchunk
+                .find("\"labels\":[")
+                .and_then(|i| {
+                    let sub = &jchunk[i + 10..];
+                    sub.find(']').map(|e| &sub[..e])
+                })
+                .map(|l| {
+                    l.split(',')
+                        .map(|t| t.trim().trim_matches('"').to_string())
+                        .filter(|t| !t.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let runner = parse_str_field(jchunk, "runner_name").unwrap_or_default();
+            if github_job_is_github_billed(&labels, &runner) {
+                self.usd += mins * resolve_runner_sku(&labels.join("-")).rate_per_min_usd;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    const GL_JOBS_FIXTURE: &str = include_str!("../tests/fixtures/gitlab_jobs_mixed_page.json");
+    const GL_DAY_START: u64 = 1795478400; // 2026-11-24T00:00:00Z
+    fn gl_sum(rows: &[String]) -> (f64, f64) {
+        rows.iter().fold((0.0, 0.0), |(m, u), r| {
+            let c: Vec<&str> = r.split(',').collect();
+            (m + c[4].parse::<f64>().unwrap(), u + c[6].parse::<f64>().unwrap())
+        })
+    }
+
+    #[test]
+    fn gitlab_http_get_fails_at_once_on_transport_error() {
+        // Port 9 refuses the connection; the old retry loop slept about 5 minutes before the same failure.
+        let hdr = std::env::temp_dir().join(format!("minici_gl_fast_hdr_{}", std::process::id()));
+        let err = gitlab_http_get("group/proj", "http://127.0.0.1:9/api", None, &hdr).unwrap_err();
+        assert_eq!(err, "Failed to reach GitLab API for group/proj");
+    }
+
+    #[test]
+    fn gitlab_jobs_page_ignores_nested_ids_and_bills_ceil_minutes_per_job() {
+        // Real graphviz/GDK/eigen jobs: nested runner/pipeline objects carry their own "id" keys.
+        let (rows, _) = gitlab_jobs_page_to_rows(GL_JOBS_FIXTURE, "x/y", GL_DAY_START, GL_DAY_START + 86400, 1.0);
+        assert_eq!(rows.len(), 13, "manual + skipped jobs excluded, nested ids not split into jobs");
+        let (mins, usd) = gl_sum(&rows);
+        assert_eq!(mins, 134.0, "per-job ceil(duration/60), not fractional minutes");
+        assert!((usd - 3.71).abs() < 1e-6, "macOS x6, windows x1, linux large x3, small x1, private 0: {}", usd);
+    }
+
+    #[test]
+    fn gitlab_jobs_page_window_excludes_jobs_outside_range() {
+        let (rows, oldest) = gitlab_jobs_page_to_rows(GL_JOBS_FIXTURE, "x/y", GL_DAY_START + 86400, GL_DAY_START + 2 * 86400, 1.0);
+        assert!(rows.is_empty());
+        assert!(oldest < GL_DAY_START + 86400, "oldest created_at drives pagination stop");
+    }
+
+    #[test]
+    fn gitlab_saas_list_rates_come_from_the_catalog_table() {
+        // Cost factor x $0.01 per minute, per https://docs.gitlab.com/ci/pipelines/compute_minutes/.
+        let f = |d: &str| crate::catalog::gitlab_saas_list_rate(d).map(|(l, r)| (l, (r / 0.01).round()));
+        assert_eq!(f("k8s.saas-linux-small-amd64.runners-manager.gitlab.com/default "), Some(("saas-linux-small-amd64", 1.0)));
+        assert_eq!(f("k8s.saas-linux-medium-amd64.runners-manager.gitlab.com/default"), Some(("saas-linux-medium-amd64", 2.0)));
+        assert_eq!(f("k8s.saas-linux-large-amd64.runners-manager.gitlab.com/default"), Some(("saas-linux-large-amd64", 3.0)));
+        assert_eq!(f("k8s.saas-linux-xlarge-amd64.runners-manager.gitlab.com/default"), Some(("saas-linux-xlarge-amd64", 6.0)));
+        assert_eq!(f("k8s.saas-linux-2xlarge-amd64.runners-manager.gitlab.com/default"), Some(("saas-linux-2xlarge-amd64", 12.0)));
+        assert_eq!(f("k8s.saas-linux-medium-arm64.runners-manager.gitlab.com/default"), Some(("saas-linux-medium-arm64", 2.0)));
+        assert_eq!(f("blue-1.saas-macos-medium-m1.runners-manager.gitlab.com/default"), Some(("saas-macos-medium-m1", 6.0)));
+        assert_eq!(f("blue-1.saas-macos-large-m2pro.runners-manager.gitlab.com/default"), Some(("saas-macos-large-m2pro", 12.0)));
+        assert_eq!(f("k8s.saas-windows-medium-amd64.runners-manager.gitlab.com"), Some(("saas-windows-medium-amd64", 1.0)));
+        assert_eq!(f("k8s.saas-linux-medium-amd64-gpu-standard.runners-manager.gitlab.com"), Some(("saas-linux-medium-amd64-gpu-standard", 7.0)));
+        assert_eq!(f("eigen-cpu-builders.gcloud (Pool 001-010)"), None);
+        assert_eq!(f(""), None);
+    }
+
+    #[test]
+    fn gitlab_pull_json_reports_list_and_effective_price_with_public_factor() {
+        let pull = GitlabPull {
+            project: "gitlab-org/cli".into(),
+            window_days: 7,
+            end_day: "2026-11-24".into(),
+            rows: 3,
+            list_usd: 1.5,
+            effective_usd: 0.75,
+            auth: "anonymous",
+            method: "per_pipeline".into(),
+            public_oss: true,
+            public_cost_factor: 0.5,
+            partial_reasons: vec!["pipelines updated x..y unavailable: HTTP 503".into()],
+            public_fallback: true,
+            csv: PathBuf::from(".minici/vendor_telemetry.csv"),
+        };
+        let j = pull.to_json();
+        assert!(j.contains("\"list_usd\":1.5000,\"effective_usd\":0.7500"), "{}", j);
+        assert!(j.contains("\"public_project\":{\"declared\":true,\"cost_factor\":0.5,\"applied\":true"), "{}", j);
+        assert!(j.contains("\"auth\":\"anonymous\",\"public_fallback\":true,\"method\":\"per_pipeline\""), "{}", j);
+        assert!(j.contains("\"partial\":true,\"partial_reasons\":[\"pipelines updated x..y unavailable: HTTP 503\"]"), "{}", j);
+    }
+
+    #[test]
+    fn iso_utc_round_trips_with_the_parser() {
+        for ep in [0u64, GL_DAY_START, GL_DAY_START + 3599, 1795478400 + 86400 * 400 + 12345] {
+            assert_eq!(parse_iso8601_utc_epoch(&iso_utc(ep)).map(|t| t.0), Some(ep));
+        }
+        assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_utc(GL_DAY_START), "2026-11-24T00:00:00Z");
+    }
+
+    /// Fake GitLab: jobs are 2 per pipeline, pipelines are 1 per 3h, `/jobs` pages hold 2 jobs.
+    fn gl_fake_project(pipelines: usize) -> (Vec<(u64, u64, u64)>, impl Fn(&str) -> Result<(String, Option<String>), String>) {
+        let mut pipes = Vec::new();
+        let mut jobs = Vec::new();
+        for p in 0..pipelines as u64 {
+            let created = GL_DAY_START + p * 3 * 3600;
+            pipes.push((100 + p, created, created + 600));
+            for j in 0..2u64 {
+                jobs.push((1000 + p * 10 + j, created + j * 60));
+            }
+        }
+        let job_obj = |id: u64, created: u64| {
+            format!(
+                "{{\"id\":{},\"status\":\"success\",\"created_at\":\"{}\",\"finished_at\":\"{}\",\"duration\":120,\"runner\":{{\"description\":\"k8s.saas-linux-small-amd64.runners-manager.gitlab.com/default\"}}}}",
+                id,
+                iso_utc(created),
+                iso_utc(created + 150)
+            )
+        };
+        let mut newest_first = jobs.clone();
+        newest_first.sort_by(|a, b| b.1.cmp(&a.1));
+        let pipes_c = pipes.clone();
+        let fake = move |url: &str| -> Result<(String, Option<String>), String> {
+            let q = |key: &str| {
+                let i = url.find(key)? + key.len();
+                Some(url[i..].split('&').next().unwrap_or("").to_string())
+            };
+            if url.contains("/pipelines/") {
+                let id: u64 = url.split("/pipelines/").nth(1).unwrap().split('/').next().unwrap().parse().unwrap();
+                let page: usize = q("&page=").unwrap().parse().unwrap();
+                let size: usize = q("per_page=").unwrap().parse().unwrap();
+                let body: Vec<String> = jobs
+                    .iter()
+                    .filter(|(jid, _)| (jid - 1000) / 10 + 100 == id)
+                    .skip((page - 1) * size)
+                    .take(size)
+                    .map(|(jid, c)| job_obj(*jid, *c))
+                    .collect();
+                return Ok((format!("[{}]", body.join(",")), None));
+            }
+            if url.contains("/pipelines?") {
+                let lo = parse_iso8601_utc_epoch(&q("updated_after=").unwrap()).unwrap().0;
+                let hi = parse_iso8601_utc_epoch(&q("updated_before=").unwrap()).unwrap().0;
+                let page: usize = q("&page=").unwrap().parse().unwrap();
+                let size: usize = q("per_page=").unwrap().parse().unwrap();
+                let hits: Vec<String> = pipes_c
+                    .iter()
+                    .filter(|(_, _, u)| *u >= lo && *u < hi)
+                    .skip((page - 1) * size)
+                    .take(size)
+                    .map(|(id, c, u)| format!("{{\"id\":{},\"created_at\":\"{}\",\"updated_at\":\"{}\",\"user\":{{\"id\":7}}}}", id, iso_utc(*c), iso_utc(*u)))
+                    .collect();
+                return Ok((format!("[{}]", hits.join(",")), None));
+            }
+            // project-wide /jobs, keyset via `cursor=` in our own next-links
+            let cursor: usize = q("cursor=").map(|c| c.parse().unwrap()).unwrap_or(0);
+            let size = 2;
+            let page: Vec<String> = newest_first.iter().skip(cursor * size).take(size).map(|(id, c)| job_obj(*id, *c)).collect();
+            let next = if (cursor + 1) * size < newest_first.len() { Some(format!("{}&cursor={}", url.split("&cursor=").next().unwrap(), cursor + 1)) } else { None };
+            Ok((format!("[{}]", page.join(",")), next))
+        };
+        (pipes, fake)
+    }
+
+    #[test]
+    fn capped_jobs_walk_hands_the_rest_of_the_window_to_the_pipeline_walk_without_loss_or_duplicates() {
+        let (_, fake) = gl_fake_project(8);
+        let lim = GlLimits { jobs_pages: 1, page_size: 2, list_pages: 5 };
+        let mut f = fake;
+        let got = gitlab_collect(&mut f, "g/p", true, GL_DAY_START, GL_DAY_START + 86400, 1.0, lim, GL_DAY_START + 86400 * 3).unwrap();
+        assert_eq!(got.method, "project_jobs+per_pipeline");
+        assert!(got.partial_reasons.is_empty(), "{:?}", got.partial_reasons);
+        // Rows carry only the day, so a double-billed job would show up as an extra row.
+        assert_eq!(got.rows.len(), 16, "8 pipelines x 2 jobs, all inside the window, none twice");
+        let list: f64 = got.rows.iter().map(|r| r.split(',').nth(6).unwrap().parse::<f64>().unwrap()).sum();
+        assert!((list - 16.0 * 2.0 * 0.01).abs() < 1e-9, "2 min x $0.01 per job: {}", list);
+    }
+
+    #[test]
+    fn anonymous_pull_uses_only_the_per_pipeline_walk() {
+        let (_, fake) = gl_fake_project(8);
+        let lim = GlLimits { jobs_pages: 1, page_size: 2, list_pages: 5 };
+        let mut f = |url: &str| -> Result<(String, Option<String>), String> {
+            assert!(!url.contains("/projects/g%2Fp/jobs?"), "anonymous pulls must not call the project /jobs endpoint");
+            fake(url)
+        };
+        let got = gitlab_collect(&mut f, "g/p", false, GL_DAY_START, GL_DAY_START + 86400, 1.0, lim, GL_DAY_START + 86400 * 3).unwrap();
+        assert_eq!(got.method, "per_pipeline");
+        assert!(got.partial_reasons.is_empty());
+        assert_eq!(got.rows.len(), 16);
+    }
+
+    #[test]
+    fn pipelines_overflowing_one_hour_are_marked_partial_not_dropped_silently() {
+        let (_, fake) = gl_fake_project(8);
+        // Pipelines are 3h apart: 2 per listing page and 1 page per query forces halving until each hour holds <= 1.
+        let lim = GlLimits { jobs_pages: 1, page_size: 2, list_pages: 2 };
+        let mut f = fake;
+        let got = gitlab_collect(&mut f, "g/p", false, GL_DAY_START, GL_DAY_START + 86400, 1.0, lim, GL_DAY_START + 86400 * 3).unwrap();
+        assert!(got.partial_reasons.is_empty(), "split by time until it fits: {:?}", got.partial_reasons);
+        assert_eq!(got.rows.len(), 16);
+        let (_, fake2) = gl_fake_project(8);
+        let lim2 = GlLimits { jobs_pages: 1, page_size: 1, list_pages: 1 };
+        let mut burst = |url: &str| -> Result<(String, Option<String>), String> {
+            if url.contains("/pipelines?") {
+                // Every pipeline lands in one hour, so splitting cannot shrink the listing below the cap.
+                let body = format!("[{{\"id\":1,\"updated_at\":\"{}\"}},{{\"id\":2,\"updated_at\":\"{}\"}}]", iso_utc(GL_DAY_START + 60), iso_utc(GL_DAY_START + 120));
+                return Ok((body, None));
+            }
+            fake2(url)
+        };
+        let got2 = gitlab_collect(&mut burst, "g/p", false, GL_DAY_START, GL_DAY_START + 86400, 1.0, lim2, GL_DAY_START + 86400 * 3).unwrap();
+        assert!(got2.partial_reasons.iter().any(|r| r.contains("jobs in that hour are missing")), "{:?}", got2.partial_reasons);
+    }
+
+    #[test]
+    fn github_jobs_url_requests_all_attempts() {
+        assert!(github_jobs_url("o/r", "42", 1).ends_with("/runs/42/jobs?per_page=100&filter=all"));
+        assert!(github_jobs_url("o/r", "42", 2).ends_with("filter=all&page=2"));
+    }
+
+    // Real GitHub job records (godot cancelled Android job, electron ARC 32core + ubuntu-slim, numpy s390x,
+    // numpy ubuntu-24.04, pandas skipped job), 2026-11-24.
+    #[test]
+    fn github_window_audit_matches_vendor_billing() {
+        let body = include_str!("../../../tests/fixtures/github_jobs_audit_page.json");
+        let mut a = GithubWindowAudit::default();
+        a.add_jobs_body(body);
+        // skipped excluded; cancelled (361s -> 7m) counted; ceil per job: 7+2+1+10+5
+        assert_eq!(a.jobs, 5);
+        assert_eq!(a.mins, 25.0);
+        // billed only: ubuntu-26.04 7m + ubuntu-slim 1m @ $0.002 + ubuntu-24.04 5m @ $0.006
+        let expected = 7.0 * resolve_runner_sku("ubuntu-26.04").rate_per_min_usd + 0.002 + 5.0 * 0.006;
+        assert!((a.usd - expected).abs() < 1e-9, "usd {} != {}", a.usd, expected);
+    }
+
+    #[test]
+    fn github_self_hosted_custom_label_is_not_billed_as_larger_runner() {
+        let arc = vec!["electron-arc-centralus-linux-amd64-32core".to_string()];
+        assert!(!github_job_is_github_billed(&arc, "arc-runner-abc12"));
+        assert!(github_job_is_github_billed(&arc, "GitHub Actions 1000123456"));
+        assert!(!github_job_is_github_billed(&["ubuntu-24.04-s390x".to_string()], ""));
+        assert!(github_job_is_github_billed(&["ubuntu-24.04".to_string()], ""));
+    }
+
     use super::*;
 
     #[test]
@@ -2806,6 +4104,105 @@ mod tests {
     }
 
     #[test]
+    fn split_run_objects_keeps_created_at_after_nested_ids() {
+        // A pull-request run has `{"id":` inside `pull_requests[].head.repo`, before `created_at`.
+        let body = concat!(
+            "{\"total_count\":2,\"workflow_runs\":[",
+            "{\"id\":101,\"name\":\"ci\",\"run_number\":5,\"pull_requests\":[{\"url\":\"u\",\"id\":9,",
+            "\"head\":{\"ref\":\"x\",\"repo\":{\"id\":77,\"node_id\":\"R_1\",\"name\":\"fork\"}}}],",
+            "\"created_at\":\"2026-11-22T10:00:00Z\"},",
+            "{\"id\":102,\"name\":\"ci\",\"run_number\":6,\"created_at\":\"2026-11-23T10:00:00Z\"}]}"
+        );
+        let runs: Vec<&str> = split_run_objects(body)
+            .into_iter()
+            .filter(|c| c.contains("\"run_number\":"))
+            .collect();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(top_level_id(runs[0]), "101");
+        assert_eq!(top_level_id(runs[1]), "102");
+        assert_eq!(parse_str_field(&runs[0], "created_at").as_deref(), Some("2026-11-22T10:00:00Z"));
+        assert_eq!(parse_str_field(&runs[1], "created_at").as_deref(), Some("2026-11-23T10:00:00Z"));
+    }
+
+    #[test]
+    fn top_level_walker_ignores_nested_id_keys_in_jobs_and_artifacts() {
+        let jobs = concat!(
+            "{\"total_count\":2,\"jobs\":[",
+            "{\"steps\":[{\"id\":1,\"name\":\"s\"}],\"id\":501,\"name\":\"a {\\\"id\\\":9} b\",\"started_at\":\"t\",\"completed_at\":\"u\"},",
+            "{\"id\":502,\"runner\":{\"id\":3},\"started_at\":\"t\",\"completed_at\":\"u\"}]}"
+        );
+        let objs = top_level_objects(jobs, "jobs");
+        assert_eq!(objs.len(), 2);
+        assert_eq!(top_level_id(objs[0]), "501");
+        assert_eq!(top_level_id(objs[1]), "502");
+        assert_eq!(top_level_field(objs[0], "completed_at"), Some("\"u\""));
+        // object with no top-level id never borrows a nested one
+        assert_eq!(top_level_id("{\"runner\":{\"id\":3}}"), "");
+    }
+
+    /// Fake runs API: `n` runs at distinct seconds in `[from, from+n)`, 100 per page, capped at 1000 per query.
+    fn fake_runs_api(from: u64, ids: Vec<u64>) -> impl FnMut(u64, u64, usize) -> Option<String> {
+        move |a, b, page| {
+            let hit: Vec<u64> = ids.iter().copied().filter(|t| *t >= a && *t <= b).collect();
+            let start = (page - 1) * 100;
+            let chunk: Vec<String> = hit
+                .iter()
+                .take(1000)
+                .skip(start)
+                .take(100)
+                .map(|t| format!("{{\"id\":{},\"name\":\"ci\",\"run_number\":1,\"head_repository\":{{\"id\":7}}}}", t - from + 1))
+                .collect();
+            Some(format!("{{\"total_count\":{},\"workflow_runs\":[{}]}}", hit.len(), chunk.join(",")))
+        }
+    }
+
+    #[test]
+    fn sharding_splits_windows_over_the_query_cap_and_dedupes() {
+        let from = 1_000_000u64;
+        // 2055 runs, one per 40s, so two halves of the day cannot each fit 1000 but quarters do.
+        let ids: Vec<u64> = (0..2055).map(|i| from + i * 40).collect();
+        let mut api = fake_runs_api(from, ids);
+        let col = collect_runs_sharded(&mut api, from, from + 86_399);
+        assert!(col.complete, "{}", col.note);
+        assert_eq!(col.runs.len(), 2055);
+        let uniq: HashSet<String> = col.runs.iter().map(|r| top_level_id(r)).collect();
+        assert_eq!(uniq.len(), 2055);
+
+        // a run reported by two shards (boundary overlap) is counted once
+        let mut dup = |a: u64, b: u64, page: usize| -> Option<String> {
+            let _ = (a, b);
+            if page > 1 { return None; }
+            Some("{\"total_count\":2,\"workflow_runs\":[{\"id\":5,\"run_number\":1},{\"id\":5,\"run_number\":1}]}".to_string())
+        };
+        let col = collect_runs_sharded(&mut dup, 0, 0);
+        assert_eq!(col.runs.len(), 1);
+    }
+
+    #[test]
+    fn sharding_marks_partial_when_one_second_still_exceeds_cap() {
+        let from = 5_000u64;
+        // 1500 runs all in the same second cannot be split further.
+        let ids: Vec<u64> = vec![from; 1500];
+        let mut api = fake_runs_api(from, ids);
+        let col = collect_runs_sharded(&mut api, from, from + 3599);
+        assert!(!col.complete);
+        assert_eq!(col.runs.len() <= 1000, true);
+        assert!(col.note.contains("500 run(s) not fetched"), "{}", col.note);
+    }
+
+    #[test]
+    fn sharding_marks_partial_when_a_page_fails() {
+        let mut api = |_a: u64, _b: u64, _p: usize| -> Option<String> { None };
+        let col = collect_runs_sharded(&mut api, 0, 10);
+        assert!(!col.complete);
+    }
+
+    #[test]
+    fn iso_utc_formats_created_range_bounds() {
+        assert_eq!(iso_utc(1_795_305_599), "2026-11-21T23:59:59Z");
+    }
+
+    #[test]
     fn test_window_days_90_runtime_labels_and_skipped_noop_roundtrip() {
         let tmp = std::env::temp_dir().join("minici_telem_window90_test");
         let wf_dir = tmp.join(".github").join("workflows");
@@ -2868,5 +4265,471 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    // CircleCI regression tests: fixtures are real (trimmed) Insights payloads captured from mui/mui-x, no tokens.
+    const CCI_WF_ALL: &str = include_str!("../../../tests/fixtures/circleci/insights_workflows_all_branches.json");
+    const CCI_WF_DEFAULT: &str = include_str!("../../../tests/fixtures/circleci/insights_workflows_default_branch.json");
+    const CCI_JOBS: &str = include_str!("../../../tests/fixtures/circleci/insights_jobs_e2e_website.json");
+
+    #[test]
+    fn circleci_one_day_window_is_24_hours_not_30_days() {
+        assert_eq!(circleci_reporting_window("1"), "last-24-hours");
+        assert_eq!(circleci_reporting_window("7"), "last-7-days");
+        assert_eq!(circleci_reporting_window("30"), "last-30-days");
+        assert_eq!(circleci_reporting_window("45"), "last-60-days");
+        assert_eq!(circleci_reporting_window("last-7-days"), "last-7-days");
+    }
+
+    #[test]
+    fn circleci_all_branch_workflows_are_all_parsed() {
+        // default-branch payload hides the PR-branch-only `e2e-website` workflow and most of the credits
+        let all = circleci_parse_workflows(CCI_WF_ALL);
+        let dflt = circleci_parse_workflows(CCI_WF_DEFAULT);
+        assert!(all.iter().any(|w| w.0 == "e2e-website" && w.2 == 3097.0));
+        assert!(!dflt.iter().any(|w| w.0 == "e2e-website"));
+        let sum = |v: &Vec<(String, f64, f64)>| v.iter().map(|w| w.2).sum::<f64>();
+        assert_eq!(sum(&all), 325970.0);
+        assert!(sum(&all) > 3.0 * sum(&dflt));
+    }
+
+    #[test]
+    fn circleci_zero_credit_workflows_that_ran_are_kept() {
+        let wfs = circleci_parse_workflows(include_str!("../../../tests/fixtures/circleci/insights_workflows_zero_credit_macos.json"));
+        let mac = wfs.iter().find(|w| w.0 == "darwin-arm64").expect("darwin-arm64");
+        assert_eq!((mac.1, mac.2), (20.0, 0.0));
+        assert!(circleci_keep_workflow(mac.1, mac.2));
+        assert!(!circleci_keep_workflow(0.0, 0.0));
+    }
+
+    #[test]
+    fn circleci_job_seconds_are_runs_times_mean_not_a_mean() {
+        assert_eq!(circleci_parse_job_seconds(CCI_JOBS), 276.0 * 70.0);
+    }
+
+    #[test]
+    fn circleci_workflow_names_are_url_encoded() {
+        assert_eq!(circleci_url_encode("build and test"), "build%20and%20test");
+        assert_eq!(circleci_url_encode("test-react-18"), "test-react-18");
+    }
+
+    #[test]
+    fn circleci_walk_bills_ceil_per_job_and_uses_utc_calendar_window() {
+        assert_eq!(circleci_billed_minutes("2026-01-01T00:00:00.000Z", "2026-01-01T00:01:01.500Z"), Some(2));
+        assert_eq!(circleci_billed_minutes("2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z"), Some(1));
+        assert_eq!(circleci_billed_minutes("2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z"), Some(1));
+        // 2026-11-25 15:00 UTC, 7 days -> midnight 2026-11-18
+        let now = circleci_days_from_civil(2026, 11, 25) * 86400 + 15 * 3600;
+        assert_eq!(circleci_window_start(now, 7), "2026-11-18T00:00:00");
+        assert_eq!(circleci_window_start(circleci_days_from_civil(2026, 3, 2) * 86400, 7), "2026-02-23T00:00:00");
+    }
+
+    #[test]
+    fn circleci_self_hosted_excluded_and_only_documented_rates() {
+        assert!(circleci_is_self_hosted("cypress-io/intel-macstadium", "runner"));
+        assert!(circleci_is_self_hosted("ns/class", ""));
+        assert!(!circleci_is_self_hosted("medium", "docker"));
+        assert_eq!(circleci_documented_credits_per_min("medium", "docker"), Some(10.0));
+        assert_eq!(circleci_documented_credits_per_min("large", "docker"), None);
+        assert_eq!(circleci_documented_credits_per_min("macos.m2pro.medium", "macos"), None);
+    }
+
+    #[test]
+    fn circleci_items_splits_nested_objects() {
+        let b = r#"{"items":[{"id":"a","vcs":{"x":"}"},"created_at":"2026-01-01T00:00:00Z"},{"id":"b"}],"next_page_token":null}"#;
+        let v = circleci_items(b);
+        assert_eq!(v.len(), 2);
+        assert_eq!(parse_str_field(v[0], "id").as_deref(), Some("a"));
+    }
+}
+/// Exit codes for `minici telemetry pull`.
+pub const PULL_EXIT_OK: i32 = 0;
+/// Network, API, auth, or unknown-project failure.
+pub const PULL_EXIT_FAILURE: i32 = 1;
+/// Any command-line usage error (unknown option, missing value, bad number, no provider).
+pub const PULL_EXIT_USAGE: i32 = 2;
+
+pub const TELEMETRY_PULL_USAGE: &str = "Usage: minici telemetry pull (--repo <OWNER/REPO> | --gitlab <GROUP/PROJECT> | --bitbucket <WORKSPACE/REPO> | --circleci <ORG/REPO>) [--days 1..365] [--end <DATE>] [--out|--out-file <FILE.csv>] [--max-runs <NUM>] [--path <DIR>]";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullProvider {
+    GitHub,
+    GitLab,
+    Bitbucket,
+    CircleCi,
+}
+
+impl PullProvider {
+    fn flag(self) -> &'static str {
+        match self {
+            PullProvider::GitHub => "--repo",
+            PullProvider::GitLab => "--gitlab",
+            PullProvider::Bitbucket => "--bitbucket",
+            PullProvider::CircleCi => "--circleci",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            PullProvider::GitHub => "GitHub Actions",
+            PullProvider::GitLab => "GitLab CI",
+            PullProvider::Bitbucket => "Bitbucket Pipelines",
+            PullProvider::CircleCi => "CircleCI",
+        }
+    }
+
+    fn token_hint(self) -> &'static str {
+        match self {
+            PullProvider::GitHub => "GITHUB_TOKEN (or GH_TOKEN)",
+            PullProvider::GitLab => "GITLAB_TOKEN",
+            PullProvider::Bitbucket => "BITBUCKET_TOKEN",
+            PullProvider::CircleCi => "CIRCLECI_TOKEN",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PullArgs {
+    pub provider: PullProvider,
+    pub slug: String,
+    pub path: PathBuf,
+    pub out_csv: PathBuf,
+    pub max_runs: usize,
+    pub window: crate::window::WindowArgs,
+    pub window_end: Option<String>,
+    pub public_oss: bool,
+    pub json: bool,
+}
+
+/// Parses `telemetry pull ...` arguments. Parsing depends only on `rest`, never on cwd or env,
+/// and every unknown option, missing value, or bad number is an error (no silent skipping).
+pub fn parse_telemetry_pull_args(rest: &[String]) -> Result<PullArgs, String> {
+    if rest.first().map(String::as_str) != Some("pull") {
+        return Err("expected `minici telemetry pull`".to_string());
+    }
+    let mut provider: Option<(PullProvider, String)> = None;
+    let mut path = PathBuf::from(".");
+    let mut out_csv = PathBuf::from(".minici/vendor_telemetry.csv");
+    let mut max_runs: usize = 300;
+    let mut window = crate::window::WindowArgs::default();
+    let mut window_end: Option<String> = None;
+    let mut public_oss = false;
+    let mut json = false;
+
+    let mut i = 1;
+    while i < rest.len() {
+        let flag = rest[i].as_str();
+        if flag == "--public-oss" {
+            public_oss = true;
+            i += 1;
+            continue;
+        }
+        let takes_value = matches!(
+            flag,
+            "--repo"
+                | "--gitlab"
+                | "--bitbucket"
+                | "--circleci"
+                | "--path"
+                | "--out"
+                | "--out-file"
+                | "--max-runs"
+                | "--days"
+                | "--window-days"
+                | "--window"
+                | "--date"
+                | "--since"
+                | "--until"
+                | "--tz"
+                | "--end"
+                | "--format"
+        );
+        if !takes_value {
+            return Err(format!("unknown option `{}`", flag));
+        }
+        let value = match rest.get(i + 1) {
+            Some(v) if !v.starts_with("--") => v.as_str(),
+            _ => return Err(format!("`{}` requires a value", flag)),
+        };
+        match flag {
+            "--format" => {
+                json = match value {
+                    "json" => true,
+                    "table" => false,
+                    other => return Err(format!("`--format` must be `table` or `json`, got `{}`", other)),
+                }
+            }
+            "--repo" => set_pull_provider(&mut provider, PullProvider::GitHub, value)?,
+            "--gitlab" => set_pull_provider(&mut provider, PullProvider::GitLab, value)?,
+            "--bitbucket" => set_pull_provider(&mut provider, PullProvider::Bitbucket, value)?,
+            "--circleci" => set_pull_provider(&mut provider, PullProvider::CircleCi, value)?,
+            "--path" => path = PathBuf::from(value),
+            "--out" | "--out-file" => out_csv = PathBuf::from(value),
+            "--max-runs" => {
+                max_runs = value
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n >= 1)
+                    .ok_or_else(|| {
+                        format!("`--max-runs` must be a positive integer, got `{}`", value)
+                    })?;
+            }
+            "--end" => window_end = Some(value.to_string()),
+            _ => {
+                window.set(flag, value);
+            }
+        }
+        i += 2;
+    }
+
+    let (provider, slug) = provider.ok_or_else(|| {
+        "choose one provider: --repo, --gitlab, --bitbucket, or --circleci".to_string()
+    })?;
+    // Validate the window here so a bad --days/--date/--tz is a usage error (exit 2).
+    window.resolve(0).map_err(|e| format!("invalid window: {}", e))?;
+    Ok(PullArgs {
+        provider,
+        slug,
+        path,
+        out_csv,
+        max_runs,
+        window,
+        window_end,
+        public_oss,
+        json,
+    })
+}
+
+fn set_pull_provider(
+    slot: &mut Option<(PullProvider, String)>,
+    provider: PullProvider,
+    slug: &str,
+) -> Result<(), String> {
+    if slot.is_some() {
+        return Err(
+            "choose only one provider: --repo, --gitlab, --bitbucket, or --circleci".to_string(),
+        );
+    }
+    let parts: Vec<&str> = slug.split('/').collect();
+    if parts.len() < 2 || parts.iter().any(|p| p.trim().is_empty()) {
+        return Err(format!(
+            "`{}` expects <owner/repo>, got `{}`",
+            provider.flag(),
+            slug
+        ));
+    }
+    *slot = Some((provider, slug.to_string()));
+    Ok(())
+}
+
+/// Runs `minici telemetry pull` end to end and returns the process exit code.
+/// Usage errors go to stderr with exit 2; fetch failures go to stderr with exit 1.
+pub fn run_telemetry_pull(rest: &[String]) -> i32 {
+    let args = match parse_telemetry_pull_args(rest) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("error: {}\n{}", e, TELEMETRY_PULL_USAGE);
+            return PULL_EXIT_USAGE;
+        }
+    };
+    let outcome = execute_telemetry_pull(&args);
+    match &outcome {
+        Ok(msg) => println!("{}", msg),
+        Err(e) => eprintln!("error: {}", e),
+    }
+    exit_code_for_pull(&outcome)
+}
+
+fn exit_code_for_pull(outcome: &Result<String, String>) -> i32 {
+    match outcome {
+        Ok(_) => PULL_EXIT_OK,
+        Err(_) => PULL_EXIT_FAILURE,
+    }
+}
+
+fn execute_telemetry_pull(args: &PullArgs) -> Result<String, String> {
+    let slug = args.slug.as_str();
+    let out = args.out_csv.as_path();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let win = args.window.resolve(now).map_err(|e| format!("invalid window: {}", e))?;
+    let result = match args.provider {
+        PullProvider::GitHub => sync_github_live_telemetry_range(slug, Some(&args.path), args.max_runs, &win)
+            .map(|snap| {
+                format!(
+                    "✅ Synced GitHub live telemetry for {} ({}d window, {} API calls, {} ETag 304 hits) -> .minici/telemetry.lock.json",
+                    snap.repo_slug, snap.window_days, snap.api_calls_used, snap.etag_304_hits
+                )
+            }),
+        PullProvider::GitLab => pull_gitlab_telemetry_csv(slug, win.days, args.window_end.as_deref(), args.public_oss, out)
+            // Zero records plus a partial reason means the API call failed; that is not a success.
+            .and_then(|p| if p.rows == 0 && !p.partial_reasons.is_empty() { Err(p.partial_reasons.join("; ")) } else { Ok(p) })
+            .map(|p| {
+                if args.json {
+                    return p.to_json();
+                }
+                let mut lines = vec![format!(
+                    "✅ Pulled {} GitLab CI job records via {} ({}) -> {}",
+                    p.rows, p.method, p.auth, out.display()
+                )];
+                lines.push(format!(
+                    "   list ${:.2}, effective ${:.2}{}",
+                    p.list_usd,
+                    p.effective_usd,
+                    if p.public_oss { format!(" (public OSS factor {} applied)", p.public_cost_factor) } else { String::new() }
+                ));
+                lines.extend(p.partial_reasons.iter().map(|r| format!("   PARTIAL: {}", r)));
+                lines.join("\n")
+            }),
+        PullProvider::Bitbucket => pull_bitbucket_telemetry_csv(slug, out)
+            .map(|n| format!("✅ Pulled {} Bitbucket Pipelines step records -> {}", n, out.display())),
+        PullProvider::CircleCi => pull_circleci_telemetry_csv(slug, &win.days.to_string(), out)
+            .map(|n| format!("✅ Pulled {} CircleCI v2 workflow insights -> {}", n, out.display())),
+    };
+    result.map_err(|cause| pull_failure_message(args.provider, slug, &cause))
+}
+
+fn pull_failure_message(provider: PullProvider, slug: &str, cause: &str) -> String {
+    format!(
+        "{} telemetry pull failed for `{}`: {}. Check the project path, your network, and that {} is set to a read-only token with access to it, then retry.",
+        provider.name(),
+        slug,
+        cause,
+        provider.token_hint()
+    )
+}
+
+#[cfg(test)]
+mod pull_cli_tests {
+    use super::*;
+
+    fn argv(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn out_file_and_out_are_equivalent() {
+        let a = parse_telemetry_pull_args(&argv(&[
+            "pull",
+            "--circleci",
+            "org/repo",
+            "--out-file",
+            "x.csv",
+        ]))
+        .unwrap();
+        let b =
+            parse_telemetry_pull_args(&argv(&["pull", "--circleci", "org/repo", "--out", "x.csv"]))
+                .unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.out_csv, PathBuf::from("x.csv"));
+        assert_eq!(a.provider, PullProvider::CircleCi);
+        assert_eq!(a.slug, "org/repo");
+    }
+
+    #[test]
+    fn defaults_when_optional_flags_absent() {
+        let a = parse_telemetry_pull_args(&argv(&["pull", "--gitlab", "group/proj"])).unwrap();
+        assert_eq!(a.provider, PullProvider::GitLab);
+        assert_eq!(a.out_csv, PathBuf::from(".minici/vendor_telemetry.csv"));
+        assert_eq!(a.window.resolve(0).unwrap().days, 30);
+        assert_eq!(a.max_runs, 300);
+        assert_eq!(a.path, PathBuf::from("."));
+        assert_eq!(a.window_end, None);
+    }
+
+    #[test]
+    fn every_provider_flag_is_accepted() {
+        for (flag, provider) in [
+            ("--repo", PullProvider::GitHub),
+            ("--gitlab", PullProvider::GitLab),
+            ("--bitbucket", PullProvider::Bitbucket),
+            ("--circleci", PullProvider::CircleCi),
+        ] {
+            let a = parse_telemetry_pull_args(&argv(&["pull", flag, "org/repo"])).unwrap();
+            assert_eq!(a.provider, provider, "{}", flag);
+        }
+    }
+
+    #[test]
+    fn numeric_and_window_flags_parse() {
+        let a = parse_telemetry_pull_args(&argv(&[
+            "pull",
+            "--repo",
+            "o/r",
+            "--days",
+            "7",
+            "--max-runs",
+            "50",
+            "--end",
+            "2026-11-01",
+            "--path",
+            "/tmp/x",
+        ]))
+        .unwrap();
+        assert_eq!(a.window.resolve(0).unwrap().days, 7);
+        assert_eq!(a.max_runs, 50);
+        assert_eq!(a.window_end.as_deref(), Some("2026-11-01"));
+        assert_eq!(a.path, PathBuf::from("/tmp/x"));
+        let b =
+            parse_telemetry_pull_args(&argv(&["pull", "--repo", "o/r", "--window-days", "365"]))
+                .unwrap();
+        assert_eq!(b.window.resolve(0).unwrap().days, 365);
+    }
+
+    #[test]
+    fn usage_errors_are_rejected() {
+        let cases: Vec<Vec<&str>> = vec![
+            vec![],
+            vec!["--circleci", "org/repo"],
+            vec!["pull"],
+            vec!["pull", "--circleci"],
+            vec!["pull", "--circleci", "--out-file", "x.csv"],
+            vec!["pull", "--circleci", "org/repo", "--out"],
+            vec!["pull", "--circleci", "org/repo", "--bogus"],
+            vec!["pull", "--circleci", "org"],
+            vec!["pull", "--circleci", "org/"],
+            vec!["pull", "--circleci", "org/repo", "--days", "0"],
+            vec!["pull", "--circleci", "org/repo", "--days", "366"],
+            vec!["pull", "--circleci", "org/repo", "--days", "abc"],
+            vec!["pull", "--circleci", "org/repo", "--max-runs", "0"],
+            vec!["pull", "--circleci", "org/repo", "--gitlab", "g/p"],
+            vec!["pull", "--circleci", "org/repo", "stray"],
+        ];
+        for case in cases {
+            assert!(
+                parse_telemetry_pull_args(&argv(&case)).is_err(),
+                "expected usage error for {:?}",
+                case
+            );
+        }
+    }
+
+    #[test]
+    fn usage_error_exits_2_and_fetch_failure_exits_1() {
+        assert_eq!(run_telemetry_pull(&argv(&["pull"])), PULL_EXIT_USAGE);
+        assert_eq!(
+            run_telemetry_pull(&argv(&["pull", "--out-file"])),
+            PULL_EXIT_USAGE
+        );
+        assert_eq!(
+            run_telemetry_pull(&argv(&["pull", "--bogus", "x"])),
+            PULL_EXIT_USAGE
+        );
+        assert_eq!(exit_code_for_pull(&Ok("✅ done".to_string())), PULL_EXIT_OK);
+        assert_eq!(
+            exit_code_for_pull(&Err("boom".to_string())),
+            PULL_EXIT_FAILURE
+        );
+    }
+
+    #[test]
+    fn failure_message_names_provider_and_token_and_never_shows_success() {
+        let msg = pull_failure_message(
+            PullProvider::CircleCi,
+            "org/repo",
+            "Failed to reach CircleCI v2 Insights API for gh/org/repo",
+        );
+        assert!(msg.starts_with("CircleCI telemetry pull failed"));
+        assert!(msg.contains("CIRCLECI_TOKEN"));
+        assert!(!msg.contains('✓') && !msg.contains('✅'));
     }
 }

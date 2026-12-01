@@ -15,6 +15,7 @@
 //!                         backed by `~/.minici/cloud_prices.json` + upstream cloud pricing GraphQL sync.
 
 use crate::catalog::{lookup_infracost_cloud_spec, resolve_runner_sku};
+use crate::curl_auth::{self, Auth, Provider};
 use crate::engine::{json_escape, ExpandedJobCost};
 use std::env;
 use std::fs;
@@ -189,7 +190,7 @@ pub trait CiProvider {
             if is_fork_mr {
                 0.008
             } else {
-                0.50
+                crate::assumptions::get("gitlab.public_project_cost_factor")
             }
         } else {
             1.0
@@ -648,7 +649,7 @@ pub struct CloudInstanceQuote {
     pub ram_gb: f64,
     pub on_demand_hourly_usd: f64,
     pub spot_hourly_usd: f64,
-    pub source: String, // "hot_cache" | "live_cloud_graphql" | "embedded_seed"
+    pub source: String, // "hot_cache" | "live_cloud_graphql" | "embedded_seed" | "estimated_family_rate"
 }
 
 impl CloudInstanceQuote {
@@ -1230,6 +1231,27 @@ pub fn resolve_cloud_instance_price(
     region: &str,
     allow_network: bool,
 ) -> CloudInstanceQuote {
+    // Entitled + online: the MiniCI route (`GET /v1/cloud/price`, 2s budget) supplies the on-demand rate.
+    // Any miss keeps the local resolution, so the route never makes a quote worse than before.
+    let local = resolve_cloud_instance_price_inner(instance_type, region, false);
+    if allow_network && local.vendor == "aws" && std::env::var("MINICI_NO_UPDATE").map(|v| v != "1").unwrap_or(true) {
+        let (key, api_url) = crate::load_saved_cloud_credentials();
+        let route = crate::catalog_remote::live_cloud_price(key.is_some(), || {
+            key.as_deref().and_then(|k| {
+                crate::catalog_remote::fetch_cloud_price(&api_url, k, "aws", &local.region, &local.instance_type)
+            })
+        });
+        if let Some(usd) = route {
+            return CloudInstanceQuote { on_demand_hourly_usd: usd, source: "live_cloud_route".to_string(), ..local };
+        }
+    }
+    if allow_network {
+        return resolve_cloud_instance_price_inner(instance_type, region, true);
+    }
+    local
+}
+
+fn resolve_cloud_instance_price_inner(instance_type: &str, region: &str, allow_network: bool) -> CloudInstanceQuote {
     let raw_lower = instance_type.trim().to_ascii_lowercase();
     let detected_vendor = infer_cloud_vendor(&raw_lower);
     let lower_inst = strip_cloud_vendor_prefix(&raw_lower).to_string();
@@ -1275,25 +1297,13 @@ pub fn resolve_cloud_instance_price(
                 "{{\"query\":\"{{ products(filter: {{ vendorName: \\\"{}\\\", service: \\\"{}\\\", region: \\\"{}\\\", attributeFilters: {} }}) {{ onDemand: prices(filter: {{ purchaseOption: \\\"on_demand\\\" }}) {{ USD }} spot: prices(filter: {{ purchaseOption: \\\"spot\\\" }}) {{ USD }} }} }}\"}}",
                 vendor, service, lower_reg, attr_filters
             );
-            if let Ok(out) = Command::new("curl")
-                .args([
-                    "-fsSL",
-                    "--connect-timeout",
-                    "2",
-                    "-m",
-                    "4",
-                    "-X",
-                    "POST",
-                    "-H",
-                    "Content-Type: application/json",
-                    "-H",
-                    &format!("X-Api-Key: {}", api_key),
-                    "-d",
-                    &gql,
-                    "https://pricing.api.infracost.io/graphql",
-                ])
-                .output()
-            {
+            let auth = Auth::named(Provider::Infracost, "X-Api-Key", &api_key);
+            if let Ok(out) = curl_auth::request(
+                "https://pricing.api.infracost.io/graphql",
+                &["-fsSL", "--connect-timeout", "2", "-m", "4", "-X", "POST", "-H", "Content-Type: application/json"],
+                Some(&auth),
+                Some(&gql),
+            ) {
                 if out.status.success() {
                     let body = String::from_utf8_lossy(&out.stdout);
                     if let Some(usd_hr) = extract_named_graphql_usd(&body, "\"onDemand\":")
@@ -1432,7 +1442,7 @@ pub fn resolve_cloud_instance_price(
         ram_gb: sku.ram_gb,
         on_demand_hourly_usd: od_hr,
         spot_hourly_usd: sp_hr,
-        source: "embedded_seed".to_string(),
+        source: "estimated_family_rate".to_string(),
     }
 }
 

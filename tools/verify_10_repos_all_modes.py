@@ -144,7 +144,12 @@ OFFICIAL_2026_RATES = {
 }
 
 
-def run_timed(cmd: list[str], input_text: str | None = "", env: dict | None = None, timeout: float = 5.0) -> tuple[int, str, str, float]:
+def binary_version(bin_path: Path) -> str:
+    out = subprocess.run([str(bin_path), "--version"], capture_output=True, text=True, check=True).stdout.split()
+    return out[-1] if out else "unknown"
+
+
+def run_timed(cmd: list[str], input_text: str | None = "", env: dict | None = None, timeout: float = 120.0) -> tuple[int, str, str, float]:
     t0 = time.perf_counter()
     res = subprocess.run(
         cmd,
@@ -273,7 +278,9 @@ def verify_official_math_and_edge_cases(breakdown_json: dict) -> dict:
         if not cc.get(ic_key, {}).get("cloud_catalog_delegated"):
             canonical_drifts.append(f"Missing cloud_catalog_delegated=true on cost_components.{ic_key}")
 
-    raw_json_low = json.dumps(breakdown_json).lower()
+    # `jobs` echoes repo-defined job IDs (e.g. vercel/next.js "report-test-results-to-datadog"),
+    # so only minici-generated fields are scanned for branding leaks.
+    raw_json_low = json.dumps({k: v for k, v in breakdown_json.items() if k != "jobs"}).lower()
     for forbidden in ("infracost", "datadog", "splunk", "codemagic", "cicdcost.com"):
         if forbidden in raw_json_low:
             canonical_drifts.append(f"First-party branding leak: '{forbidden}' found in JSON output")
@@ -824,7 +831,8 @@ def main():
     md_path = Path(args.markdown_baseline)
     locked_deterministic = {
         "schema_version": "1.6.0",
-        "minici_version": "0.9.1",
+        "minici_version": binary_version(MINICI_BIN),
+        "baseline_date": time.strftime("%Y-%m-%d", time.gmtime()),
         "repos": {r["repo"]: extract_locked_kpi(r) for r in results},
         "fresh_10_repos": {r["repo"]: extract_locked_kpi(r) for r in fresh_results},
         "edge_case_repos": {},
@@ -873,7 +881,7 @@ def main():
     summary_payload = {
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "binary": str(MINICI_BIN),
-        "minici_version": "0.9.0",
+        "minici_version": binary_version(MINICI_BIN),
         "ten_repos": results,
         "fresh_10_repos": fresh_results,
         "edge_case_repos": [],

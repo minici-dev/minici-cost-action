@@ -1,7 +1,7 @@
 //! Unified Markdown, Table, HTML, CSV, Slack Block Kit & Launch Pack Renderer
 //! (`crates/minici/src/renderer.rs` — Zero External Dependencies).
 
-use crate::engine::{json_escape, normalize_ci_path, BreakdownReport, DiffReport};
+use crate::engine::{json_escape, normalize_ci_path, BreakdownReport, DiffReport, MeasuredJobRow};
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -272,51 +272,264 @@ fn primary_change_request_label(providers: &[String]) -> &'static str {
     }
 }
 
-pub fn render_cli_compact_summary(r: &BreakdownReport) -> String {
-    render_cli_compact_summary_with_opts(r, use_ascii_mode(), show_full_job_table())
+/// Window block shared by every breakdown output: the period, measured totals, and the projection basis.
+fn window_summary_lines(r: &BreakdownReport) -> Vec<String> {
+    match &r.window_metrics {
+        Some(m) => {
+            let mut lines = m.summary_lines();
+            lines.push(format!("Monthly basis  : {} (30-day projection)", m.window.projection_basis()));
+            if !r.measured_unmapped_runner_labels.is_empty() {
+                lines.push(format!(
+                    "Unpriced runners : {} (no catalog rate or unclassified; $0)",
+                    r.measured_unmapped_runner_labels.join(", ")
+                ));
+            }
+            lines
+        }
+        None => vec![
+            "Window          : not measured (static estimate; use --window 7d, --date YYYY-MM-DD, or --live)".to_string(),
+            "Monthly basis   : static assumptions (PRs/week x 4.33 x pushes/PR)".to_string(),
+        ],
+    }
 }
 
-pub fn render_cli_compact_summary_with_opts(
-    r: &BreakdownReport,
-    ascii_mode: bool,
-    force_full_table: bool,
-) -> String {
-    let g = glyphs_for(ascii_mode);
-    if r.total_workflows == 0 {
-        return format!("{} minici: Skipped (0 CI workflow files found)", g.check);
+/// One-line Markdown window block (period, counts, billed minutes, projection basis).
+fn window_markdown_block(r: &BreakdownReport) -> String {
+    match &r.window_metrics {
+        Some(m) => format!(
+            "> **Window:** {} · **Runs:** {} · **Job runs:** {} ({} jobs incl. skipped) · **Billed:** {} min · **Failure rate:** {}% · **Monthly:** {} (30-day projection)\n\n",
+            m.window.caption(),
+            m.runs_label(),
+            m.job_runs,
+            m.jobs_all,
+            m.billed_minutes,
+            crate::window::fmt_pct(m.failure_rate_pct),
+            m.window.projection_basis()
+        ),
+        None => "> **Window:** not measured (static estimate; use `--window 7d`, `--date YYYY-MM-DD`, or `--live`)\n\n".to_string(),
     }
+}
 
-    let repo_info = detect_repo_identity(&r.target_path, ascii_mode);
-    let mode_env = std::env::var("MINICI_CUSTOMER_MODE").unwrap_or_default();
-    let is_owner_mode = mode_env == "0" || mode_env.eq_ignore_ascii_case("false");
-    let is_explicit_customer_mode = mode_env == "1" || mode_env.eq_ignore_ascii_case("true");
-    let customer_mode = !is_owner_mode;
+/// Inserts `block` after the first line, so a leading `<!-- minici-cost-comment -->` marker stays first.
+fn insert_after_first_line(body: String, block: &str) -> String {
+    match body.find('\n') {
+        Some(i) => format!("{}\n{}{}", &body[..i], block, &body[i + 1..]),
+        None => format!("{}\n{}", body, block),
+    }
+}
 
-    let view_suffix = if is_owner_mode {
-        " [OWNER / INTERNAL DEBUG VIEW]"
-    } else if is_explicit_customer_mode {
-        " [CUSTOMER LAUNCH VIEW]"
+
+// ---- Trust helpers: MEASURED vs ESTIMATED labelling, quota phrasing, assumptions footer ----
+
+/// True when figures come from real run history / billing CSV rather than YAML + assumptions.
+pub(crate) fn is_measured(r: &BreakdownReport) -> bool {
+    // A synced window whose headline stayed on the YAML estimate (partial window) is not a measured headline.
+    if r.window_metrics.is_some() && r.headline_basis == "static_estimate" {
+        return false;
+    }
+    !r.provenance_mode.is_empty() && r.provenance_mode != "static_heuristic"
+}
+
+/// Short basis tag: `[measured]` or `[est.]`.
+pub(crate) fn basis_tag(r: &BreakdownReport) -> &'static str {
+    if is_measured(r) {
+        "[measured]"
     } else {
-        ""
-    };
+        "[est.]"
+    }
+}
 
-    let prov_badge = if r.provenance_mode != "static_heuristic" {
-        format!("{}{}", g.sep, r.provenance_mode)
+/// Dev wait-time cost is always a model (hourly rate x context-switch loss), never measured.
+pub(crate) const DEV_WAIT_TAG: &str = "[est.]";
+
+/// Quota phrasing: never a runaway percent. Over 100% -> "uses Nx the 2,000 free minutes".
+pub(crate) fn quota_phrase(burn_pct: f64, used_mins: f64, included_mins: f64) -> String {
+    if burn_pct > 100.0 && included_mins > 0.0 {
+        format!(
+            "uses {:.0}x the {} free minutes, exceeds the free tier by {} min",
+            used_mins / included_mins,
+            group_thousands(included_mins),
+            group_thousands((used_mins - included_mins).max(0.0))
+        )
     } else {
+        format!("{:.1}% of monthly quota", burn_pct)
+    }
+}
+
+/// Quota burn as a compact value (Slack/markdown tables).
+pub(crate) fn quota_short(burn_pct: f64, used_mins: f64, included_mins: f64) -> String {
+    if burn_pct > 100.0 && included_mins > 0.0 {
+        format!("{:.0}x the {} free min", used_mins / included_mins, group_thousands(included_mins))
+    } else {
+        format!("{:.1}%", burn_pct)
+    }
+}
+
+pub(crate) fn group_thousands(v: f64) -> String {
+    let n = v.round() as i64;
+    let digits = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 {
+        format!("-{}", out)
+    } else {
+        out
+    }
+}
+
+/// Percent change string like ` (+12.0%)`; empty when the base is zero/tiny or the percent is absurd,
+/// so readers only see the absolute delta.
+pub(crate) fn pct_change_suffix(base_usd: f64, delta_pct: f64) -> String {
+    if base_usd < 1.0 || !delta_pct.is_finite() || delta_pct.abs() > 1000.0 {
         String::new()
+    } else {
+        format!(" ({}{:.1}%)", if delta_pct >= 0.0 { "+" } else { "-" }, delta_pct.abs())
+    }
+}
+
+/// Dev wait-time cost in PR/Slack comments is opt-in (least defensible number).
+pub(crate) fn comment_dev_wait_enabled() -> bool {
+    matches!(
+        std::env::var("MINICI_COMMENT_DEV_WAIT").ok().as_deref(),
+        Some("1") | Some("true") | Some("TRUE")
+    )
+}
+
+/// One-line, checkable arithmetic behind the "saves $X/mo" recommendation.
+pub(crate) fn savings_arithmetic(r: &BreakdownReport) -> Option<String> {
+    let cc = &r.cost_components;
+    if r.billed_mins_per_run <= 0.0 || r.monthly_runs <= 0.0 {
+        return None;
+    }
+    let blended = r.gross_compute_cost_per_run_usd / r.billed_mins_per_run;
+    let job_count = if r.headline_basis == "measured" { r.measured_job_rows.len() } else { r.total_expanded_matrix_jobs };
+    let current = format!(
+        "current = {:.1} billed min/run ({} jobs) x ${:.4}/min blended x {:.0} runs = ${:.2}/mo",
+        r.billed_mins_per_run,
+        job_count,
+        blended,
+        r.monthly_runs,
+        r.gross_compute_cost_per_run_usd * r.monthly_runs
+    );
+    let arm = crate::engine::arm64_migration_savings_usd(cc);
+    if arm >= 1.0 && cc.linux_mins_per_run > 0.0 {
+        let delta = arm / (cc.linux_mins_per_run * r.monthly_runs);
+        return Some(format!(
+            "ARM64: {:.1} Linux min/run x ${:.4}/min rate cut x {:.0} runs = ${:.2}/mo; {}",
+            cc.linux_mins_per_run, delta, r.monthly_runs, arm, current
+        ));
+    }
+    let alt = if r.exceeds_5000m_self_hosted_breakeven {
+        Some((r.monthly_blacksmith_cost_usd, "High-Speed Runner"))
+    } else {
+        None
     };
+    alt.map(|(cost, name)| {
+        format!(
+            "{}: ${:.2}/mo current - ${:.2}/mo {} = ${:.2}/mo saved; {}",
+            name,
+            r.gross_monthly_compute_cost_usd,
+            cost,
+            name,
+            (r.gross_monthly_compute_cost_usd - cost).max(0.0),
+            current
+        )
+    })
+}
+
+/// Compact one-line assumptions for Slack / terse surfaces.
+pub(crate) fn assumptions_short(r: &BreakdownReport) -> String {
+    format!(
+        "{} {:.0} runs/mo ({:.0} PRs/wk x {:.0} pushes/PR x 4.33), region {}. Change: --prs-per-week --pushes-per-pr --region --dev-hourly-rate",
+        basis_tag(r),
+        r.monthly_runs,
+        r.usage.prs_per_week,
+        r.usage.pushes_per_pr,
+        std::env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string())
+    )
+}
+
+/// Slack 4th field: dev wait cost only when explicitly enabled, otherwise assumptions.
+pub(crate) fn slack_fourth_field(label_wait: &str, wait_val: String, r: &BreakdownReport) -> (String, String) {
+    if comment_dev_wait_enabled() {
+        (label_wait.to_string(), wait_val)
+    } else {
+        ("Assumptions".to_string(), assumptions_short(r))
+    }
+}
+
+/// One entry per input behind an estimate: (label, value, how to change it).
+pub(crate) fn assumption_rows(r: &BreakdownReport) -> Vec<(String, String, String)> {
+    let region = std::env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
+    let mut rows = vec![
+        (
+            "Runs / month".to_string(),
+            format!(
+                "{:.0}{}",
+                r.monthly_runs,
+                if is_measured(r) { " (measured from run history)" } else { " (= PRs/week x pushes/PR x 4.33)" }
+            ),
+            "--prs-per-week, --pushes-per-pr (or --live / --billing-csv for measured)".to_string(),
+        ),
+        ("PRs / week".to_string(), format!("{:.0}", r.usage.prs_per_week), "--prs-per-week <NUM>".to_string()),
+        ("Pushes / PR".to_string(), format!("{:.0}", r.usage.pushes_per_pr), "--pushes-per-pr <NUM>".to_string()),
+        (
+            "Dev hourly rate".to_string(),
+            format!("${:.0}/hr", r.usage.dev_hourly_rate_usd),
+            "--dev-hourly-rate <USD> (0 disables wait-time cost)".to_string(),
+        ),
+        (
+            "Context-switch loss".to_string(),
+            "40% of wait time (DORA-anchored)".to_string(),
+            "fixed model constant; --dev-hourly-rate 0 removes it".to_string(),
+        ),
+        ("Region".to_string(), region, "--region <REGION>".to_string()),
+    ];
+    if r.headline_basis == "measured" {
+        // What-if figures start from measured minutes, but the alternative runner rates are catalog estimates.
+        rows.push((
+            "What-if (ARM64, Blacksmith, spot)".to_string(),
+            "est. (measured billed minutes per runner label x alternative catalog rate)".to_string(),
+            "catalog rates; not measured".to_string(),
+        ));
+    }
+    rows
+}
+
+/// Self-hosted idle waste is only meaningful when the repo runs self-hosted jobs. GitHub-hosted-only repos omit it.
+pub(crate) fn shows_self_hosted_idle(r: &BreakdownReport) -> bool {
+    r.cost_components.monthly_always_on_idle_waste_usd > 0.0
+        && r.jobs.iter().any(|j| j.provider.starts_with("self-hosted") || j.runner_label.to_ascii_lowercase().contains("self-hosted"))
+}
+
+pub(crate) fn render_assumptions_text(r: &BreakdownReport) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "Project: {} ({} workflow(s), {} expanded jobs{}{:.2} ms{}){}\n\n",
-        repo_info,
-        r.total_workflows,
-        r.total_expanded_matrix_jobs,
-        g.sep,
-        r.execution_time_ms,
-        prov_badge,
-        view_suffix
+        "\n Assumptions ({} figures marked [est.] use these inputs)\n",
+        if is_measured(r) { "only some" } else { "all" }
     ));
+    for (k, v, f) in assumption_rows(r) {
+        out.push_str(&format!("   - {:<20}: {:<44} change: {}\n", k, v, f));
+    }
+    out
+}
 
+pub(crate) fn render_assumptions_markdown(r: &BreakdownReport) -> String {
+    let mut out = String::from("\n#### Assumptions\n\n_Lines tagged `est.` come from workflow YAML plus these inputs; `measured` lines come from run history or a billing CSV._\n\n| Input | Value | Change with |\n| :--- | :--- | :--- |\n");
+    for (k, v, f) in assumption_rows(r) {
+        out.push_str(&format!("| {} | `{}` | `{}` |\n", k, v, f));
+    }
+    out
+}
+
+
+/// Static-mode job table: YAML jobs apportioned by weight, with the total row.
+fn static_cli_job_table(r: &BreakdownReport, g: &GlyphSet, force_full_table: bool, out: &mut String) {
     let mat_hdr = format!("MATRIX {} RUNNER", g.times);
     let r42: String = std::iter::repeat(g.rule_char).take(42).collect();
     let r24: String = std::iter::repeat(g.rule_char).take(24).collect();
@@ -417,8 +630,8 @@ pub fn render_cli_compact_summary_with_opts(
         "paid tier"
     };
     let total_label = format!(
-        "OVERALL TOTAL ({:.0} runs/mo{}{})",
-        r.monthly_runs, g.sep, tier_short
+        "OVERALL TOTAL ({:.0} runs/mo{}{}{}{})",
+        r.monthly_runs, g.sep, tier_short, g.sep, if is_measured(r) { "measured" } else { "est." }
     );
     let total_label_trunc = if total_label.chars().count() > 42 {
         let t: String = total_label.chars().take(39).collect();
@@ -440,6 +653,180 @@ pub fn render_cli_compact_summary_with_opts(
         tot_mo_col
     ));
 
+}
+
+/// Static-mode note: flags a ranking whose top rows tie, so no single job stands out.
+fn static_reading_tip(r: &BreakdownReport, g: &GlyphSet, force_full_table: bool, out: &mut String) {
+    let app_costs = r.apportioned_job_monthly_costs();
+    let max_default_rows = 15usize;
+    let full_table = force_full_table || r.jobs.len() <= max_default_rows;
+    let display_indices: Vec<usize> = if full_table {
+        (0..r.jobs.len()).collect()
+    } else {
+        ranked_job_indices(r).into_iter().take(max_default_rows).collect()
+    };
+    if !full_table && r.jobs.len() > max_default_rows && display_indices.len() >= 3 {
+        let first = app_costs[display_indices[0]];
+        let last = app_costs[display_indices[display_indices.len() - 1]];
+        if (first - last).abs() < 0.005 {
+            out.push_str(&format!(
+                " {} Reading tip    : The top {} rows tie at ${:.2}/mo, so this ranking does not identify a single top job. Tied rows are usually jobs that call a reusable workflow (`uses:`) whose contents are priced at a flat default. Run with --all, or analyze the called workflow file directly.\n",
+                g.bullet,
+                display_indices.len(),
+                first
+            ));
+        }
+    }
+}
+
+/// Measured-mode job table: GitHub job names with real billed minutes, the runner-label totals, and the
+/// YAML jobs that did not run. Monthly cents are apportioned, so the rows sum exactly to the headline.
+fn measured_cli_job_table(r: &BreakdownReport, g: &GlyphSet, force_full_table: bool, out: &mut String) {
+    let ranked = ranked_measured_rows(r);
+    let max_default_rows = 15usize;
+    let shown = if force_full_table { ranked.len() } else { max_default_rows.min(ranked.len()) };
+    let rule = |n: usize| -> String { std::iter::repeat(g.rule_char).take(n).collect() };
+
+    out.push_str(&format!(
+        " {:<42}  {:<24}  {:>11}  {:>10}  {:>10}  {:>13}\n",
+        "WORKFLOW / JOB", "RUNNER", "BILLED MINS", "RATE/MIN", "JOB RUNS", "MONTHLY COST"
+    ));
+    out.push_str(&format!(
+        " {:<42}  {:<24}  {:>11}  {:>10}  {:>10}  {:>13}\n",
+        rule(42), rule(24), rule(11), rule(10), rule(10), rule(13)
+    ));
+    for row in ranked.iter().take(shown) {
+        let wf_job_raw = format!("{}{}{}", row.workflow, g.sep, row.name);
+        let wf_job = truncate_chars(&wf_job_raw, 42);
+        let runner = truncate_chars(if row.runner.is_empty() { "(no label)" } else { &row.runner }, 24);
+        let rate = if row.mapped { format!("${:.4}/m", row.rate_per_min_usd) } else { "unpriced".to_string() };
+        out.push_str(&format!(
+            " {:<42}  {:<24}  {:>11}  {:>10}  {:>10}  {:>13}\n",
+            wf_job,
+            runner,
+            format!("{}m", row.billed_mins),
+            rate,
+            row.job_runs,
+            format!("${:.2}/mo", row.monthly_usd)
+        ));
+    }
+    if ranked.len() > shown {
+        let hidden = &ranked[shown..];
+        let hidden_mins: u64 = hidden.iter().map(|row| row.billed_mins).sum();
+        let hidden_usd: f64 = hidden.iter().map(|row| row.monthly_usd).sum();
+        out.push_str(&format!(
+            " {:<42}  {:<24}  {:>11}  {:>10}  {:>10}  {:>13}\n",
+            format!("... +{} lower-cost job(s) (--all)", hidden.len()),
+            "",
+            format!("{}m", hidden_mins),
+            g.emdash,
+            "",
+            format!("${:.2}/mo", hidden_usd)
+        ));
+    }
+
+    let tier_short = if r.effective_tier.starts_with("free")
+        || r.effective_tier.starts_with("public-free")
+        || r.effective_tier.contains("within included quota")
+    {
+        "free tier"
+    } else {
+        "paid tier"
+    };
+    let total_label = format!("OVERALL TOTAL ({:.0} runs/mo{}{}{}measured)", r.monthly_runs, g.sep, tier_short, g.sep);
+    let total_mins: u64 = r.measured_job_rows.iter().map(|row| row.billed_mins).sum();
+    out.push_str(&format!(
+        " {:<42}  {:<24}  {:>11}  {:>10}  {:>10}  {:>13}\n\n",
+        truncate_chars(&total_label, 42),
+        format!("{} job(s)", r.measured_job_rows.len()),
+        format!("{}m", total_mins),
+        g.emdash,
+        format!("${:.3}", r.gross_compute_cost_per_run_usd),
+        format!("${:.2}/mo", r.gross_monthly_compute_cost_usd)
+    ));
+
+    out.push_str(&format!(
+        "YAML jobs with no run in window: {} (not priced; matched by job id)\n",
+        r.yaml_jobs_not_run_in_window
+    ));
+}
+
+/// Measured rows, most expensive first (then most billed minutes).
+fn ranked_measured_rows(r: &BreakdownReport) -> Vec<&MeasuredJobRow> {
+    let mut ranked: Vec<&MeasuredJobRow> = r.measured_job_rows.iter().collect();
+    ranked.sort_by(|a, b| {
+        b.monthly_usd
+            .partial_cmp(&a.monthly_usd)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.billed_mins.cmp(&a.billed_mins))
+    });
+    ranked
+}
+
+/// Truncates to `max` characters, ending with `...` when cut.
+fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() > max {
+        let head: String = s.chars().take(max.saturating_sub(3)).collect();
+        format!("{}...", head)
+    } else {
+        s.to_string()
+    }
+}
+
+pub fn render_cli_compact_summary(r: &BreakdownReport) -> String {
+    render_cli_compact_summary_with_opts(r, use_ascii_mode(), show_full_job_table())
+}
+
+pub fn render_cli_compact_summary_with_opts(
+    r: &BreakdownReport,
+    ascii_mode: bool,
+    force_full_table: bool,
+) -> String {
+    let g = glyphs_for(ascii_mode);
+    if r.total_workflows == 0 {
+        return format!("{} minici: Skipped (0 CI workflow files found)", g.check);
+    }
+
+    let repo_info = detect_repo_identity(&r.target_path, ascii_mode);
+    let mode_env = std::env::var("MINICI_CUSTOMER_MODE").unwrap_or_default();
+    let is_owner_mode = mode_env == "0" || mode_env.eq_ignore_ascii_case("false");
+    let is_explicit_customer_mode = mode_env == "1" || mode_env.eq_ignore_ascii_case("true");
+    let customer_mode = !is_owner_mode;
+
+    let view_suffix = if is_owner_mode {
+        " [OWNER / INTERNAL DEBUG VIEW]"
+    } else if is_explicit_customer_mode {
+        " [CUSTOMER LAUNCH VIEW]"
+    } else {
+        ""
+    };
+
+    let prov_badge = if r.provenance_mode != "static_heuristic" {
+        format!("{}{}", g.sep, r.provenance_mode)
+    } else {
+        String::new()
+    };
+    let mut out = String::new();
+    out.push_str(&format!(
+        "Project: {} ({} workflow(s), {} expanded jobs{}{:.2} ms{}){}\n\n",
+        repo_info,
+        r.total_workflows,
+        r.total_expanded_matrix_jobs,
+        g.sep,
+        r.execution_time_ms,
+        prov_badge,
+        view_suffix
+    ));
+    for line in window_summary_lines(r) {
+        out.push_str(&format!("{}\n", line));
+    }
+    out.push('\n');
+
+    if is_measured(r) && r.headline_basis == "measured" {
+        measured_cli_job_table(r, &g, force_full_table, &mut out);
+    } else {
+        static_cli_job_table(r, &g, force_full_table, &mut out);
+    }
     let cc = &r.cost_components;
     let rounding_suffix = if cc.rounding_tax_mins_per_run > 0.0 {
         format!(
@@ -451,35 +838,38 @@ pub fn render_cli_compact_summary_with_opts(
     };
     if r.free_tier_included_mins.is_infinite() {
         out.push_str(&format!(
-            " {} Free-Tier Quota  : {:.0} mins (unlimited public quota){}Net Billed: ${:.2}/mo{}\n",
+            " {} Free-Tier Quota  : {} {:.0} mins (unlimited public quota){}{}{}\n",
             g.bullet,
+            basis_tag(r),
             r.monthly_billed_mins,
             g.sep,
-            r.net_billed_monthly_compute_cost_usd,
+            r.billed_display(),
             rounding_suffix
         ));
     } else if (cc.monthly_os_weighted_free_tier_mins - r.monthly_billed_mins).abs() > 0.5
         && cc.monthly_os_weighted_free_tier_mins > 0.0
     {
         out.push_str(&format!(
-            " {} Free-Tier Quota  : {:.0} / {:.0} pool mins ({:.1}% of monthly quota){}Net Billed: ${:.2}/mo{}\n",
+            " {} Free-Tier Quota  : {} {:.0} / {:.0} pool mins ({}){}{}{}\n",
             g.bullet,
+            basis_tag(r),
             cc.monthly_os_weighted_free_tier_mins,
             r.free_tier_included_mins,
-            r.free_tier_quota_burn_pct,
+            quota_phrase(r.free_tier_quota_burn_pct, cc.monthly_os_weighted_free_tier_mins, r.free_tier_included_mins),
             g.sep,
-            r.net_billed_monthly_compute_cost_usd,
+            r.billed_display(),
             rounding_suffix
         ));
     } else {
         out.push_str(&format!(
-            " {} Free-Tier Quota  : {:.0} / {:.0} mins ({:.1}% of monthly quota){}Net Billed: ${:.2}/mo{}\n",
+            " {} Free-Tier Quota  : {} {:.0} / {:.0} mins ({}){}{}{}\n",
             g.bullet,
+            basis_tag(r),
             r.monthly_billed_mins,
             r.free_tier_included_mins,
-            r.free_tier_quota_burn_pct,
+            quota_phrase(r.free_tier_quota_burn_pct, r.monthly_billed_mins, r.free_tier_included_mins),
             g.sep,
-            r.net_billed_monthly_compute_cost_usd,
+            r.billed_display(),
             rounding_suffix
         ));
     }
@@ -504,9 +894,13 @@ pub fn render_cli_compact_summary_with_opts(
     } else {
         String::new()
     };
+    if !(is_measured(r) && r.headline_basis == "measured") {
+        static_reading_tip(r, &g, force_full_table, &mut out);
+    }
     out.push_str(&format!(
-        " {} Dev Wait-Time    : {:.1}m critical path (${:.2}/run{}${:.2}/mo at 40% DORA context-switch loss){}\n",
+        " {} Dev Wait-Time    : {} {:.1}m critical path (${:.2}/run{}${:.2}/mo at 40% context-switch loss){}\n",
         g.bullet,
+        DEV_WAIT_TAG,
         r.critical_path_wait_mins_per_run,
         r.dev_wait_cost_per_run_usd,
         g.sep,
@@ -628,14 +1022,14 @@ pub fn render_cli_compact_summary_with_opts(
 
     if !hygiene_parts.is_empty() {
         out.push_str(&format!(
-            " {} Pipeline Hygiene : {}\n",
+            " {} Pipeline Hygiene : [est.] {}\n",
             g.bullet,
             hygiene_parts.join(g.sep)
         ));
     }
     if !roi_and_safety_parts.is_empty() {
         out.push_str(&format!(
-            " {} Optimization ROI : {}\n",
+            " {} Optimization ROI : [est.] {}\n",
             g.bullet,
             roi_and_safety_parts.join(g.sep)
         ));
@@ -655,7 +1049,7 @@ pub fn render_cli_compact_summary_with_opts(
         } else {
             String::new()
         };
-        let idle_part = if cc.monthly_always_on_idle_waste_usd > 0.0 {
+        let idle_part = if shows_self_hosted_idle(r) {
             format!(
                 "{}Self-Hosted Idle: {:.0}% off-hours (${:.2}/mo waste)",
                 g.sep, cc.off_hours_idle_capacity_pct, cc.monthly_always_on_idle_waste_usd
@@ -665,8 +1059,9 @@ pub fn render_cli_compact_summary_with_opts(
         };
         let cr_lbl = primary_change_request_label(&r.detected_providers);
         out.push_str(&format!(
-            " {} Unit Economics   : ${:.2}/{}{}${:.2}/active dev/mo{}{}\n",
+            " {} Unit Economics   : {} ${:.2}/{}{}${:.2}/active dev/mo{}{}\n",
             g.bullet,
+            basis_tag(r),
             cc.cost_per_merged_pr_usd,
             cr_lbl,
             g.sep,
@@ -694,10 +1089,15 @@ pub fn render_cli_compact_summary_with_opts(
     }
 
     out.push_str(&format!(
-        " {} Recommendation   : {}",
+        " {} Recommendation   : [est.] {}",
         g.bullet,
         build_contextual_recommendation(r)
     ));
+    if let Some(basis) = savings_arithmetic(r) {
+        out.push_str(&format!("\n {} Savings Basis     : {}", g.bullet, basis));
+    }
+    out.push_str("\n");
+    out.push_str(&render_assumptions_text(r));
 
     if !customer_mode {
         let catalog_state = crate::catalog::pricing_catalog_status();
@@ -740,7 +1140,7 @@ pub fn render_cli_compact_summary_with_opts(
         ));
     }
 
-    out
+    out + &format!("\n{}\n", crate::assumptions::footer())
 }
 
 fn csv_escape(s: &str) -> String {
@@ -762,13 +1162,25 @@ pub fn html_escape(s: &str) -> String {
     out
 }
 
+/// Window columns appended to every CSV row, so each number carries its period (empty when not measured).
+fn csv_window_cells(r: &BreakdownReport) -> String {
+    match &r.window_metrics {
+        Some(m) => format!(
+            "{},{},{},{},{},{},{}",
+            m.window.from, m.window.to, m.window.timezone, m.window.days, m.window.mode, m.runs, m.job_runs
+        ),
+        None => ",,,,,,".to_string(),
+    }
+}
+
 pub fn render_breakdown_csv(r: &BreakdownReport) -> String {
-    let mut out = String::from("workflow_file,job_id,line_start,line_end,matrix_count,runner_label,provider,os,vcpus,raw_mins,billed_mins_total,rate_per_min_usd,cost_per_run_usd\n");
+    let mut out = String::from("workflow_file,job_id,line_start,line_end,matrix_count,runner_label,provider,os,vcpus,raw_mins,billed_mins_total,rate_per_min_usd,cost_per_run_usd,window_from,window_to,window_timezone,window_days,window_mode,window_runs,window_job_runs\n");
+    let window_cells = csv_window_cells(r);
     for j in &r.jobs {
         let ls = j.line_start.max(1);
         let le = j.line_end.max(ls);
         out.push_str(&format!(
-            "\"{}\",\"{}\",{},{},{},\"{}\",\"{}\",\"{}\",{},{:.2},{:.2},{:.4},{:.4}\n",
+            "\"{}\",\"{}\",{},{},{},\"{}\",\"{}\",\"{}\",{},{:.2},{:.2},{:.4},{:.4},{}\n",
             csv_escape(&normalize_ci_path(&j.workflow_file)),
             csv_escape(&j.job_id),
             ls,
@@ -781,7 +1193,8 @@ pub fn render_breakdown_csv(r: &BreakdownReport) -> String {
             j.est_raw_duration_mins_per_job,
             j.total_billed_mins_all_matrix,
             j.rate_per_min_usd,
-            j.run_compute_cost_usd
+            j.run_compute_cost_usd,
+            window_cells
         ));
     }
     out
@@ -864,6 +1277,26 @@ pub(crate) fn build_contextual_recommendation(r: &BreakdownReport) -> String {
 }
 
 pub fn render_breakdown_html(r: &BreakdownReport) -> String {
+    let body = render_breakdown_html_body(r);
+    let line = window_summary_lines(r)
+        .iter()
+        .map(|l| l.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"))
+        .collect::<Vec<_>>()
+        .join("<br>");
+    let block = format!(
+        "<div class=\"window\" style=\"margin:8px 0;padding:8px 12px;border-left:3px solid #6366f1\"><strong>Measured window</strong><br>{}</div>",
+        line
+    );
+    match body.find("<body") {
+        Some(i) => match body[i..].find('>') {
+            Some(j) => format!("{}{}{}", &body[..i + j + 1], block, &body[i + j + 1..]),
+            None => body,
+        },
+        None => format!("{}{}", block, body),
+    }
+}
+
+fn render_breakdown_html_body(r: &BreakdownReport) -> String {
     let mut rows = String::new();
     for j in &r.jobs {
         rows.push_str(&format!(
@@ -996,7 +1429,7 @@ pub fn render_breakdown_html(r: &BreakdownReport) -> String {
                 cc.container_images_built_count
             ));
         }
-        if cc.monthly_always_on_idle_waste_usd > 0.0 {
+        if shows_self_hosted_idle(r) {
             econ_parts.push(format!(
                 "Self-Hosted Idle: {:.0}% (<strong>${:.2}/mo</strong> waste)",
                 cc.off_hours_idle_capacity_pct, cc.monthly_always_on_idle_waste_usd
@@ -1072,13 +1505,46 @@ pub fn render_cli_compact_diff(d: &DiffReport) -> String {
 pub fn render_cli_compact_diff_with_opts(d: &DiffReport, ascii_mode: bool) -> String {
     let g = glyphs_for(ascii_mode);
     let sign = if d.delta_monthly_compute_usd >= 0.0 { "+" } else { "-" };
-    let pct_sign = if d.delta_monthly_compute_pct >= 0.0 { "+" } else { "" };
+    let pct_txt = pct_change_suffix(d.base_monthly_compute_usd, d.delta_monthly_compute_pct);
+    let tag = basis_tag(&d.head_report);
     let wait_sign = if d.delta_monthly_dev_wait_usd >= 0.0 { "+" } else { "-" };
     let is_gitlab = d.head_report.detected_providers.len() == 1
         && d.head_report.detected_providers[0] == "gitlab-ci";
     let cr_upper = if is_gitlab { "MERGE REQUEST" } else { "PULL REQUEST" };
     let cr_short = if is_gitlab { "MR Head" } else { "PR Head" };
     let rule: String = std::iter::repeat(g.rule_char).take(86).collect();
+    // Measured window: the base is what GitHub billed; the change is per-run YAML cost x measured runs (still `[est.]`).
+    let (window_txt, monthly_line) = match &d.measured {
+        Some(me) => {
+            let pct = if me.base_monthly_usd > 0.0 { me.delta_monthly_usd / me.base_monthly_usd * 100.0 } else { 0.0 };
+            (
+                me.window_caption.clone(),
+                format!(
+                    "[measured] ${:.2}/mo -> [est.] ${:.2}/mo ([est.] {}${:.2}/mo{})",
+                    me.base_monthly_usd,
+                    me.head_monthly_usd,
+                    if me.delta_monthly_usd >= 0.0 { "+" } else { "-" },
+                    me.delta_monthly_usd.abs(),
+                    pct_change_suffix(me.base_monthly_usd, pct)
+                ),
+            )
+        }
+        None => (
+            match &d.head_report.window_metrics {
+                Some(m) => m.window.caption(),
+                None => "not measured (static estimate)".to_string(),
+            },
+            format!(
+                "{} ${:.2}/mo -> ${:.2}/mo ({}${:.2}/mo{})",
+                tag,
+                d.base_monthly_compute_usd,
+                d.head_monthly_compute_usd,
+                sign,
+                d.delta_monthly_compute_usd.abs(),
+                pct_txt
+            ),
+        ),
+    };
 
     let changes_block = if d.job_changes.is_empty() {
         format!("   5. Key Change        : No workflow or matrix SKU changes between base and head.\n")
@@ -1109,12 +1575,13 @@ pub fn render_cli_compact_diff_with_opts(d: &DiffReport, ascii_mode: bool) -> St
          {} MINICI {} {} COST DIFF ({} {}{}Exit Code 0 Informational)\n\
          {}\n\
            Comparing            : `{}` (Base) -> `{}` ({})\n\
+           Window               : {}\n\
            1. Matrix Jobs       : {} jobs -> {} jobs ({:+} jobs)\n\
            2. Billed Mins / Run : {:.1}m -> {:.1}m ({:+.1}m / run)\n\
-           3. Monthly CI Cost   : ${:.2}/mo -> ${:.2}/mo ({}${:.2}/mo{}{}{:.1}%)\n\
-           4. Dev Wait Cost ($) : ${:.2}/mo -> ${:.2}/mo ({}${:.2}/mo) [Assumed Rate Configurable]\n\
+           3. Monthly CI Cost   : {}\n\
+           4. Dev Wait Cost ($) : {} ${:.2}/mo -> ${:.2}/mo ({}${:.2}/mo)\n\
         {}\
-         {}\n",
+         {}\n{}",
         rule,
         " ",
         g.emdash,
@@ -1126,26 +1593,23 @@ pub fn render_cli_compact_diff_with_opts(d: &DiffReport, ascii_mode: bool) -> St
         normalize_ci_path(&d.base_path),
         normalize_ci_path(&d.head_path),
         cr_short,
+        window_txt,
         d.base_expanded_jobs,
         d.head_expanded_jobs,
         d.delta_expanded_jobs,
         d.base_billed_mins_per_run,
         d.head_billed_mins_per_run,
         d.delta_billed_mins_per_run,
-        d.base_monthly_compute_usd,
-        d.head_monthly_compute_usd,
-        sign,
-        d.delta_monthly_compute_usd.abs(),
-        g.sep,
-        pct_sign,
-        d.delta_monthly_compute_pct,
+        monthly_line,
+        DEV_WAIT_TAG,
         d.base_monthly_dev_wait_usd,
         d.head_monthly_dev_wait_usd,
         wait_sign,
         d.delta_monthly_dev_wait_usd.abs(),
         changes_block,
-        format!(" {}", rule)
-    )
+        format!(" {}", rule),
+        render_assumptions_text(&d.head_report)
+    ) + &format!("\n{}\n", crate::assumptions::footer())
 }
 
 fn render_applicable_summary_notes_markdown(r: &BreakdownReport) -> String {
@@ -1285,7 +1749,7 @@ fn render_applicable_summary_notes_markdown(r: &BreakdownReport) -> String {
             cc.monthly_registry_storage_and_pull_usd
         ));
     }
-    if cc.monthly_always_on_idle_waste_usd > 0.0 {
+    if shows_self_hosted_idle(r) {
         notes.push(format!(
             "- **Self-Hosted Idle Capacity:** `{:.0}%` off-hours idle (**`${:.2}/mo`** always-on waste; scale-to-zero recommended)",
             cc.off_hours_idle_capacity_pct,
@@ -1310,57 +1774,25 @@ fn render_applicable_summary_notes_markdown(r: &BreakdownReport) -> String {
         ));
     }
     notes.push(format!("- **Recommendation:** {}", build_contextual_recommendation(r)));
+    if let Some(basis) = savings_arithmetic(r) {
+        notes.push(format!("- **Savings basis:** {}", basis));
+    }
+    if !is_measured(r) {
+        for n in notes.iter_mut() {
+            n.push_str(" `est.`");
+        }
+    }
     format!("\n{}\n", notes.join("\n"))
 }
 
-fn build_agent_meta_comment_breakdown(r: &BreakdownReport) -> String {
-    let prov = r
-        .detected_providers
-        .first()
-        .map(|s| s.as_str())
-        .unwrap_or("github-actions");
-    format!(
-        "<!-- minici-agent-meta: {{\"schema\":\"1.0\",\"provider\":\"{}\",\"workflows\":{},\"expanded_jobs\":{},\"gross_monthly_usd\":{:.2},\"net_monthly_usd\":{:.2},\"dev_wait_monthly_usd\":{:.2},\"reducible_monthly_usd\":{:.2},\"top_phase\":\"{}\",\"mcp_tools\":[\"minici_breakdown\",\"minici_shrink\",\"minici_migrate\"]}} -->\n",
-        json_escape(prov),
-        r.total_workflows,
-        r.total_expanded_matrix_jobs,
-        r.gross_monthly_compute_cost_usd,
-        r.net_billed_monthly_compute_cost_usd,
-        r.monthly_dev_wait_cost_usd,
-        r.cost_components.monthly_total_reducible_phase_savings_usd,
-        json_escape(&r.cost_components.best_first_optimization_phase)
-    )
-}
-
-fn build_agent_meta_comment_diff(d: &DiffReport, platform: &str) -> String {
-    let nz = |v: f64| if v.abs() < 0.0005 { 0.0 } else { v };
-    format!(
-        "<!-- minici-agent-meta: {{\"schema\":\"1.0\",\"platform\":\"{}\",\"delta_expanded_jobs\":{},\"delta_billed_mins_per_run\":{:.2},\"base_monthly_usd\":{:.2},\"head_monthly_usd\":{:.2},\"delta_monthly_usd\":{:.2},\"delta_dev_wait_usd\":{:.2},\"reducible_monthly_usd\":{:.2},\"fix_cmd\":\"minici shrink --path . --apply\"}} -->\n",
-        json_escape(platform),
-        d.delta_expanded_jobs,
-        nz(d.delta_billed_mins_per_run),
-        nz(d.base_monthly_compute_usd),
-        nz(d.head_monthly_compute_usd),
-        nz(d.delta_monthly_compute_usd),
-        nz(d.delta_monthly_dev_wait_usd),
-        nz(d.head_report.cost_components.monthly_total_reducible_phase_savings_usd)
-    )
-}
-
-pub fn render_breakdown_markdown(r: &BreakdownReport) -> String {
-    if r.total_workflows == 0 {
-        return "<!-- minici-cost-comment -->\n✓ **MiniCI:** Skipped (0 CI workflow files found)\n".to_string();
-    }
-
-    let max_default_rows = 15usize;
-    let full_table = show_full_job_table() || r.jobs.len() <= max_default_rows;
-    let ranked = ranked_job_indices(r);
-    let primary_indices: Vec<usize> = if full_table {
-        (0..r.jobs.len()).collect()
-    } else {
-        ranked.iter().copied().take(max_default_rows).collect()
-    };
-
+/// Static-mode Markdown job rows (YAML jobs apportioned by weight) and the collapsed remainder.
+fn static_markdown_table(
+    r: &BreakdownReport,
+    full_table: bool,
+    max_default_rows: usize,
+    ranked: Vec<usize>,
+    primary_indices: Vec<usize>,
+) -> (String, String) {
     let app_costs = r.apportioned_job_monthly_costs();
     let mut rows = String::new();
     for &idx in &primary_indices {
@@ -1411,14 +1843,121 @@ pub fn render_breakdown_markdown(r: &BreakdownReport) -> String {
             rest_rows.trim_end()
         );
     }
+    (rows, overflow_details)
+}
 
-    let notes_md = render_applicable_summary_notes_markdown(r);
+/// Measured-mode Markdown rows: GitHub job names with billed minutes; hidden rows collapse into one details block.
+fn measured_markdown_table(r: &BreakdownReport, full_table: bool) -> (String, String) {
+    let max_default_rows = 15usize;
+    let ranked = ranked_measured_rows(r);
+    let shown = if full_table { ranked.len() } else { max_default_rows.min(ranked.len()) };
+    let md_row = |row: &MeasuredJobRow| {
+        let rate = if row.mapped { format!("${:.4}/m", row.rate_per_min_usd) } else { "unpriced".to_string() };
+        format!(
+            "| `{}` | `{}` | `{}x {}` | `{}m` | `{}` | — | **`${:.2}/mo`** |\n",
+            row.workflow,
+            row.name,
+            row.job_runs,
+            if row.runner.is_empty() { "(no label)" } else { row.runner.as_str() },
+            row.billed_mins,
+            rate,
+            row.monthly_usd
+        )
+    };
+    let rows: String = ranked.iter().take(shown).map(|row| md_row(row)).collect();
+    let mut overflow_details = String::new();
+    if ranked.len() > shown {
+        let rest = &ranked[shown..];
+        let rest_usd: f64 = rest.iter().map(|row| row.monthly_usd).sum();
+        let rest_rows: String = rest.iter().map(|row| md_row(row)).collect();
+        overflow_details = format!(
+            "\n<details>\n<summary>Expand remaining <code>{}</code> lower-cost job(s) (<code>${:.2}/mo</code> combined)</summary>\n\n\
+| Workflow | Job ID | Matrix × Runner | Billed Mins | Rate/Min | Cost/Run | Monthly (`{:.0}` runs) |\n\
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: |\n\
+{}\n</details>\n",
+            rest.len(),
+            rest_usd,
+            r.monthly_runs,
+            rest_rows.trim_end()
+        );
+    }
+    (rows, overflow_details)
+}
+
+fn build_agent_meta_comment_breakdown(r: &BreakdownReport) -> String {
+    let prov = r
+        .detected_providers
+        .first()
+        .map(|s| s.as_str())
+        .unwrap_or("github-actions");
+    format!(
+        "<!-- minici-agent-meta: {{\"schema\":\"1.0\",\"provider\":\"{}\",\"workflows\":{},\"expanded_jobs\":{},\"gross_monthly_usd\":{:.2},\"net_monthly_usd\":{:.2},\"dev_wait_monthly_usd\":{:.2},\"reducible_monthly_usd\":{:.2},\"top_phase\":\"{}\",\"mcp_tools\":[\"minici_breakdown\",\"minici_shrink\",\"minici_migrate\"]}} -->\n",
+        json_escape(prov),
+        r.total_workflows,
+        r.total_expanded_matrix_jobs,
+        r.gross_monthly_compute_cost_usd,
+        r.net_billed_monthly_compute_cost_usd,
+        r.monthly_dev_wait_cost_usd,
+        r.cost_components.monthly_total_reducible_phase_savings_usd,
+        json_escape(&r.cost_components.best_first_optimization_phase)
+    )
+}
+
+fn build_agent_meta_comment_diff(d: &DiffReport, platform: &str) -> String {
+    let nz = |v: f64| if v.abs() < 0.0005 { 0.0 } else { v };
+    format!(
+        "<!-- minici-agent-meta: {{\"schema\":\"1.0\",\"platform\":\"{}\",\"delta_expanded_jobs\":{},\"delta_billed_mins_per_run\":{:.2},\"base_monthly_usd\":{:.2},\"head_monthly_usd\":{:.2},\"delta_monthly_usd\":{:.2},\"delta_dev_wait_usd\":{:.2},\"reducible_monthly_usd\":{:.2},\"fix_cmd\":\"minici shrink --path . --apply\"}} -->\n",
+        json_escape(platform),
+        d.delta_expanded_jobs,
+        nz(d.delta_billed_mins_per_run),
+        nz(d.base_monthly_compute_usd),
+        nz(d.head_monthly_compute_usd),
+        nz(d.delta_monthly_compute_usd),
+        nz(d.delta_monthly_dev_wait_usd),
+        nz(d.head_report.cost_components.monthly_total_reducible_phase_savings_usd)
+    )
+}
+
+pub fn render_breakdown_markdown(r: &BreakdownReport) -> String {
+    insert_after_first_line(render_breakdown_markdown_body(r), &window_markdown_block(r))
+}
+
+fn render_breakdown_markdown_body(r: &BreakdownReport) -> String {
+    if r.total_workflows == 0 {
+        return "<!-- minici-cost-comment -->\n✓ **MiniCI:** Skipped (0 CI workflow files found)\n".to_string();
+    }
+
+    let max_default_rows = 15usize;
+    let full_table = show_full_job_table() || r.jobs.len() <= max_default_rows;
+    let ranked = ranked_job_indices(r);
+    let primary_indices: Vec<usize> = if full_table {
+        (0..r.jobs.len()).collect()
+    } else {
+        ranked.iter().copied().take(max_default_rows).collect()
+    };
+
+    let measured_table = is_measured(r) && r.headline_basis == "measured";
+    let (rows, overflow_details) = if measured_table {
+        measured_markdown_table(r, full_table)
+    } else {
+        static_markdown_table(r, full_table, max_default_rows, ranked, primary_indices)
+    };
+
+    let mut notes_md = render_applicable_summary_notes_markdown(r);
+    if measured_table {
+        notes_md.push_str(&format!(
+            "\n> YAML jobs with no run in window: {} (not priced; matched by job id)\n",
+            r.yaml_jobs_not_run_in_window
+        ));
+    }
+    notes_md.push_str(&render_assumptions_markdown(r));
+    let tag = basis_tag(r);
     let agent_meta = build_agent_meta_comment_breakdown(r);
 
     format!(
         "<!-- minici-cost-comment -->\n\
 ### 💰 MiniCI CI/CD Cost & Quota Breakdown (`{:.2} ms`)\n\n\
-**Summary:** `{}` workflow(s) • `{}` expanded matrix job(s) • **`${:.2}/mo`** gross compute (**`${:.2}/mo`** net billed, `{:.1}%` of `{:.0}m` free quota) • **Dev Wait:** `${:.2}/mo` (`{:.1}m` critical path)\n\n\
+**Summary** `{tag}`: `{}` workflow(s) • `{}` expanded matrix job(s) • **`${:.2}/mo`** gross compute ({}, {}) • **Dev Wait `[est.]`:** `${:.2}/mo` (`{:.1}m` critical path, 40% context-switch loss)\n\n\
 | Workflow | Job ID | Matrix × Runner | Billed Mins | Rate/Min | Cost/Run | Monthly (`{:.0}` runs) |\n\
 | :--- | :--- | :--- | ---: | ---: | ---: | ---: |\n\
 {rows}| **OVERALL TOTAL** | **`{} job(s)`** | **`{}`** | **`{:.1}m`** | — | **`${:.3}`** | **`${:.2}/mo`** |\n\
@@ -1427,9 +1966,8 @@ pub fn render_breakdown_markdown(r: &BreakdownReport) -> String {
         r.total_workflows,
         r.total_expanded_matrix_jobs,
         r.gross_monthly_compute_cost_usd,
-        r.net_billed_monthly_compute_cost_usd,
-        r.free_tier_quota_burn_pct,
-        r.free_tier_included_mins,
+        r.billed_display(),
+        quota_phrase(r.free_tier_quota_burn_pct, r.monthly_billed_mins, r.free_tier_included_mins),
         r.monthly_dev_wait_cost_usd,
         r.critical_path_wait_mins_per_run,
         r.monthly_runs,
@@ -1438,10 +1976,14 @@ pub fn render_breakdown_markdown(r: &BreakdownReport) -> String {
         r.billed_mins_per_run,
         r.gross_compute_cost_per_run_usd,
         r.gross_monthly_compute_cost_usd
-    )
+    ) + &format!("\n{}\n", crate::assumptions::footer())
 }
 
 pub fn render_diff_markdown(d: &DiffReport) -> String {
+    insert_after_first_line(render_diff_markdown_body(d), &window_markdown_block(&d.head_report))
+}
+
+fn render_diff_markdown_body(d: &DiffReport) -> String {
     render_diff_markdown_for_platform(d, "github")
 }
 
@@ -1463,7 +2005,6 @@ pub fn render_diff_markdown_for_platform(d: &DiffReport, platform: &str) -> Stri
     let cr_short = if is_gitlab { "MR" } else { "PR" };
 
     let usd_sign = if d.delta_monthly_compute_usd >= 0.0 { "+" } else { "-" };
-    let pct_sign = if d.delta_monthly_compute_pct >= 0.0 { "+" } else { "-" };
     let wait_sign = if d.delta_monthly_dev_wait_usd >= 0.0 { "+" } else { "-" };
 
     let max_visible_changes = 10usize;
@@ -1522,6 +2063,30 @@ pub fn render_diff_markdown_for_platform(d: &DiffReport, platform: &str) -> Stri
         build_agent_meta_comment_diff(d, &plat)
     };
 
+    let tag = basis_tag(&d.head_report);
+    let hr = &d.head_report;
+    let quota_base = quota_short(d.base_free_quota_burn_pct, d.base_free_quota_burn_pct / 100.0 * hr.free_tier_included_mins, hr.free_tier_included_mins);
+    let quota_head = quota_short(d.head_free_quota_burn_pct, d.head_free_quota_burn_pct / 100.0 * hr.free_tier_included_mins, hr.free_tier_included_mins);
+    let quota_delta = if d.head_free_quota_burn_pct > 100.0 || d.base_free_quota_burn_pct > 100.0 {
+        let dm = (d.head_free_quota_burn_pct - d.base_free_quota_burn_pct) / 100.0 * hr.free_tier_included_mins;
+        format!("{}{} min / mo", if dm >= 0.0 { "+" } else { "-" }, group_thousands(dm.abs()))
+    } else {
+        format!("{:+.1}% monthly quota", d.head_free_quota_burn_pct - d.base_free_quota_burn_pct)
+    };
+    let pct_txt = pct_change_suffix(d.base_monthly_compute_usd, d.delta_monthly_compute_pct);
+    let wait_row = if comment_dev_wait_enabled() {
+        format!(
+            "| **Monthly Developer Wait-Time `{}`** | `${:.2}/mo` | **`${:.2}/mo`** | **`{}${:.2}/mo`** |\n",
+            DEV_WAIT_TAG,
+            d.base_monthly_dev_wait_usd,
+            d.head_monthly_dev_wait_usd,
+            wait_sign,
+            d.delta_monthly_dev_wait_usd.abs()
+        )
+    } else {
+        String::new()
+    };
+    let assumptions_md = render_assumptions_markdown(hr);
     format!(
         "{comment_marker}\
 ### 💰 MiniCI {heading_cr} CI/CD Cost Diff (`{} µs` Rust Engine)\n\n\
@@ -1529,12 +2094,12 @@ pub fn render_diff_markdown_for_platform(d: &DiffReport, platform: &str) -> Stri
 | :--- | :--- | :--- | :--- |\n\
 | **Expanded Matrix Jobs** | `{} jobs` | **`{} jobs`** | **`{:+} jobs`** |\n\
 | **Billed Minutes / Run** | `{:.1} mins` | **`{:.1} mins`** | **`{:+.1} mins / run`** |\n\
-| **Free-Tier Quota Burn %** | `{:.1}%` | **`{:.1}%`** | **`{:+.1}%` monthly quota** |\n\
-| **Monthly CI Compute Cost** | `${:.2}/mo` | **`${:.2}/mo`** | **`{}${:.2}/mo` (`{}{:.1}%`)** |\n\
-| **Monthly Developer Wait-Time (`$`)** | `${:.2}/mo` | **`${:.2}/mo`** | **`{}${:.2}/mo`** |\n\n\
+| **Free-Tier Quota Burn** | `{}` | **`{}`** | **`{}`** |\n\
+| **Monthly CI Compute Cost `{tag}`** | `${:.2}/mo` | **`${:.2}/mo`** | **`{}${:.2}/mo`{}** |\n\
+{wait_row}\n\
 #### 🔍 Workflow & Matrix Cost Drivers Changed in This {cr_short}\n\
 {}\n\
-{}{agent_meta}",
+{}{assumptions_md}{agent_meta}",
         d.execution_time_us,
         d.base_expanded_jobs,
         d.head_expanded_jobs,
@@ -1542,22 +2107,17 @@ pub fn render_diff_markdown_for_platform(d: &DiffReport, platform: &str) -> Stri
         d.base_billed_mins_per_run,
         d.head_billed_mins_per_run,
         d.delta_billed_mins_per_run,
-        d.base_free_quota_burn_pct,
-        d.head_free_quota_burn_pct,
-        d.head_free_quota_burn_pct - d.base_free_quota_burn_pct,
+        quota_base,
+        quota_head,
+        quota_delta,
         d.base_monthly_compute_usd,
         d.head_monthly_compute_usd,
         usd_sign,
         d.delta_monthly_compute_usd.abs(),
-        pct_sign,
-        d.delta_monthly_compute_pct.abs(),
-        d.base_monthly_dev_wait_usd,
-        d.head_monthly_dev_wait_usd,
-        wait_sign,
-        d.delta_monthly_dev_wait_usd.abs(),
+        pct_txt,
         change_lines,
         six_comp_md
-    )
+    ) + &format!("\n{}\n", crate::assumptions::footer())
 }
 
 fn truncate_slack_header(raw: &str) -> String {
@@ -1572,7 +2132,14 @@ fn truncate_slack_header(raw: &str) -> String {
 pub fn render_slack_breakdown_payload(r: &BreakdownReport) -> String {
     let rec = build_contextual_recommendation(r);
     let repo_lbl = short_workflow_label(&r.target_path);
-    let hdr = truncate_slack_header(&format!("MiniCI CI/CD FinOps Breakdown — {}", repo_lbl));
+    let period = match &r.window_metrics {
+        Some(m) => {
+            let partial = if m.window.mode == "full" { "" } else { " · partial" };
+            format!(" · {} · {} runs{}", m.window.short_label(), m.runs, partial)
+        }
+        None => String::new(),
+    };
+    let hdr = truncate_slack_header(&format!("MiniCI CI/CD FinOps Breakdown — {}{}", repo_lbl, period));
     let cr_lbl = if r.detected_providers.len() == 1 && r.detected_providers[0] == "gitlab-ci" {
         "MR"
     } else {
@@ -1607,9 +2174,15 @@ pub fn render_slack_breakdown_payload(r: &BreakdownReport) -> String {
         .map(|s| s.as_str())
         .unwrap_or("ci");
 
+    let slack_f4 = slack_fourth_field(
+        "Dev Wait Cost [est.]",
+        format!("`${:.2}/mo` (`{:.1}m` CP)", r.monthly_dev_wait_cost_usd, r.critical_path_wait_mins_per_run),
+        r,
+    );
     let text = format!(
-        "MiniCI FinOps Breakdown ({}): ${:.2}/mo gross (${:.2}/mo net) | {} jobs | ${:.2}/{} | {}",
+        "MiniCI FinOps Breakdown ({}) {}: ${:.2}/mo gross (${:.2}/mo net) | {} jobs | ${:.2}/{} | {}",
         repo_lbl,
+        basis_tag(r),
         r.gross_monthly_compute_cost_usd,
         r.net_billed_monthly_compute_cost_usd,
         r.total_expanded_matrix_jobs,
@@ -1618,18 +2191,18 @@ pub fn render_slack_breakdown_payload(r: &BreakdownReport) -> String {
         rec
     );
     format!(
-        "{{\n  \"text\": \"{}\",\n  \"blocks\": [\n    {{\n      \"type\": \"header\",\n      \"text\": {{ \"type\": \"plain_text\", \"text\": \"{}\" }}\n    }},\n    {{\n      \"type\": \"section\",\n      \"fields\": [\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Monthly Compute:*\\n`${:.2}/mo` (`${:.2}/mo` net)\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Unit Economics:*\\n`${:.2}/{}` • `${:.2}/dev`\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Quota Burn:*\\n`{:.1}%` of `{:.0}m`\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Dev Wait Cost:*\\n`${:.2}/mo` (`{:.1}m` CP)\" }}\n      ]\n    }},\n    {{\n      \"type\": \"section\",\n      \"text\": {{ \"type\": \"mrkdwn\", \"text\": \"*Top Cost Driver:* {}{}\\n*Recommendation:* {}\" }}\n    }},\n    {{\n      \"type\": \"context\",\n      \"elements\": [\n        {{ \"type\": \"mrkdwn\", \"text\": \"Provider: `{}` • Provenance: `{}` • `{:.2} ms` • Quick fix: `minici shrink --path .`\" }}\n      ]\n    }}\n  ]\n}}",
+        "{{\n  \"text\": \"{}\",\n  \"blocks\": [\n    {{\n      \"type\": \"header\",\n      \"text\": {{ \"type\": \"plain_text\", \"text\": \"{}\" }}\n    }},\n    {{\n      \"type\": \"section\",\n      \"fields\": [\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Monthly Compute {}:*\\n`${:.2}/mo` (`${:.2}/mo` net)\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Unit Economics:*\\n`${:.2}/{}` • `${:.2}/dev`\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Quota Burn:*\\n`{}`\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*{}:*\\n{}\" }}\n      ]\n    }},\n    {{\n      \"type\": \"section\",\n      \"text\": {{ \"type\": \"mrkdwn\", \"text\": \"*Top Cost Driver:* {}{}\\n*Recommendation:* {}\" }}\n    }},\n    {{\n      \"type\": \"context\",\n      \"elements\": [\n        {{ \"type\": \"mrkdwn\", \"text\": \"Provider: `{}` • Provenance: `{}` • `{:.2} ms` • Quick fix: `minici shrink --path .`\" }}\n      ]\n    }}\n  ]\n}}",
         json_escape(&text),
         json_escape(&hdr),
+        basis_tag(r),
         r.gross_monthly_compute_cost_usd,
         r.net_billed_monthly_compute_cost_usd,
         r.cost_components.cost_per_merged_pr_usd,
         cr_lbl,
         r.cost_components.cost_per_active_dev_monthly_usd,
-        r.free_tier_quota_burn_pct,
-        r.free_tier_included_mins,
-        r.monthly_dev_wait_cost_usd,
-        r.critical_path_wait_mins_per_run,
+        quota_short(r.free_tier_quota_burn_pct, r.monthly_billed_mins, r.free_tier_included_mins),
+        slack_f4.0,
+        json_escape(&slack_f4.1),
         json_escape(&top_driver),
         anomaly_line,
         json_escape(&rec),
@@ -1641,7 +2214,7 @@ pub fn render_slack_breakdown_payload(r: &BreakdownReport) -> String {
 
 pub fn render_slack_payload(d: &DiffReport) -> String {
     let usd_sign = if d.delta_monthly_compute_usd >= 0.0 { "+" } else { "-" };
-    let pct_sign = if d.delta_monthly_compute_pct >= 0.0 { "+" } else { "-" };
+    let pct_txt = pct_change_suffix(d.base_monthly_compute_usd, d.delta_monthly_compute_pct);
     let is_gitlab = d.head_report.detected_providers.len() == 1
         && d.head_report.detected_providers[0] == "gitlab-ci";
     let cr_word = if is_gitlab { "Merge Request" } else { "Pull Request" };
@@ -1660,31 +2233,36 @@ pub fn render_slack_payload(d: &DiffReport) -> String {
         .unwrap_or("ci");
 
     let text = format!(
-        "MiniCI {} Cost Diff: {}${:.2}/mo ({}{:.1}%) | Jobs: {} -> {} | Dev Wait: ${:.2}/mo",
+        "MiniCI {} Cost Diff {}: {}${:.2}/mo{} | Jobs: {} -> {}",
         cr_word,
+        basis_tag(&d.head_report),
         usd_sign,
         d.delta_monthly_compute_usd.abs(),
-        pct_sign,
-        d.delta_monthly_compute_pct.abs(),
+        pct_txt,
         d.base_expanded_jobs,
-        d.head_expanded_jobs,
-        d.head_monthly_dev_wait_usd
+        d.head_expanded_jobs
+    );
+    let inc = d.head_report.free_tier_included_mins;
+    let slack_f4 = slack_fourth_field(
+        "Developer Wait Cost [est.]",
+        format!("`${:.2}/mo -> ${:.2}/mo`", d.base_monthly_dev_wait_usd, d.head_monthly_dev_wait_usd),
+        &d.head_report,
     );
     format!(
-        "{{\n  \"text\": \"{}\",\n  \"blocks\": [\n    {{\n      \"type\": \"header\",\n      \"text\": {{ \"type\": \"plain_text\", \"text\": \"{}\" }}\n    }},\n    {{\n      \"type\": \"section\",\n      \"fields\": [\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Monthly Compute Delta:*\\n`{}${:.2}/mo` (`{}{:.1}%`)\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Expanded Matrix Jobs:*\\n`{} -> {} jobs` (`{:+} jobs`)\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Free-Tier Quota Burn:*\\n`{:.1}% -> {:.1}%`\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Developer Wait Cost:*\\n`${:.2}/mo -> ${:.2}/mo`\" }}\n      ]\n    }},\n    {{\n      \"type\": \"section\",\n      \"text\": {{ \"type\": \"mrkdwn\", \"text\": \"*Key Driver:* {}\\n*Recommendation:* {}\" }}\n    }},\n    {{\n      \"type\": \"context\",\n      \"elements\": [\n        {{ \"type\": \"mrkdwn\", \"text\": \"Base `{}` -> Head `{}` • Provider `{}` • `{} µs`\" }}\n      ]\n    }}\n  ]\n}}",
+        "{{\n  \"text\": \"{}\",\n  \"blocks\": [\n    {{\n      \"type\": \"header\",\n      \"text\": {{ \"type\": \"plain_text\", \"text\": \"{}\" }}\n    }},\n    {{\n      \"type\": \"section\",\n      \"fields\": [\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Monthly Compute Delta {}:*\\n`{}${:.2}/mo`{}\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Expanded Matrix Jobs:*\\n`{} -> {} jobs` (`{:+} jobs`)\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*Free-Tier Quota Burn:*\\n`{} -> {}`\" }},\n        {{ \"type\": \"mrkdwn\", \"text\": \"*{}:*\\n{}\" }}\n      ]\n    }},\n    {{\n      \"type\": \"section\",\n      \"text\": {{ \"type\": \"mrkdwn\", \"text\": \"*Key Driver:* {}\\n*Recommendation:* {}\" }}\n    }},\n    {{\n      \"type\": \"context\",\n      \"elements\": [\n        {{ \"type\": \"mrkdwn\", \"text\": \"Base `{}` -> Head `{}` • Provider `{}` • `{} µs`\" }}\n      ]\n    }}\n  ]\n}}",
         json_escape(&text),
         json_escape(&hdr),
+        basis_tag(&d.head_report),
         usd_sign,
         d.delta_monthly_compute_usd.abs(),
-        pct_sign,
-        d.delta_monthly_compute_pct.abs(),
+        pct_txt,
         d.base_expanded_jobs,
         d.head_expanded_jobs,
         d.delta_expanded_jobs,
-        d.base_free_quota_burn_pct,
-        d.head_free_quota_burn_pct,
-        d.base_monthly_dev_wait_usd,
-        d.head_monthly_dev_wait_usd,
+        quota_short(d.base_free_quota_burn_pct, d.base_free_quota_burn_pct / 100.0 * inc, inc),
+        quota_short(d.head_free_quota_burn_pct, d.head_free_quota_burn_pct / 100.0 * inc, inc),
+        slack_f4.0,
+        json_escape(&slack_f4.1),
         json_escape(&top_change),
         json_escape(&rec),
         json_escape(&normalize_ci_path(&d.base_path)),
@@ -1726,4 +2304,34 @@ pub fn generate_post_tool_use_launch_pack(feature_name: &str, sample_latency_us:
 - **Project Summary:** Open-source, zero-telemetry-egress Rust binary (`Apache-2.0`) that brings `CI/CD with Taste` locally to any developer machine or cheap 1–2 vCPU container without sending proprietary source code to third-party servers.\n",
         (sample_latency_us as f64) / 1000.0
     )
+}
+
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+
+    #[test]
+    fn quota_over_100_uses_multiplier_not_percent() {
+        let s = quota_phrase(31644.8, 632_895.0, 2000.0);
+        assert!(s.contains("uses 316x the 2,000 free minutes"), "{s}");
+        assert!(s.contains("630,895 min"), "{s}");
+        assert!(!s.contains('%'));
+        assert_eq!(quota_phrase(42.5, 850.0, 2000.0), "42.5% of monthly quota");
+    }
+
+    #[test]
+    fn pct_change_hidden_for_zero_tiny_or_huge_base() {
+        assert_eq!(pct_change_suffix(0.0, 7460.0), "");
+        assert_eq!(pct_change_suffix(0.5, 120.0), "");
+        assert_eq!(pct_change_suffix(50.0, 5000.0), "");
+        assert_eq!(pct_change_suffix(50.0, 12.0), " (+12.0%)");
+        assert_eq!(pct_change_suffix(50.0, -8.0), " (-8.0%)");
+    }
+
+    #[test]
+    fn thousands_grouping() {
+        assert_eq!(group_thousands(630_895.0), "630,895");
+        assert_eq!(group_thousands(2000.0), "2,000");
+        assert_eq!(group_thousands(12.0), "12");
+    }
 }

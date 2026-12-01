@@ -1,0 +1,31 @@
+repo,window,truth_min,minici_min,truth_usd,minici_usd,delta_pct,method,root_cause
+mui/material-ui,1d,2718.9,2718.9,25.9692,25.9692,0.0,"Insights (unceiled, est.)",Insights path: none
+mui/material-ui,7d,17518.2,18001,n/a,47.77,2.8,v2 walk (ceil per job),"fully walked here; truth is sampled (T35), delta includes sampling error; USD only for classes with a documented rate (medium docker 10 cr/min), others missing"
+mui/material-ui,30d,49610.75,49610.75,461.1114,461.1114,0.0,"Insights (unceiled, est.)",Insights path: none
+storybookjs/storybook,1d,9183.83,9183.83,126.4542,126.4542,0.0,"Insights (unceiled, est.)",Insights path: none
+storybookjs/storybook,7d,34747.9,55812,n/a,29.24,60.6,v2 walk (ceil per job),"fully walked here; truth is a 200-pipeline sample scaled x5.565 (T35) and is not comparable; USD only for classes with a documented rate (medium docker 10 cr/min), others missing"
+storybookjs/storybook,30d,236663.38,236663.38,3158.1768,3158.1768,0.0,"Insights (unceiled, est.)",Insights path: none
+cypress-io/cypress,1d,6291.43,6291.43,177.42,177.42,0.0,"Insights (unceiled, est.)",Insights path: none
+cypress-io/cypress,7d,72852.6,78945,n/a,150.99,8.4,v2 walk (ceil per job),"fully walked here; truth is sampled; minici excludes 1765 runner min vs 2221 in sample; USD only for classes with a documented rate (medium docker 10 cr/min), others missing"
+cypress-io/cypress,30d,223073.08,223073.08,4915.395,4915.395,0.0,"Insights (unceiled, est.)",Insights path: none
+mui/mui-x,1d,3363.03,3363.03,37.7802,37.7802,0.0,"Insights (unceiled, est.)",Insights path: none
+mui/mui-x,7d,23994.5,24465,n/a,58.42,2.0,v2 walk (ceil per job),"fully walked here; truth is sampled (T35), delta includes sampling error; USD only for classes with a documented rate (medium docker 10 cr/min), others missing"
+mui/mui-x,30d,67393.15,67393.15,701.5428,701.5428,0.0,"Insights (unceiled, est.)",Insights path: none
+gatsbyjs/gatsby,1d,1.7,1.7,0.0102,0.0102,0.0,"Insights (unceiled, est.)",Insights path: none
+gatsbyjs/gatsby,7d,2235,2235,n/a,12.13,0.0,v2 walk (ceil per job),"fully walked and exact in T35 truth; USD only for classes with a documented rate (medium docker 10 cr/min), others missing"
+gatsbyjs/gatsby,30d,98977.6,98977.6,45.2286,45.2286,0.0,"Insights (unceiled, est.)",Insights path: none
+mozilla/fxa,1d,672.73,672.73,38.3562,38.3562,0.0,"Insights (unceiled, est.)",Insights path: none
+mozilla/fxa,7d,5423.99,5916,n/a,4.28,9.1,v2 walk (ceil per job),"fully walked here; truth is sampled (T35), delta includes sampling error; USD only for classes with a documented rate (medium docker 10 cr/min), others missing"
+mozilla/fxa,30d,28993.9,28993.9,976.4232,976.4232,0.0,"Insights (unceiled, est.)",Insights path: none
+ampproject/amphtml,1d,0,0.0,0,0.0,0.0,"Insights (unceiled, est.)",Insights path: no runs in window (vendor insights empty)
+ampproject/amphtml,7d,671,671,n/a,0.77,0.0,v2 walk (ceil per job),"fully walked and exact in T35 truth; USD only for classes with a documented rate (medium docker 10 cr/min), others missing"
+ampproject/amphtml,30d,1226.67,1226.67,34.7328,34.7328,0.0,"Insights (unceiled, est.)",Insights path: none
+coredns/coredns,1d,0,0.0,0,0.0,0.0,"Insights (unceiled, est.)",Insights path: no runs in window (vendor insights empty)
+coredns/coredns,7d,0,0,n/a,0.00,0.0,v2 walk (ceil per job),"fully walked and exact in T35 truth; USD only for classes with a documented rate (medium docker 10 cr/min), others missing"
+coredns/coredns,30d,0,0.0,0,0.0,0.0,"Insights (unceiled, est.)",Insights path: no runs in window (vendor insights empty)
+mui/base-ui,1d,912.08,912.08,9.4206,9.4206,0.0,"Insights (unceiled, est.)",Insights path: none
+mui/base-ui,7d,8044.74,8001,n/a,7.77,-0.5,v2 walk (ceil per job),"fully walked here; truth is sampled (T35), delta includes sampling error; USD only for classes with a documented rate (medium docker 10 cr/min), others missing"
+mui/base-ui,30d,24267.87,24267.87,236.637,236.637,0.0,"Insights (unceiled, est.)",Insights path: none
+apollographql/apollo-client,1d,0,0.0,0,0.0,0.0,"Insights (unceiled, est.)",Insights path: no runs in window (vendor insights empty)
+apollographql/apollo-client,7d,745,745,n/a,4.47,0.0,v2 walk (ceil per job),"fully walked and exact in T35 truth; USD only for classes with a documented rate (medium docker 10 cr/min), others missing"
+apollographql/apollo-client,30d,8844.8,8844.8,50.796,50.796,0.0,"Insights (unceiled, est.)",Insights path: none

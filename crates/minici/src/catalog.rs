@@ -107,7 +107,7 @@ pub fn infracost_ec2_runner_profile(
     let inst_token = base.0.split_whitespace().next().unwrap_or("");
     let reg = std::env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
     if let Some((od_hr, spot_hr, _, _)) = crate::providers::load_cached_cloud_price(inst_token, &reg) {
-        let od_mo = ((od_hr * 730.0) * 100.0).round() / 100.0;
+        let od_mo = ((od_hr * crate::assumptions::get("hours_per_month")) * 100.0).round() / 100.0;
         return (base.0, od_hr, od_mo, spot_hr);
     }
     base
@@ -686,6 +686,10 @@ fn get_cached_overrides() -> Option<String> {
 /// 2. Only falls back to `spec.sku_label` when `spec` has NOT been dynamically rescaled away from its
 ///    canonical `(vcpus, os, arch)` template and is not a Spot/Preemptible query on an On-Demand SKU.
 pub fn apply_live_override(spec: &mut RunnerSkuSpec, raw_label: &str) {
+    // Signed remote catalog is the base tier; explicit user overrides below still win.
+    if let Some(rate) = crate::catalog_remote::remote_rate_for(spec) {
+        spec.rate_per_min_usd = rate;
+    }
     if let Some(raw) = get_cached_overrides() {
         let raw_trim = raw_label.trim();
         let lookup_key = |k: &str| -> Option<f64> {
@@ -1104,6 +1108,44 @@ pub fn lookup_seeded_cloud_spec(lower_label: &str) -> Option<&'static SeededClou
         .max_by_key(|spec| spec.instance_type.len())
 }
 
+/// Price route for a runner or SKU label. CI vendor SKUs come from the signed catalog (A, free).
+/// Cloud machines (self-hosted runners on EC2, GCE, Azure VMs) are priced by the worker through
+/// Infracost (B): live on paid+online, otherwise the embedded constant labelled `est. (static <date>)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriceRoute {
+    CiCatalog,
+    CloudLive,
+    CloudStatic,
+}
+
+impl PriceRoute {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PriceRoute::CiCatalog => "ci-catalog",
+            PriceRoute::CloudLive => "cloud-live",
+            PriceRoute::CloudStatic => "cloud-static",
+        }
+    }
+}
+
+pub fn is_cloud_machine_label(label: &str) -> bool {
+    if let Some(spec) = EMBEDDED_SKU_CATALOG.iter().find(|s| s.sku_label == label) {
+        return spec.provider.starts_with("self-hosted-");
+    }
+    let lower = label.trim().to_ascii_lowercase();
+    lookup_infracost_cloud_spec(&lower).is_some() || lookup_seeded_cloud_spec(&lower).is_some()
+}
+
+pub fn price_route(label: &str, paid: bool, online: bool) -> PriceRoute {
+    if !is_cloud_machine_label(label) {
+        PriceRoute::CiCatalog
+    } else if paid && online {
+        PriceRoute::CloudLive
+    } else {
+        PriceRoute::CloudStatic
+    }
+}
+
 pub fn regional_seed_multiplier(region: &str) -> f64 {
     let low = region.trim().to_ascii_lowercase();
     dynamic_pricing_registry()
@@ -1297,20 +1339,219 @@ fn scale_equiv_rates_for_vcpus(s: &mut RunnerSkuSpec) {
         s.blacksmith_equiv_rate_usd = (0.032_f64 * (vc / 4.0).max(1.0) * 10000.0).round() / 10000.0;
         s.self_hosted_spot_rate_usd = (0.022_f64 * (vc / 4.0).max(1.0) * 10000.0).round() / 10000.0;
     } else if s.os.eq_ignore_ascii_case("windows") {
-        s.blacksmith_equiv_rate_usd = ((vc * 0.0020) * 10000.0).round() / 10000.0;
+        s.blacksmith_equiv_rate_usd = ((vc * crate::assumptions::get("runner_vcpu_usd_per_min")) * 10000.0).round() / 10000.0;
         s.self_hosted_spot_rate_usd = ((vc * 0.000875) * 10000.0).round() / 10000.0;
     } else if s.arch == "arm64" {
-        s.blacksmith_equiv_rate_usd = ((vc * 0.0015) * 10000.0).round() / 10000.0;
+        s.blacksmith_equiv_rate_usd = ((vc * crate::assumptions::get("runner_arm_vcpu_usd_per_min")) * 10000.0).round() / 10000.0;
         s.self_hosted_spot_rate_usd = ((vc * 0.00045) * 10000.0).round() / 10000.0;
     } else {
-        s.blacksmith_equiv_rate_usd = ((vc * 0.0020) * 10000.0).round() / 10000.0;
+        s.blacksmith_equiv_rate_usd = ((vc * crate::assumptions::get("runner_vcpu_usd_per_min")) * 10000.0).round() / 10000.0;
         s.self_hosted_spot_rate_usd = ((vc * 0.0006) * 10000.0).round() / 10000.0;
     }
 }
 
+/// One vendor-published hosted runner type. Looked up by exact (case-insensitive) label before any
+/// heuristic in `resolve_runner_sku`. Prices are verified against `docs/pricing-sources/` (see `docs/RUNNER_MATRIX.md`).
+struct VendorRunner {
+    label: &'static str,
+    provider: &'static str,
+    os: &'static str,
+    arch: &'static str,
+    vcpus: u32,
+    ram_gb: f64,
+    rate_per_min_usd: f64,
+    ceil_to_whole_minute: bool,
+    /// Embedded catalog `sku_label` whose free-tier / included-minute fields are inherited ("" = none).
+    allowance_from: &'static str,
+}
+
+macro_rules! vr {
+    ($l:expr, $p:expr, $o:expr, $a:expr, $v:expr, $r:expr, $rate:expr, $c:expr, $b:expr) => {
+        VendorRunner { label: $l, provider: $p, os: $o, arch: $a, vcpus: $v, ram_gb: $r, rate_per_min_usd: $rate, ceil_to_whole_minute: $c, allowance_from: $b }
+    };
+}
+
+const VENDOR_RUNNERS: &[VendorRunner] = &[
+    // GitHub Actions: runners whose label heuristics used to land on the wrong SKU.
+    vr!("macos-15-intel", "github-actions", "macOS", "x86_64", 4, 14.0, 0.062, true, "macos-latest"),
+    vr!("macos-26-intel", "github-actions", "macOS", "x86_64", 4, 14.0, 0.062, true, "macos-latest"),
+    vr!("macos-13", "github-actions", "macOS", "x86_64", 4, 14.0, 0.062, true, "macos-latest"),
+    vr!("macos-latest-large", "github-actions", "macOS", "x86_64", 12, 30.0, 0.077, true, ""),
+    vr!("macos-26-large", "github-actions", "macOS", "x86_64", 12, 30.0, 0.077, true, ""),
+    vr!("macos-latest-xlarge", "github-actions", "macOS", "arm64", 5, 14.0, 0.102, true, ""),
+    vr!("macos-26-xlarge", "github-actions", "macOS", "arm64", 5, 14.0, 0.102, true, ""),
+    vr!("macos-15-xlarge", "github-actions", "macOS", "arm64", 5, 14.0, 0.102, true, ""),
+    vr!("macos-14-xlarge", "github-actions", "macOS", "arm64", 5, 14.0, 0.102, true, ""),
+    vr!("windows-11-arm", "github-actions", "Windows", "arm64", 4, 16.0, 0.010, true, "windows-latest"),
+    vr!("windows-gpu-4-core", "github-actions", "Windows", "x86_64", 4, 28.0, 0.102, true, ""),
+    // GitLab SaaS hosted runners: cost factor x $0.01 ($10 per 1,000 compute minutes).
+    vr!("saas-linux-small-arm64", "gitlab-ci", "Linux", "arm64", 2, 8.0, 0.01, false, "saas-linux-small-amd64"),
+    vr!("saas-linux-medium-arm64", "gitlab-ci", "Linux", "arm64", 4, 16.0, 0.02, false, "saas-linux-small-amd64"),
+    vr!("saas-linux-large-arm64", "gitlab-ci", "Linux", "arm64", 8, 32.0, 0.03, false, "saas-linux-small-amd64"),
+    vr!("saas-linux-medium-amd64-gpu-standard", "gitlab-ci", "Linux", "x86_64", 4, 16.0, 0.07, false, "saas-linux-small-amd64"),
+    vr!("saas-windows-medium-amd64", "gitlab-ci", "Windows", "x86_64", 2, 7.5, 0.01, false, "saas-linux-small-amd64"),
+    vr!("saas-macos-medium-m1", "gitlab-ci", "macOS", "arm64", 4, 8.0, 0.06, false, "saas-linux-small-amd64"),
+    vr!("saas-macos-large-m2pro", "gitlab-ci", "macOS", "arm64", 6, 14.0, 0.12, false, "saas-linux-small-amd64"),
+    vr!("saas-linux-xlarge-amd64", "gitlab-ci", "Linux", "x86_64", 16, 64.0, 0.060, false, "saas-linux-small-amd64"),
+    vr!("saas-linux-2xlarge-amd64", "gitlab-ci", "Linux", "x86_64", 32, 128.0, 0.120, false, "saas-linux-small-amd64"),
+    // CircleCI: credits/min x $0.0006 (https://circleci.com/product/features/resource-classes/).
+    vr!("docker-small", "circleci", "Linux", "x86_64", 1, 2.0, 0.003, false, "docker-medium"),
+    vr!("docker-medium", "circleci", "Linux", "x86_64", 2, 4.0, 0.006, false, "docker-medium"),
+    vr!("docker-medium+", "circleci", "Linux", "x86_64", 3, 6.0, 0.009, false, "docker-medium"),
+    vr!("docker-large", "circleci", "Linux", "x86_64", 4, 8.0, 0.012, false, "docker-medium"),
+    vr!("docker-xlarge", "circleci", "Linux", "x86_64", 8, 16.0, 0.024, false, "docker-medium"),
+    vr!("docker-2xlarge", "circleci", "Linux", "x86_64", 16, 32.0, 0.048, false, "docker-medium"),
+    vr!("docker-2xlarge+", "circleci", "Linux", "x86_64", 20, 40.0, 0.060, false, "docker-medium"),
+    vr!("docker-small.gen2", "circleci", "Linux", "x86_64", 1, 2.0, 0.0036, false, "docker-medium"),
+    vr!("docker-medium.gen2", "circleci", "Linux", "x86_64", 2, 4.0, 0.0072, false, "docker-medium"),
+    vr!("docker-medium+.gen2", "circleci", "Linux", "x86_64", 3, 6.0, 0.0108, false, "docker-medium"),
+    vr!("docker-large.gen2", "circleci", "Linux", "x86_64", 4, 8.0, 0.0144, false, "docker-medium"),
+    vr!("docker-xlarge.gen2", "circleci", "Linux", "x86_64", 8, 16.0, 0.0288, false, "docker-medium"),
+    vr!("docker-2xlarge.gen2", "circleci", "Linux", "x86_64", 16, 32.0, 0.0576, false, "docker-medium"),
+    vr!("docker-2xlarge+.gen2", "circleci", "Linux", "x86_64", 20, 40.0, 0.072, false, "docker-medium"),
+    vr!("arm.medium", "circleci", "Linux", "arm64", 2, 8.0, 0.0078, false, "docker-medium"),
+    vr!("arm.large", "circleci", "Linux", "arm64", 4, 16.0, 0.0156, false, "docker-medium"),
+    vr!("arm.xlarge", "circleci", "Linux", "arm64", 8, 32.0, 0.0312, false, "docker-medium"),
+    vr!("arm.2xlarge", "circleci", "Linux", "arm64", 16, 64.0, 0.0624, false, "docker-medium"),
+    vr!("machine-medium", "circleci", "Linux", "x86_64", 2, 7.5, 0.006, false, "docker-medium"),
+    vr!("machine-large", "circleci", "Linux", "x86_64", 4, 15.0, 0.012, false, "docker-medium"),
+    vr!("machine-xlarge", "circleci", "Linux", "x86_64", 8, 32.0, 0.060, false, "docker-medium"),
+    vr!("machine-2xlarge", "circleci", "Linux", "x86_64", 16, 64.0, 0.120, false, "docker-medium"),
+    vr!("machine-2xlarge+", "circleci", "Linux", "x86_64", 32, 64.0, 0.180, false, "docker-medium"),
+    vr!("machine-arm.medium", "circleci", "Linux", "arm64", 2, 8.0, 0.006, false, "docker-medium"),
+    vr!("machine-arm.large", "circleci", "Linux", "arm64", 4, 16.0, 0.012, false, "docker-medium"),
+    vr!("machine-arm.xlarge", "circleci", "Linux", "arm64", 8, 32.0, 0.060, false, "docker-medium"),
+    vr!("machine-arm.2xlarge", "circleci", "Linux", "arm64", 16, 64.0, 0.120, false, "docker-medium"),
+    vr!("windows.medium", "circleci", "Windows", "x86_64", 4, 16.0, 0.024, false, "docker-medium"),
+    vr!("windows.large", "circleci", "Windows", "x86_64", 8, 32.0, 0.072, false, "docker-medium"),
+    vr!("windows.xlarge", "circleci", "Windows", "x86_64", 16, 64.0, 0.126, false, "docker-medium"),
+    vr!("windows.2xlarge", "circleci", "Windows", "x86_64", 32, 128.0, 0.300, false, "docker-medium"),
+    vr!("macos.m4pro.medium", "circleci", "macOS", "arm64", 6, 28.0, 0.12, false, "docker-medium"),
+    vr!("macos.m4pro.large", "circleci", "macOS", "arm64", 12, 56.0, 0.24, false, "docker-medium"),
+    vr!("gpu.nvidia.small", "circleci", "Linux", "x86_64", 4, 15.0, 0.096, false, "docker-medium"),
+    vr!("gpu.nvidia.small.multi", "circleci", "Linux", "x86_64", 4, 15.0, 0.096, false, "docker-medium"),
+    vr!("gpu.nvidia.small.gen2", "circleci", "Linux", "x86_64", 4, 16.0, 0.120, false, "docker-medium"),
+    vr!("gpu.nvidia.medium", "circleci", "Linux", "x86_64", 8, 30.0, 0.144, false, "docker-medium"),
+    vr!("gpu.nvidia.medium.multi", "circleci", "Linux", "x86_64", 8, 30.0, 0.144, false, "docker-medium"),
+    vr!("gpu.nvidia.large", "circleci", "Linux", "x86_64", 8, 30.0, 0.600, false, "docker-medium"),
+    vr!("windows.gpu.nvidia.medium", "circleci", "Windows", "x86_64", 16, 60.0, 0.300, false, "docker-medium"),
+    // Bitbucket Pipelines: step size multiplier x $0.01/min, billed per whole minute.
+    vr!("bitbucket-arm", "bitbucket", "Linux", "arm64", 2, 4.0, 0.01, true, "bitbucket-1x"),
+    vr!("bitbucket-self-hosted", "bitbucket", "Linux", "x86_64", 0, 0.0, 0.0, true, ""),
+    // AWS CodeBuild on-demand (AWS Price List API, us-east-1).
+    vr!("BUILD_GENERAL1_SMALL", "aws-codebuild", "Linux", "x86_64", 2, 3.0, 0.005, true, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_GENERAL1_MEDIUM", "aws-codebuild", "Linux", "x86_64", 4, 7.0, 0.010, true, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_GENERAL1_LARGE", "aws-codebuild", "Linux", "x86_64", 8, 15.0, 0.020, true, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_GENERAL1_XLARGE", "aws-codebuild", "Linux", "x86_64", 36, 72.0, 0.0798, true, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_GENERAL1_2XLARGE", "aws-codebuild", "Linux", "x86_64", 72, 144.0, 0.200, true, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_ARM1_SMALL", "aws-codebuild", "Linux", "arm64", 2, 3.0, 0.0034, true, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_ARM1_MEDIUM", "aws-codebuild", "Linux", "arm64", 4, 8.0, 0.007, true, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_ARM1_LARGE", "aws-codebuild", "Linux", "arm64", 8, 16.0, 0.015, true, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_ARM1_XLARGE", "aws-codebuild", "Linux", "arm64", 32, 64.0, 0.060, true, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_ARM1_2XLARGE", "aws-codebuild", "Linux", "arm64", 48, 96.0, 0.090, true, "BUILD_GENERAL1_SMALL"),
+    vr!("LINUX_GPU_SMALL", "aws-codebuild", "Linux", "x86_64", 4, 15.0, 0.050, true, "BUILD_GENERAL1_SMALL"),
+    vr!("LINUX_GPU_LARGE", "aws-codebuild", "Linux", "x86_64", 48, 192.0, 0.300, true, "BUILD_GENERAL1_SMALL"),
+    vr!("WINDOWS_MEDIUM", "aws-codebuild", "Windows", "x86_64", 4, 8.0, 0.018, true, "BUILD_GENERAL1_SMALL"),
+    vr!("WINDOWS_LARGE", "aws-codebuild", "Windows", "x86_64", 8, 16.0, 0.036, true, "BUILD_GENERAL1_SMALL"),
+    vr!("WINDOWS_XLARGE", "aws-codebuild", "Windows", "x86_64", 36, 72.0, 0.160, true, "BUILD_GENERAL1_SMALL"),
+    vr!("WINDOWS_2XLARGE", "aws-codebuild", "Windows", "x86_64", 72, 144.0, 0.320, true, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_LAMBDA_1GB", "aws-codebuild", "Linux", "x86_64", 1, 1.0, 0.0012, false, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_LAMBDA_2GB", "aws-codebuild", "Linux", "x86_64", 2, 2.0, 0.0024, false, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_LAMBDA_4GB", "aws-codebuild", "Linux", "x86_64", 2, 4.0, 0.0048, false, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_LAMBDA_8GB", "aws-codebuild", "Linux", "x86_64", 4, 8.0, 0.0096, false, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_LAMBDA_10GB", "aws-codebuild", "Linux", "x86_64", 6, 10.0, 0.0120, false, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_LAMBDA_ARM_1GB", "aws-codebuild", "Linux", "arm64", 1, 1.0, 0.0006, false, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_LAMBDA_ARM_2GB", "aws-codebuild", "Linux", "arm64", 2, 2.0, 0.0012, false, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_LAMBDA_ARM_4GB", "aws-codebuild", "Linux", "arm64", 2, 4.0, 0.0024, false, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_LAMBDA_ARM_8GB", "aws-codebuild", "Linux", "arm64", 4, 8.0, 0.0048, false, "BUILD_GENERAL1_SMALL"),
+    vr!("BUILD_LAMBDA_ARM_10GB", "aws-codebuild", "Linux", "arm64", 6, 10.0, 0.0060, false, "BUILD_GENERAL1_SMALL"),
+    // Google Cloud Build default pool (`options.machineType`) and private pools. Per-second billing.
+    vr!("UNSPECIFIED", "gcp-cloud-build", "Linux", "x86_64", 2, 8.0, 0.006, false, ""),
+    vr!("cloudbuild-e2-standard-2", "gcp-cloud-build", "Linux", "x86_64", 2, 8.0, 0.006, false, ""),
+    vr!("E2_MEDIUM", "gcp-cloud-build", "Linux", "x86_64", 1, 4.0, 0.003, false, ""),
+    vr!("E2_HIGHCPU_8", "gcp-cloud-build", "Linux", "x86_64", 8, 8.0, 0.0156, false, ""),
+    vr!("E2_HIGHCPU_32", "gcp-cloud-build", "Linux", "x86_64", 32, 32.0, 0.0624, false, ""),
+    vr!("N1_HIGHCPU_8", "gcp-cloud-build", "Linux", "x86_64", 8, 7.2, 0.0156, false, ""),
+    vr!("N1_HIGHCPU_32", "gcp-cloud-build", "Linux", "x86_64", 32, 28.8, 0.0624, false, ""),
+    vr!("private-e2-medium", "gcp-cloud-build", "Linux", "x86_64", 1, 4.0, 0.003, false, ""),
+    vr!("private-e2-standard-2", "gcp-cloud-build", "Linux", "x86_64", 2, 8.0, 0.006, false, ""),
+    vr!("private-e2-standard-4", "gcp-cloud-build", "Linux", "x86_64", 4, 16.0, 0.012, false, ""),
+    vr!("private-e2-standard-8", "gcp-cloud-build", "Linux", "x86_64", 8, 32.0, 0.024, false, ""),
+    vr!("private-e2-standard-16", "gcp-cloud-build", "Linux", "x86_64", 16, 64.0, 0.048, false, ""),
+    vr!("private-e2-standard-32", "gcp-cloud-build", "Linux", "x86_64", 32, 128.0, 0.096, false, ""),
+    vr!("private-e2-highcpu-2", "gcp-cloud-build", "Linux", "x86_64", 2, 2.0, 0.0039, false, ""),
+    vr!("private-e2-highcpu-4", "gcp-cloud-build", "Linux", "x86_64", 4, 4.0, 0.0078, false, ""),
+    vr!("private-e2-highcpu-8", "gcp-cloud-build", "Linux", "x86_64", 8, 8.0, 0.0156, false, ""),
+    vr!("private-e2-highcpu-16", "gcp-cloud-build", "Linux", "x86_64", 16, 16.0, 0.0312, false, ""),
+    vr!("private-e2-highcpu-32", "gcp-cloud-build", "Linux", "x86_64", 32, 32.0, 0.0624, false, ""),
+];
+
+fn lookup_vendor_runner(lower: &str) -> Option<RunnerSkuSpec> {
+    let v = VENDOR_RUNNERS.iter().find(|v| v.label.to_lowercase() == lower)?;
+    let mut s = EMBEDDED_SKU_CATALOG
+        .iter()
+        .find(|e| e.sku_label == v.allowance_from)
+        .cloned()
+        .unwrap_or(RunnerSkuSpec {
+            provider: v.provider,
+            sku_label: v.label,
+            os: v.os,
+            arch: v.arch,
+            vcpus: v.vcpus,
+            ram_gb: v.ram_gb,
+            rate_per_min_usd: v.rate_per_min_usd,
+            ceil_to_whole_minute: v.ceil_to_whole_minute,
+            free_tier_mins_per_month: 0.0,
+            paid_team_included_mins: 0.0,
+            blacksmith_equiv_rate_usd: 0.0,
+            self_hosted_spot_rate_usd: 0.0,
+        });
+    s.provider = v.provider;
+    s.sku_label = v.label;
+    s.os = v.os;
+    s.arch = v.arch;
+    s.vcpus = v.vcpus;
+    s.ram_gb = v.ram_gb;
+    s.rate_per_min_usd = v.rate_per_min_usd;
+    s.ceil_to_whole_minute = v.ceil_to_whole_minute;
+    scale_equiv_rates_for_vcpus(&mut s);
+    Some(s)
+}
+
+fn gitlab_catalog_sku(label: &str) -> RunnerSkuSpec {
+    lookup_vendor_runner(label).expect("GitLab SKU is listed in VENDOR_RUNNERS")
+}
+
+/// The single GitLab.com SaaS rate table: every `gitlab-ci` SKU in `EMBEDDED_SKU_CATALOG` and `VENDOR_RUNNERS`.
+/// Rate is USD per compute minute (cost factor x $0.01, https://docs.gitlab.com/ci/pipelines/compute_minutes/).
+/// Matches the longest catalog label contained in a runner description (`/jobs` runner.description or a runs-on label).
+/// Returns (sku label, list USD per minute), or None for private/self-managed runners, which use no compute minutes.
+pub fn gitlab_saas_list_rate(desc: &str) -> Option<(&'static str, f64)> {
+    let lower = desc.to_lowercase();
+    let embedded = EMBEDDED_SKU_CATALOG.iter().filter(|s| s.provider == "gitlab-ci").map(|s| (s.sku_label, s.rate_per_min_usd));
+    let vendor = VENDOR_RUNNERS.iter().filter(|v| v.provider == "gitlab-ci").map(|v| (v.label, v.rate_per_min_usd));
+    let (label, rate) = embedded
+        .chain(vendor)
+        .filter(|(l, _)| lower.contains(&l.to_lowercase()))
+        .max_by_key(|(l, _)| l.len())?;
+    Some((label, rate * crate::assumptions::get("vendor_rate_scale")))
+}
+
 /// Zero-allocation microsecond lookup (`< 5 µs`) resolving any runner label across all providers,
 /// using `EMBEDDED_SKU_CATALOG`, `INFRACOST_CLOUD_CATALOG` for AWS/GCP/Azure instances, and `~/.minici/pricing_overrides.json`.
+/// Resolves a runner label to a SKU, then applies the `vendor_rate_scale` and `free_tier_mins_scale` assumptions.
 pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
+    let mut s = resolve_runner_sku_unscaled(raw_label);
+    let (rate, free) = (crate::assumptions::get("vendor_rate_scale"), crate::assumptions::get("free_tier_mins_scale"));
+    s.rate_per_min_usd *= rate;
+    s.blacksmith_equiv_rate_usd *= rate;
+    s.self_hosted_spot_rate_usd *= rate;
+    s.free_tier_mins_per_month *= free;
+    s.paid_team_included_mins *= free;
+    s
+}
+
+fn resolve_runner_sku_unscaled(raw_label: &str) -> RunnerSkuSpec {
     let lower = raw_label.trim().to_lowercase();
     for spec in EMBEDDED_SKU_CATALOG {
         if lower == spec.sku_label.to_lowercase() {
@@ -1318,6 +1559,11 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
             apply_live_override(&mut s, raw_label);
             return s;
         }
+    }
+
+    if let Some(mut s) = lookup_vendor_runner(&lower) {
+        apply_live_override(&mut s, raw_label);
+        return s;
     }
 
     let use_spot = lower.contains("spot") || lower.contains("preemptible");
@@ -1350,7 +1596,7 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
                 ceil_to_whole_minute: false,
                 free_tier_mins_per_month: 0.0,
                 paid_team_included_mins: 0.0,
-                blacksmith_equiv_rate_usd: (cloud.vcpus as f64) * 0.0020,
+                blacksmith_equiv_rate_usd: (cloud.vcpus as f64) * crate::assumptions::get("runner_vcpu_usd_per_min"),
                 self_hosted_spot_rate_usd: spot_per_min,
             };
             scale_equiv_rates_for_vcpus(&mut s);
@@ -1391,7 +1637,7 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
                 ceil_to_whole_minute: false,
                 free_tier_mins_per_month: 0.0,
                 paid_team_included_mins: 0.0,
-                blacksmith_equiv_rate_usd: (seed.vcpus as f64) * 0.0020,
+                blacksmith_equiv_rate_usd: (seed.vcpus as f64) * crate::assumptions::get("runner_vcpu_usd_per_min"),
                 self_hosted_spot_rate_usd: spot_per_min,
             };
             scale_equiv_rates_for_vcpus(&mut s);
@@ -1442,7 +1688,7 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
                 ceil_to_whole_minute: js.ceil_to_whole_minute,
                 free_tier_mins_per_month: if js.uses_allowance { js.included_qty } else { 0.0 },
                 paid_team_included_mins: 0.0,
-                blacksmith_equiv_rate_usd: (js.vcpus as f64) * 0.0020,
+                blacksmith_equiv_rate_usd: (js.vcpus as f64) * crate::assumptions::get("runner_vcpu_usd_per_min"),
                 self_hosted_spot_rate_usd: (js.vcpus as f64) * 0.0006,
             };
             scale_equiv_rates_for_vcpus(&mut s);
@@ -1488,21 +1734,9 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
         if lower.contains("macos") {
             EMBEDDED_SKU_CATALOG[13].clone()
         } else if lower.contains("2xlarge") {
-            let mut s = EMBEDDED_SKU_CATALOG[12].clone();
-            s.sku_label = "saas-linux-2xlarge-amd64";
-            s.vcpus = 32;
-            s.ram_gb = 128.0;
-            s.rate_per_min_usd = 0.120;
-            scale_equiv_rates_for_vcpus(&mut s);
-            s
+            gitlab_catalog_sku("saas-linux-2xlarge-amd64")
         } else if lower.contains("xlarge") {
-            let mut s = EMBEDDED_SKU_CATALOG[12].clone();
-            s.sku_label = "saas-linux-xlarge-amd64";
-            s.vcpus = 16;
-            s.ram_gb = 64.0;
-            s.rate_per_min_usd = 0.060;
-            scale_equiv_rates_for_vcpus(&mut s);
-            s
+            gitlab_catalog_sku("saas-linux-xlarge-amd64")
         } else if lower.contains("large") {
             EMBEDDED_SKU_CATALOG[12].clone()
         } else if lower.contains("medium") {
@@ -1731,14 +1965,14 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
             s.arch = if is_arm { "arm64" } else { "x86_64" };
             s.vcpus = vc;
             s.ram_gb = (vc as f64) * 4.0;
-            s.rate_per_min_usd = (vc as f64) * 0.0020;
+            s.rate_per_min_usd = (vc as f64) * crate::assumptions::get("runner_vcpu_usd_per_min");
             scale_equiv_rates_for_vcpus(&mut s);
         } else {
             let vc = explicit_vcpus.unwrap_or(2);
             s.vcpus = vc;
             s.ram_gb = (vc as f64) * 4.0;
             s.arch = if is_arm { "arm64" } else { "x86_64" };
-            let per_vcpu = if !is_blacksmith && is_arm { 0.0015 } else { 0.0020 };
+            let per_vcpu = if !is_blacksmith && is_arm { crate::assumptions::get("runner_arm_vcpu_usd_per_min") } else { crate::assumptions::get("runner_vcpu_usd_per_min") };
             s.rate_per_min_usd = ((vc as f64) * per_vcpu * 100000.0).round() / 100000.0;
             s.sku_label = if is_blacksmith {
                 match vc {
@@ -1789,7 +2023,7 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
         if is_arm {
             s.sku_label = "windows-11-arm";
             s.arch = "arm64";
-            s.rate_per_min_usd = 0.008;
+            s.rate_per_min_usd = 0.010; // GitHub windows-11-arm list price (docs/pricing-sources/github-actions-runner-pricing.txt)
         }
         match explicit_vcpus {
             Some(96) => {
@@ -2034,23 +2268,13 @@ fn tier3_jev_systemone_runner_choice(raw_label: &str) -> Option<&'static str> {
             "{{\"prompt\":\"Classify ambiguous CI runner pool label '{}' to canonical SKU.\",\"choice\":[{}],\"noul\":true,\"score\":true}}",
             safe_lbl, choices_json
         );
-        let out = std::process::Command::new("curl")
-            .args([
-                "-fsSL",
-                "--connect-timeout",
-                "2",
-                "-m",
-                &timeout_secs,
-                "-X",
-                "POST",
-                "-H",
-                "Content-Type: application/json",
-                "-d",
-                &payload,
-                &endpoint,
-            ])
-            .output()
-            .ok()?;
+        let out = crate::curl_auth::request(
+            &endpoint,
+            &["-fsSL", "--connect-timeout", "2", "-m", &timeout_secs, "-X", "POST", "-H", "Content-Type: application/json"],
+            None,
+            Some(&payload),
+        )
+        .ok()?;
         if !out.status.success() {
             return None;
         }
@@ -2113,7 +2337,18 @@ mod tests {
     }
 
     #[test]
+    fn gitlab_labels_listed_twice_agree_on_rate() {
+        // Both tables are indexed by position, so a shared row stays in both; this keeps its rate from drifting.
+        for v in VENDOR_RUNNERS.iter().filter(|v| v.provider == "gitlab-ci") {
+            if let Some(e) = EMBEDDED_SKU_CATALOG.iter().find(|e| e.sku_label == v.label) {
+                assert!((e.rate_per_min_usd - v.rate_per_min_usd).abs() < 1e-9, "{}", v.label);
+            }
+        }
+    }
+
+    #[test]
     fn test_vendor_precedence_and_scaling() {
+        let _guard = crate::assumptions::SCOPE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let bb = resolve_runner_sku("bitbucket-16x");
         assert_eq!(bb.provider, "bitbucket");
         assert_eq!(bb.vcpus, 32);
@@ -2144,7 +2379,7 @@ mod tests {
         assert!((cb_lambda_2g.rate_per_min_usd - 0.0012).abs() < 1e-6);
 
         let mac_xl = resolve_runner_sku("macos-15-xlarge");
-        assert_eq!(mac_xl.vcpus, 12);
+        assert_eq!(mac_xl.vcpus, 5); // "macOS 5-core (M2 Pro)" per GitHub runner pricing
         assert_eq!(mac_xl.paid_team_included_mins, 0.0);
         assert!((mac_xl.rate_per_min_usd - 0.102).abs() < 1e-6);
     }
@@ -2158,9 +2393,9 @@ mod tests {
         let win25 = resolve_runner_sku("windows-2025");
         assert_eq!(win25.vcpus, 4);
 
-        let win_arm = resolve_runner_sku("windows-11-arm64");
+        let win_arm = resolve_runner_sku("windows-11-arm");
         assert_eq!(win_arm.arch, "arm64");
-        assert!((win_arm.rate_per_min_usd - 0.008).abs() < 1e-6);
+        assert!((win_arm.rate_per_min_usd - 0.010).abs() < 1e-6); // GitHub list price (windows-11-arm)
 
         let depot = resolve_runner_sku("depot-ubuntu-24.04-16vcpu");
         assert_eq!(depot.vcpus, 16);
@@ -2171,5 +2406,40 @@ mod tests {
         assert_eq!(runson.provider, "self-hosted-aws");
         assert_eq!(runson.vcpus, 8);
         assert!((runson.rate_per_min_usd - 0.0048).abs() < 1e-6);
+    }
+
+    #[test]
+    #[ignore]
+    fn dump_label_matrix() {
+        let path = std::env::var("T22_LABELS").unwrap();
+        for l in std::fs::read_to_string(path).unwrap().lines() {
+            let s = resolve_runner_sku(l);
+            println!("DUMP|{}|{}|{}|{}|{}|{}|{}|{}|{:.6}", l, s.provider, s.sku_label, s.os, s.arch, s.vcpus, s.ram_gb, s.ceil_to_whole_minute, s.rate_per_min_usd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod price_route_tests {
+    use super::*;
+
+    #[test]
+    fn ci_vendor_skus_always_route_to_catalog() {
+        assert_eq!(price_route("ubuntu-latest", true, true), PriceRoute::CiCatalog);
+        assert_eq!(price_route("ubuntu-latest", false, false), PriceRoute::CiCatalog);
+        assert_eq!(price_route("no-such-runner-label", true, true), PriceRoute::CiCatalog);
+    }
+
+    #[test]
+    fn cloud_machines_route_live_only_when_paid_and_online() {
+        let cloud = EMBEDDED_SKU_CATALOG
+            .iter()
+            .find(|s| s.provider.starts_with("self-hosted-"))
+            .expect("embedded catalog has a cloud machine")
+            .sku_label;
+        assert_eq!(price_route(cloud, true, true), PriceRoute::CloudLive);
+        assert_eq!(price_route(cloud, true, false), PriceRoute::CloudStatic);
+        assert_eq!(price_route(cloud, false, true), PriceRoute::CloudStatic);
+        assert_eq!(price_route(cloud, false, false), PriceRoute::CloudStatic);
     }
 }

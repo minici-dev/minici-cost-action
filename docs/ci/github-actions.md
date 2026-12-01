@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install MiniCI
-        run: curl -fsSL https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/scripts/install.sh | MINICI_VERSION=v0.9.2 bash
+        run: curl -fsSL https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/scripts/install.sh | MINICI_VERSION=v0.9.4 bash
       - name: Add MiniCI to PATH
         run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Cost breakdown

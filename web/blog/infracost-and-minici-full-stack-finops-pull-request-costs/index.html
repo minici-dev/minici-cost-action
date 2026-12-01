@@ -3,17 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Infracost + MiniCI: Full Cloud IaC &amp; CI/CD Cost Visibility | MiniCI Engineering</title>
-  <meta name="description" content="Compare what Infracost (Terraform/IaC cloud costs) and MiniCI (CI/CD workflow &amp; matrix costs) measure, and run both in one Pull Request for 100% FinOps visibility." />
+  <title>Infracost + MiniCI: Cloud IaC &amp; CI/CD Cost in Every Pull Request | MiniCI Engineering</title>
+  <meta name="description" content="What Infracost (Terraform and IaC cloud costs) and MiniCI (CI/CD workflow and matrix costs) each measure, and how to run both on one Pull Request." />
   <meta name="keywords" content="Infracost GitHub Actions, shift-left FinOps, Terraform and CI/CD cost calculator, Pull Request cost estimation, Infracost vs CI/CD cost, GitHub Actions PR cost comment, MiniCI" />
   <link rel="canonical" href="https://minici.dev/blog/infracost-and-minici-full-stack-finops-pull-request-costs/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
   <meta property="og:type" content="article" />
-  <meta property="og:title" content="Infracost + MiniCI: Full Cloud IaC &amp; CI/CD Cost Visibility" />
-  <meta property="og:description" content="Compare what Infracost (Terraform/IaC cloud costs) and MiniCI (CI/CD workflow &amp; matrix costs) measure, and run both in one Pull Request for 100% FinOps visibility." />
+  <meta property="og:title" content="Infracost + MiniCI: Cloud IaC &amp; CI/CD Cost in Every Pull Request" />
+  <meta property="og:description" content="What Infracost (Terraform and IaC cloud costs) and MiniCI (CI/CD workflow and matrix costs) each measure, and how to run both on one Pull Request." />
   <meta property="og:url" content="https://minici.dev/blog/infracost-and-minici-full-stack-finops-pull-request-costs/" />
   <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Infracost + MiniCI: Full Cloud IaC & CI/CD Cost Visibility", "description": "Compare what Infracost (Terraform/IaC cloud costs) and MiniCI (CI/CD workflow & matrix costs) measure, and run both in one Pull Request for 100% FinOps visibility.", "datePublished": "2026-11-21", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/infracost-and-minici-full-stack-finops-pull-request-costs/", "keywords": "Infracost GitHub Actions, shift-left FinOps, Terraform and CI/CD cost calculator, Pull Request cost estimation, Infracost vs CI/CD cost, GitHub Actions PR cost comment, MiniCI"}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Infracost + MiniCI: Cloud IaC & CI/CD Cost in Every Pull Request", "description": "What Infracost (Terraform and IaC cloud costs) and MiniCI (CI/CD workflow and matrix costs) each measure, and how to run both on one Pull Request.", "datePublished": "2026-11-21", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/infracost-and-minici-full-stack-finops-pull-request-costs/", "keywords": "Infracost GitHub Actions, shift-left FinOps, Terraform and CI/CD cost calculator, Pull Request cost estimation, Infracost vs CI/CD cost, GitHub Actions PR cost comment, MiniCI"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -81,77 +81,42 @@ footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84re
         <a href="/blog/" style="font-size:0.86rem;">← Back to Engineering Benchmarks</a>
       </div>
       <span class="pill">Full-Stack FinOps • Cloud IaC + CI/CD • 2026-11-21 • 7 min read</span>
-      <h1>Infracost + MiniCI: Complete Cloud Infrastructure &amp; CI/CD Pipeline Cost Visibility in Every Pull Request</h1>
-      <h2>Every Engineering Repository Generates Two Separate Monthly Bills</h2>
-<p>When a Pull Request changes infrastructure and deployment code, it affects <strong>two completely distinct monthly invoices</strong>:</p>
-<ol><li><strong>The Provisioned Cloud Infrastructure Bill (<code>AWS</code> / <code>GCP</code> / <code>Azure</code>):</strong> What the databases, compute instances, Kubernetes clusters, storage buckets, and load balancers defined in Terraform, OpenTofu, Terragrunt, or CloudFormation cost to run 24/7 in staging and production.</li><li><strong>The CI/CD Build &amp; Delivery Pipeline Bill (<code>GitHub Actions</code> / <code>GitLab CI</code> / <code>CircleCI</code>):</strong> What the CI runners, test matrices, container builds, artifact storage, and developer wait-time defined in <code>.github/workflows/*.yml</code> cost every time engineers push commits and open Pull Requests.</li></ol>
-<p><strong>Infracost</strong> is purpose-built for the first bill. <strong><a href="https://github.com/minici-dev/minici-cost-action">MiniCI</a></strong> (<code>minici v0.9.0</code>) is purpose-built for the second. They do not overlap, replace, or wrap one another—running <strong>both side-by-side on the same repository</strong> gives engineering and FinOps teams <code>100%</code> shift-left cost visibility before merge.</p>
+      <h1>Infracost + MiniCI: Cloud Infrastructure and CI/CD Cost Visibility in Every Pull Request</h1>
+      <h2>Two Bills, Two Tools</h2>
+<p>A Pull Request that changes infrastructure and deployment code can affect two separate monthly bills:</p>
+<ol><li><strong>The cloud infrastructure bill (AWS, GCP, Azure):</strong> what the databases, instances, clusters, storage buckets, and load balancers defined in Terraform, OpenTofu, Terragrunt, or CloudFormation cost to run.</li><li><strong>The CI/CD bill (GitHub Actions, GitLab CI, CircleCI):</strong> what the runners, test matrices, and container builds defined in <code>.github/workflows/*.yml</code> (or the equivalent file on other providers) cost each time someone pushes a commit.</li></ol>
+<p><strong><a href="https://www.infracost.io/">Infracost</a></strong> prices the first bill from IaC files. <strong><a href="https://github.com/minici-dev/minici-cost-action">MiniCI</a></strong> estimates the second from workflow files. The two tools read different inputs, so running both on one repository covers both bills.</p>
 <hr />
-<h2>Infracost vs. MiniCI: Clear Side-by-Side Comparison</h2>
-<div class="table-wrap"><table><thead><tr><th style="text-align:left">Capability</th><th style="text-align:left">Infracost (<code>infracost scan</code> / <code>diff</code>)</th><th style="text-align:left">MiniCI (<code>minici breakdown</code> / <code>diff</code>)</th><th style="text-align:left">Combined Outcome</th></tr></thead><tbody><tr><td style="text-align:left"><strong>Primary Domain</strong></td><td style="text-align:left"><strong>Provisioned Cloud Infrastructure (IaC)</strong></td><td style="text-align:left"><strong>CI/CD Pipeline Execution &amp; Workflow Hygiene</strong></td><td style="text-align:left"><strong>100% Engineering Run-Rate Visibility</strong></td></tr><tr><td style="text-align:left"><strong>Files Scanned</strong></td><td style="text-align:left"><code>*.tf</code>, <code>*.tfvars</code>, <code>terragrunt.hcl</code>, CloudFormation</td><td style="text-align:left"><code>.github/workflows/*.yml</code>, <code>.gitlab-ci.yml</code>, <code>.circleci/config.yml</code>, <code>azure-pipelines.yml</code>, <code>bitbucket-pipelines.yml</code>, <code>buildspec.yml</code>, <code>cloudbuild.yaml</code></td><td style="text-align:left">Every infra + pipeline file in a monorepo or service repo is covered</td></tr><tr><td style="text-align:left"><strong>Cost Drivers Captured</strong></td><td style="text-align:left">EC2/GCE/Azure VMs, RDS/Cloud SQL, EKS/GKE, NAT Gateways, S3/GCS buckets, FinOps tagging policies</td><td style="text-align:left"><code>strategy.matrix</code> fan-out, Linux/Windows/macOS runner SKUs, <code>ceil(60s)</code> whole-minute rounding, <code>upload-artifact</code> storage, superseded PR runs &amp; critical-path wait</td><td style="text-align:left">Catches both an oversized <code>m6i.xlarge</code> in Terraform <strong>and</strong> a runaway <code>6-cell</code> matrix in GitHub Actions</td></tr><tr><td style="text-align:left"><strong>Pure App Repo (<code>0</code> <code>.tf</code> files)</strong></td><td style="text-align:left">Reports <code>$0.00/mo</code> (<code>0</code> IaC resources)</td><td style="text-align:left">Captures full CI/CD spend (e.g., <code>$4,316.14/mo</code> on <code>microsoft/vscode</code>)</td><td style="text-align:left">No blind spots on frontend/SDK/mobile repos</td></tr><tr><td style="text-align:left"><strong>Execution Model</strong></td><td style="text-align:left">Queries Infracost Cloud Pricing API (<code>infracost auth login</code> / <code>INFRACOST_API_KEY</code>)</td><td style="text-align:left"><code>100%</code> offline static Rust binary (<code>&lt; 5 ms</code>, <code>~3 MiB</code> RAM, zero API keys)</td><td style="text-align:left">Fast, non-blocking sticky PR comments side-by-side</td></tr></tbody></table></div>
+<h2>What Each Tool Reads</h2>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left"></th><th style="text-align:left">Infracost</th><th style="text-align:left">MiniCI (<code>minici breakdown</code> / <code>diff</code>)</th></tr></thead><tbody><tr><td style="text-align:left"><strong>Inputs</strong></td><td style="text-align:left">Terraform, OpenTofu, Terragrunt, and CloudFormation files</td><td style="text-align:left"><code>.github/workflows/*.yml</code>, <code>.gitlab-ci.yml</code>, <code>.circleci/config.yml</code>, and the other CI files listed in the MiniCI README</td></tr><tr><td style="text-align:left"><strong>Cost basis</strong></td><td style="text-align:left">Cloud resource prices from Infracost&#x27;s pricing data</td><td style="text-align:left">Runner list prices from <code>pricing/*.csv</code>, each row with its source URL and check date</td></tr><tr><td style="text-align:left"><strong>Needs an API key</strong></td><td style="text-align:left">Yes, for its pricing service (see Infracost&#x27;s docs)</td><td style="text-align:left">No for static analysis. <code>--live</code> mode reads GitHub job data and needs a GitHub token</td></tr><tr><td style="text-align:left"><strong>Network calls</strong></td><td style="text-align:left">Yes, to fetch prices</td><td style="text-align:left">Static analysis makes none</td></tr></tbody></table></div>
+<p>We have not tested Infracost&#x27;s output in this post, so we make no claim about what it reports for a repository without IaC files.</p>
 <hr />
-<h2>Live Walkthrough: Running Both on One Full-Stack Repository</h2>
-<p>Consider a typical full-stack repository containing <strong>both</strong> Terraform infrastructure (<code>infra/main.tf</code>) and a GitHub Actions build + Terraform plan pipeline (<code>.github/workflows/deploy.yml</code>):</p>
+<h2>Example: One Repository, Both Files</h2>
+<p>The example below is a fixture, not a measured repository. It shows how a single PR can change both bills.</p>
 <pre><code class="lang-text">fullstack-finops-repo/
 ├── infra/
-│   └── main.tf                    # AWS RDS Postgres + EC2 API worker (Scanned by Infracost)
+│   └── main.tf                    # AWS RDS Postgres + EC2 API worker (read by Infracost)
 └── .github/
     └── workflows/
-        └── deploy.yml             # Unit test matrix + E2E + Terraform Plan (Scanned by MiniCI)</code></pre>
-<h3>Step 1: Baseline Audit on <code>main</code></h3>
-<p>On <code>main</code>, the CI workflow runs <code>1x ubuntu-4core</code> (<code>unit-tests</code>) and <code>1x ubuntu-latest</code> (<code>terraform-plan</code> uploading <code>tfplan</code> as an artifact). Running <code>minici breakdown</code> locally executes in <strong><code>1.11 ms</code></strong>:</p>
-<pre><code class="lang-text">$ minici breakdown --path .
-
-Project: ./fullstack-finops-repo (1 workflow(s), 2 expanded jobs • 1.11 ms)
-
- WORKFLOW / JOB                              MATRIX × RUNNER           BILLED MINS    RATE/MIN    COST/RUN   MONTHLY COST
- ──────────────────────────────────────────  ────────────────────────  ───────────  ──────────  ──────────  ─────────────
- deploy.yml • unit-tests                     1x ubuntu-4core                  4.0m   $0.0120/m      $0.048      $20.78/mo
- deploy.yml • terraform-plan                 1x ubuntu-latest                 2.0m   $0.0060/m      $0.012       $5.20/mo
- ──────────────────────────────────────────  ────────────────────────  ───────────  ──────────  ──────────  ─────────────
- OVERALL TOTAL (433 runs/mo • paid tier)     2 expanded job(s)                6.0m           —      $0.060      $25.98/mo
-
- • Free-Tier Quota  : 2598 / 2000 mins (43.3% of monthly quota) • Net Billed: $20.78/mo • Rounding Overhead: 0.9m/run ($4.11/mo)
- • Dev Wait-Time    : 3.6m critical path ($1.56/run • $675.48/mo at 40% DORA context-switch loss)
- • Artifact Storage : 1 upload job(s) • 90d retention ($81.19/mo, 324.75 GB steady-state) (14d retention reduces storage to $12.63/mo)
- • Pipeline Hygiene : Cache 0/2 jobs (caching 1 uncached saves ~$4.68/mo) • Cancel-in-progress missing on 1 wf (~$3.90/mo superseded waste) • 1 larger runner job(s) ($20.78/mo metered from 1st sec; never draw free mins) • 2 job(s) missing timeout-minutes ($6.48 6h hung-run exposure)
- • Unit Economics   : $0.24/merged PR • $6.50/active dev/mo
- • Recommendation   : Stay on hosted runners (2598 / 5,000 mins/mo break-even); set artifact `retention-days: 14` to reduce storage to $12.63/mo</code></pre>
-<p>Notice what <code>minici</code> immediately catches on <code>deploy.yml • terraform-plan</code>: uploading <code>tfplan</code> via <code>actions/upload-artifact@v4</code> without setting <code>retention-days</code> defaults to <code>90 days</code> (<code>$81.19/mo</code> steady-state storage—more than <code>3x</code> the <code>$25.98/mo</code> compute bill!).</p>
-<hr />
-<h3>Step 2: A Pull Request Scales Both Infra (<code>main.tf</code>) and CI (<code>deploy.yml</code>)</h3>
-<p>Now an engineer opens branch <code>feat/multi-region-e2e</code> with two changes in the same PR:</p>
-<ol><li><strong>In <code>infra/main.tf</code>:</strong> Upgrades <code>aws_instance.api_worker</code> from <code>m6i.large</code> to <code>m6i.xlarge</code> — <strong>Infracost</strong> (<code>infracost scan</code> / <code>infracost diff</code>) catches the exact monthly EC2 infrastructure increase and FinOps policy checks.</li><li><strong>In <code>.github/workflows/deploy.yml</code>:</strong> Expands <code>unit-tests</code> to a <code>[ubuntu-4core, ubuntu-8core] × [1, 2, 3]</code> shard matrix and adds an <code>ios-safari-e2e</code> job on <code>macos-latest</code> — <strong>MiniCI</strong> catches the exact CI/CD cost jump in <strong><code>230 µs</code></strong>:</li></ol>
+        └── deploy.yml             # Unit test matrix + E2E + Terraform plan (read by MiniCI)</code></pre>
+<h3>Step 1: Baseline on <code>main</code></h3>
+<p><code>deploy.yml</code> runs <code>unit-tests</code> on one <code>ubuntu-4core</code> runner (4.0 billed minutes per run) and <code>terraform-plan</code> on one <code>ubuntu-latest</code> runner (2.0 billed minutes per run). At 433 runs per month (an assumption MiniCI uses by default), the CI cost is est. <strong>$25.98/mo</strong>:</p>
+<ul><li><code>ubuntu-4core</code>: 4 min × $0.012/min × 433 runs ≈ $20.78/mo (rate from <code>pricing/github.csv</code>, GitHub&#x27;s list price, checked 2026-11-01)</li><li><code>ubuntu-latest</code>: 2 min × $0.006/min × 433 runs ≈ $5.20/mo (same source)</li></ul>
+<p>Each job&#x27;s billed minutes round up to a whole minute per job, the GitHub billing rule in <code>pricing/github.csv</code>.</p>
+<p>The <code>terraform-plan</code> job uploads <code>tfplan</code> with <code>actions/upload-artifact@v4</code> and no <code>retention-days</code>. The artifact then keeps for 90 days. At GitHub&#x27;s artifact storage rate of $0.000336 per GB-hour (<code>pricing/github.csv</code>), est. <strong>$81.19/mo</strong> assumes a 324.75 GB steady-state store, which is an assumption, not a measurement. Setting <code>retention-days: 14</code> would cut the storage line to est. $12.63/mo under the same assumption.</p>
+<h3>Step 2: A Pull Request Changes Both Files</h3>
+<p>The PR makes two changes:</p>
+<ol><li><strong>In <code>infra/main.tf</code>:</strong> <code>aws_instance.api_worker</code> moves from <code>m6i.large</code> to <code>m6i.xlarge</code>. Infracost is the tool for pricing this change. We did not run it for this post.</li><li><strong>In <code>.github/workflows/deploy.yml</code>:</strong> <code>unit-tests</code> expands to a <code>[ubuntu-4core, ubuntu-8core] × [1, 2, 3]</code> matrix, and an <code>ios-safari-e2e</code> job runs on <code>macos-latest</code>. MiniCI&#x27;s diff compares the two branches:</li></ol>
 <pre><code class="lang-text">$ minici diff --path . --compare-to main
 
-+====================================================================================+
-| MINICI — PULL REQUEST COST DIFF (230 µs • Exit Code 0 Informational)                |
-+====================================================================================+
 Comparing            : `git-ref:main` (Base) -&gt; `./fullstack-finops-repo` (PR Head)
 1. Matrix Jobs       : 2 jobs -&gt; 8 jobs (+6 jobs)
 2. Billed Mins / Run : 6.0m -&gt; 30.0m (+24.0m / run)
-3. Monthly CI Cost   : $25.98/mo -&gt; $289.24/mo (+$263.26/mo • +1013.3%)
-4. Dev Wait Cost ($) : $675.48/mo -&gt; $675.48/mo (+$0.00/mo) [Assumed Rate Configurable]
-5. Key Change        : Added job `unit-tests [ubuntu-4core]` (`.github/workflows/deploy.yml`): `3x ubuntu-4core` (+$0.144/run) (total changes: 4)
-+====================================================================================+</code></pre>
-<p>Before merging, running <code>minici shrink --path .</code> previews surgical, comment-preserving YAML fixes—dropping that <code>$81.19/mo</code> <code>tfplan</code> artifact bill down to <strong><code>$6.32/mo</code> (<code>-$74.87/mo</code>)</strong> and adding <code>cancel-in-progress</code> and <code>30m</code> hung-runner timeouts:</p>
-<pre><code class="lang-text">$ minici shrink --path .
-
-+====================================================================================+
-| MINICI SURGICAL WORKFLOW SHRINK RECEIPT (1 file(s), 8 edit(s) • DRY-RUN) |
-+====================================================================================+
-  • Monthly Compute : $289.24/mo -&gt; $289.24/mo (+0.00/mo • +0.0%)
-  • Billed Mins/Run : 30.0m -&gt; 30.0m (+0.0m/run)
-  • Artifact Storage: $81.19/mo -&gt; $6.32/mo (-74.87/mo)
-  • Timeout Guard   : 4 -&gt; 0 job(s) missing timeout-minutes
-  1. [MINICI-SHRINK-001] .github/workflows/deploy.yml:L7 — Add `concurrency` cancel-in-progress guard for superseded PR pushes
-  2. [MINICI-SHRINK-002] .github/workflows/deploy.yml:L13 — Cap job hung-runner exposure from 360m default to `timeout-minutes: 30`
-  ...
-  8. [MINICI-SHRINK-004] .github/workflows/deploy.yml:L31 — Set explicit `retention-days: 7` on `actions/upload-artifact` (replaces 90d default)
-+====================================================================================+</code></pre>
+3. Monthly CI Cost   : $25.98/mo -&gt; $289.24/mo (+$263.26/mo, +1013.3%)  [est., 433 runs/mo]</code></pre>
+<p>The <code>terraform-plan</code> artifact can be shrunk with <code>minici shrink --path .</code>, which proposes comment-preserving YAML edits. Its dry-run receipt estimates the artifact line dropping from $81.19/mo to $6.32/mo (est., assuming <code>retention-days: 7</code>). The receipt is a dry run and changes no files.</p>
 <hr />
-<h2>Drop-In GitHub Actions Setup: Run Infracost + MiniCI Together</h2>
-<p>Add <code>.github/workflows/finops-visibility.yml</code> so every Pull Request gets <strong>Infracost</strong> for Cloud IaC (<code>*.tf</code>) and <strong>MiniCI</strong> for CI/CD Pipelines (<code>*.yml</code>):</p>
+<h2>Drop-In GitHub Actions Setup: Run Both Tools</h2>
+<p>Add <code>.github/workflows/finops-visibility.yml</code> so each PR gets an Infracost comment for IaC and a MiniCI comment for CI workflows:</p>
 <pre><code class="lang-yaml">name: Full-Stack FinOps (Cloud IaC + CI/CD)
 on:
   pull_request:
@@ -168,13 +133,13 @@ jobs:
         with:
           fetch-depth: 0 # Needed for branch diffing against base branch
 
-      # 1. Cloud Infrastructure Cost Visibility (Terraform / OpenTofu / Terragrunt)
+      # 1. Cloud infrastructure cost (Terraform / OpenTofu / Terragrunt)
       - name: Setup Infracost
         uses: infracost/actions/setup@v3
         with:
           api-key: ${{ secrets.INFRACOST_API_KEY }}
 
-      - name: Infracost Cloud IaC Breakdown &amp; PR Comment
+      - name: Infracost breakdown and PR comment
         run: |
           infracost breakdown --path . --format json --out-file infracost.json
           infracost comment github --path infracost.json \
@@ -183,21 +148,22 @@ jobs:
             --github-token &quot;${{ secrets.GITHUB_TOKEN }}&quot; \
             --behavior update
 
-      # 2. CI/CD Workflow &amp; Matrix Cost Visibility (&lt; 5 ms, zero API keys)
-      - name: MiniCI Workflow Cost Breakdown &amp; PR Diff
-        uses: minici-dev/minici-cost-action@v1
+      # 2. CI/CD workflow and matrix cost (MiniCI)
+      - name: MiniCI workflow cost breakdown and PR diff
+        uses: minici-dev/minici-cost-action@v0.9.4
         with:
           compare-to: &quot;origin/${{ github.base_ref }}&quot;
           post-pr-comment: &quot;true&quot;
           suggest-fixes: &quot;true&quot;</code></pre>
+<p>Check the <code>infracost/actions/setup</code> and <code>infracost comment</code> steps against Infracost&#x27;s current docs before you copy this file. We have not run it in this pass.</p>
 <hr />
 <h2>Frequently Asked Questions (FAQ)</h2>
-<h3>Does Infracost calculate GitHub Actions or GitLab CI workflow costs?</h3>
-<p>No. Infracost scans Infrastructure-as-Code files (<code>*.tf</code>, <code>terragrunt.hcl</code>, CloudFormation) to estimate provisioned AWS, GCP, and Azure cloud resource bills. It does not parse <code>.github/workflows/*.yml</code> or <code>.gitlab-ci.yml</code> CI/CD pipelines. Pairing Infracost with MiniCI covers both deployed cloud resources and CI/CD runner spend.</p>
+<h3>Does Infracost calculate GitHub Actions or GitLab CI costs?</h3>
+<p>We did not test this, so we make no claim. Infracost&#x27;s inputs are IaC files (Terraform, OpenTofu, Terragrunt, CloudFormation). For CI/CD runner cost, use a tool built for workflow files, such as MiniCI.</p>
 <h3>Does MiniCI replace Infracost for Terraform projects?</h3>
-<p>No. MiniCI focuses strictly on CI/CD workflow execution, runner SKUs, matrix expansion, CI artifact storage, and PR wait-time, whereas Infracost prices the cloud infrastructure resources provisioned by Terraform/OpenTofu. Using both together gives engineering leads full visibility into total monthly engineering run-rate.</p>
+<p>No. MiniCI reads CI workflow files. It does not price the cloud resources that Terraform provisions. Use Infracost for those.</p>
 <h3>Do Infracost and MiniCI conflict when posting Pull Request comments?</h3>
-<p>No. Each tool uses its own idempotent HTML comment marker (<code>&lt;!-- minici-cost-comment --&gt;</code> for MiniCI) so each updates its own single sticky Pull Request comment cleanly without duplicating comments or blocking builds.</p>
+<p>Not by design. Each tool writes its own sticky comment with its own marker (<code>&lt;!-- minici-cost-comment --&gt;</code> for MiniCI), so the two comments do not overwrite each other.</p>
       <div class="cta-box">
         <div>
           <strong style="font-size:1.1rem;display:block;margin-bottom:4px;">See What Every Pull Request Costs in &lt; 2 ms</strong>

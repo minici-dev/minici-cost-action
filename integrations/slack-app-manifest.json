@@ -12,7 +12,7 @@
     "slash_commands": [
       {
         "command": "/minici",
-        "url": "{{MINICI_API_URL}}/slack/interactions",
+        "url": "{{MINICI_API_URL}}/slack/command",
         "description": "Audit CI/CD spend, shrink workflow waste, or preview ARM64 savings for any repo",
         "usage_hint": "[breakdown|shrink|accelerate|migrate] <owner/repo>",
         "should_escape": false
@@ -20,6 +20,9 @@
     ]
   },
   "oauth_config": {
+    "redirect_urls": [
+      "{{MINICI_API_URL}}/slack/oauth/callback"
+    ],
     "scopes": {
       "bot": [
         "chat:write",
@@ -29,6 +32,14 @@
     }
   },
   "settings": {
+    "event_subscriptions": {
+      "request_url": "{{MINICI_API_URL}}/slack/events",
+      "bot_events": [
+        "app_mention",
+        "app_uninstalled",
+        "tokens_revoked"
+      ]
+    },
     "interactivity": {
       "is_enabled": true,
       "request_url": "{{MINICI_API_URL}}/slack/interactions"

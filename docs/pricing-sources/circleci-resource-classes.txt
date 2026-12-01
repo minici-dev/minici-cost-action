@@ -1,0 +1,277 @@
+SOURCE: https://circleci.com/product/features/resource-classes/
+FETCHED: 2026-11-24 (curl, text extracted from HTML; page says Last updated October 8, 2026)
+---
+Credit pricing
+Last updated: October 8, 2026
+(x86) Docker
+CPU
+RAM
+Cost (credits/min)
+Small
+1 CPU
+2 GB RAM
+5 credits/min
+Medium
+2 CPU
+4 GB RAM
+10 credits/min
+Medium+
+3 CPU
+6 GB RAM
+15 credits/min
+Large
+4 CPU
+8 GB RAM
+20 credits/min
+X-large
+8 CPU
+16 GB RAM
+40 credits/min
+2 X-large
+16 CPU
+32 GB RAM
+80 credits/min
+2 X-large+
+20 CPU
+40 GB RAM
+100 credits/min
+(x86) Docker (Gen 2)
+CPU
+RAM
+Cost (credits/min)
+Small
+1 CPU
+2 GB RAM
+6 credits/min
+Medium
+2 CPU
+4 GB RAM
+12 credits/min
+Medium+
+3 CPU
+6 GB RAM
+18 credits/min
+Large
+4 CPU
+8 GB RAM
+24 credits/min
+X-large
+8 CPU
+16 GB RAM
+48 credits/min
+2 X-large
+16 CPU
+32 GB RAM
+96 credits/min
+2 X-large+
+20 CPU
+40 GB RAM
+120 credits/min
+(Arm) Docker
+CPU
+RAM
+Cost (credits/min)
+Medium
+2 CPU
+8 GB RAM
+13 credits/min
+Large
+4 CPU
+16 GB RAM
+26 credits/min
+X-large
+8 CPU
+32 GB RAM
+52 credits/min
+2 X-large
+16 CPU
+64 GB RAM
+104 credits/min
+(Arm) Docker (Gen 2) (Beta)
+CPU
+RAM
+Cost (credits/min)
+Medium
+2 CPU
+8 GB RAM
+6 credits/min
+Large
+4 CPU
+16 GB RAM
+12 credits/min
+X-large
+8 CPU
+32 GB RAM
+24 credits/min
+2 X-large
+16 CPU
+64 GB RAM
+48 credits/min
+Linux VM / (x86) Remote Docker
+CPU
+RAM
+Cost (credits/min)
+Medium
+2 CPU
+7.5 GB RAM
+10 credits/min
+Large
+4 CPU
+15 GB RAM
+20 credits/min
+X-large
+8 CPU
+32 GB RAM
+100 credits/min
+2 X-large
+16 CPU
+64 GB RAM
+200 credits/min
+2 X-large+
+32 CPU
+64 GB RAM
+300 credits/min
+Linux VM / (x86) Remote Docker (Gen 2)
+CPU
+RAM
+Cost (credits/min)
+Medium
+2 CPU
+8 GB RAM
+18 credits/min
+Large
+4 CPU
+16 GB RAM
+36 credits/min
+X-large
+8 CPU
+32 GB RAM
+72 credits/min
+2 X-large
+16 CPU
+64 GB RAM
+144 credits/min
+2 X-large+
+32 CPU
+128 GB RAM
+288 credits/min
+Linux VM / (Arm) Remote Docker
+CPU
+RAM
+Cost (credits/min)
+Medium
+2 CPU
+8 GB RAM
+10 credits/min
+Large
+4 CPU
+16 GB RAM
+20 credits/min
+X-large
+8 CPU
+32 GB RAM
+100 credits/min
+2 X-large
+16 CPU
+64 GB RAM
+200 credits/min
+Linux VM / (Arm) Remote Docker (Gen 2) (Beta)
+CPU
+RAM
+Cost (credits/min)
+Medium
+2 CPU
+8 GB RAM
+6 credits/min
+Large
+4 CPU
+16 GB RAM
+12 credits/min
+X-large
+8 CPU
+32 GB RAM
+24 credits/min
+2 X-large
+16 CPU
+64 GB RAM
+48 credits/min
+Windows VM
+CPU
+RAM
+Cost (credits/min)
+Medium
+4 CPU
+16 GB RAM
+40 credits/min
+Large
+8 CPU
+32 GB RAM
+120 credits/min
+X-large
+16 CPU
+64 GB RAM
+210 credits/min
+2 X-large
+32 CPU
+128 GB RAM
+500 credits/min
+macOS VM
+CPU
+RAM
+Cost (credits/min)
+M4 Pro Medium
+6 CPU
+28 GB RAM
+200 credits/min
+M4 Pro Large
+12 CPU
+56 GB RAM
+400 credits/min
+GPU
+CPU
+RAM
+Cost (credits/min)
+Small Nvidia Tesla P4 GPU
+4 CPU
+15 GB RAM
+160 credits/min
+Small Multi 2 Nvidia Tesla T4 GPUs
+4 CPU
+15 GB RAM
+160 credits/min
+Small Gen2 Nvidia Tesla A10G GPU
+4 CPU
+16 GB RAM
+200 credits/min
+Medium Nvidia Tesla T4 GPU
+8 CPU
+30 GB RAM
+240 credits/min
+Medium Multi 4 Nvidia Tesla T4 GPUs
+8 CPU
+30 GB RAM
+240 credits/min
+Windows Medium Nvidia Tesla T4 GPU
+16 CPU
+60 GB RAM
+500 credits/min
+Large Nvidia Tesla V100 GPU
+8 CPU
+30 GB RAM
+1,000 credits/min
+Non-compute pricing
+Cost
+Docker Layer Caching (DLC)
+200 credits/job
+IP ranges
+450 credits/GB
+Runner network egress
+420 credits/GB
+Smarter Testing
+3,000 credits/100,000 test atoms
+Storage
+420 credits/GB
+User - Performance
+25,000 credits/user/month
+User - Scale
+40,000 credits/user/month

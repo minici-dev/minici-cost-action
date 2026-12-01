@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Install MiniCI — CLI, GitHub Action &amp; MCP</title>
+  <meta name="description" content="Install MiniCI as a Rust CLI, a GitHub Action, or a stdio MCP server for AI coding agents. Free and Apache-2.0." />
+  <link rel="canonical" href="https://minici.dev/install/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <link rel="stylesheet" href="/site.css" />
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="/">MiniCI</a>
+      <nav class="links">
+        <a href="/install/" aria-current="page">Install</a>
+        <a href="/pricing/">Pricing</a>
+        <a href="/docs/">Docs</a>
+        <a href="/blog/">Blog</a>
+        <a href="/security/">Security</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <h1>Install MiniCI</h1>
+    <p class="lead">Pick the surface you need. The CLI, Action, and MCP server all run the same deterministic cost engine, and the free tier covers all three.</p>
+
+    <h2 id="cli">1. CLI</h2>
+    <p>A standalone Rust binary that breaks down CI/CD cost for GitHub Actions, GitLab CI, CircleCI, Bitbucket Pipelines, AWS CodeBuild, Google Cloud Build, and Azure Pipelines. Build from a pinned commit:</p>
+    <pre><code>curl -fsSL https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/scripts/install.sh | bash</code></pre>
+    <p>Downloads the latest release binary and checks it against <code>SHA256SUMS.txt</code> before installing to <code>~/.local/bin</code>. Windows: <code>scripts/install.ps1</code>. From source: <code>cargo install --locked --git https://github.com/minici-dev/minici-cost-action.git minici</code></p>
+    <p>Then run it inside any repository:</p>
+    <pre><code>minici --help</code></pre>
+
+    <h2 id="action">2. GitHub Action</h2>
+    <p>Posts a sticky PR cost diff on every pull request. Add it after your checkout step:</p>
+    <pre><code>- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }
+- uses: minici-dev/minici-cost-action@v0.9.4
+  with:
+    compare-to: origin/${{ github.base_ref }}
+    post-pr-comment: "true"</code></pre>
+    <p>
+      <a class="btn primary" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">View on GitHub Marketplace</a>
+    </p>
+
+    <h2 id="mcp">3. MCP server for AI coding agents</h2>
+    <p>Run MiniCI as a stdio MCP server so Claude Code, Cursor, Windsurf, and VS Code can query CI cost while they work. Add this to <code>.mcp.json</code> (or <code>.vscode/mcp.json</code>):</p>
+    <pre><code>{
+  "mcpServers": {
+    "minici": {
+      "command": "minici",
+      "args": ["mcp", "--path", "."]
+    }
+  }
+}</code></pre>
+    <p>The server exposes 8 tools. It analyses workflow files on your machine; the only outbound calls are read-only requests to CI provider APIs that you enable (for example, live telemetry). See the <a href="/privacy/">privacy page</a> for details.</p>
+
+    <h2>Verify the install</h2>
+    <ul>
+      <li>Run <code>minici --help</code> and confirm the subcommands print.</li>
+      <li>Run <code>minici</code> in a repo with a CI config and check that a cost breakdown is printed.</li>
+      <li>Open a pull request with the Action enabled and confirm the sticky comment appears.</li>
+    </ul>
+
+    <div class="note">Want the step-by-step walkthrough? See the <a href="/docs/">docs</a> or the <a href="https://github.com/minici-dev/minici-cost-action/blob/main/docs/INSTALL_AND_USAGE.md">install and usage guide</a>.</div>
+  </main>
+
+  <footer>
+    <div class="container">
+      <span>Apache-2.0 · Built by the MiniCI maintainers</span>
+      <span><a href="/pricing/">Pricing</a> · <a href="/docs/">Docs</a> · <a href="/privacy/">Privacy</a> · <a href="/security/">Security</a> · <a href="/sitemap.xml">Sitemap</a></span>
+    </div>
+  </footer>
+</body>
+</html>
