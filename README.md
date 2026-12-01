@@ -56,7 +56,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: minici-dev/minici-cost-action@v1
+      - uses: minici-dev/minici-cost-action@v0.9.4
         with:
           compare-to: origin/${{ github.base_ref }}
           post-pr-comment: "true"
@@ -103,7 +103,7 @@ Full reference: [docs/mcp-and-plugins.md](docs/mcp-and-plugins.md#claude-code-pl
 Store a Slack Incoming Webhook URL as a repository secret (`SLACK_WEBHOOK_URL`), then add it to the Action:
 
 ```yaml
-      - uses: minici-dev/minici-cost-action@v1
+      - uses: minici-dev/minici-cost-action@v0.9.4
         with:
           compare-to: origin/${{ github.base_ref }}
           slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
@@ -139,7 +139,7 @@ Known gap: a busy repository can hit the live sync run cap in a single day, whic
 - **Verified downloads.** `install.sh` and `install.ps1` check release binaries against `SHA256SUMS.txt` before running them.
 - **Network use is explicit.** The CLI calls the network only for live telemetry, public-repo audits, PR comments, Slack, and the paid cloud features. Each is listed in [docs/security.md](docs/security.md#network-use).
 - **Tokens stay in the environment.** Use `GITHUB_TOKEN` and the other variables listed in [docs/cli.md](docs/cli.md#tokens). Avoid passing tokens on the command line.
-- **Pin actions.** Pin `minici-dev/minici-cost-action` to a commit SHA in production. `@v1` is a moving tag.
+- **Pin actions.** Pin `minici-dev/minici-cost-action` to a release tag such as `@v0.9.4`, or to a commit SHA in production.
 
 Full notes and the Slack webhook lookup order: [docs/security.md](docs/security.md). Vulnerability reports: [SECURITY.md](SECURITY.md).
 
