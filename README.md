@@ -4,6 +4,8 @@
 
 Use it as a CLI, a GitHub Action that posts a PR cost diff, an MCP server for AI agents, a Claude Code plugin, or a Slack message renderer.
 
+Website: [minici.dev](https://minici.dev), with pricing, the blog and install docs. It runs on a Cloudflare Worker (`wrangler.jsonc`).
+
 [![CI](https://github.com/minici-dev/minici-cost-action/actions/workflows/ci.yml/badge.svg)](https://github.com/minici-dev/minici-cost-action/actions/workflows/ci.yml)
 
 - [Quickstart](#quickstart)
