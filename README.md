@@ -37,6 +37,15 @@ Full reference: [docs/cli.md](docs/cli.md).
 
 ### GitHub Action
 
+Usage (4 lines; the workflow below is the full version):
+
+```yaml
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }
+- uses: minici-dev/minici-cost-action@v1
+  with: { compare-to: "origin/${{ github.base_ref }}", post-pr-comment: "true" }
+```
+
 Save as `.github/workflows/minici-cost.yml`:
 
 ```yaml
