@@ -18,19 +18,21 @@ npx wrangler d1 create minici-telemetry          # prints database_id
 npx wrangler kv namespace create MINICI_KV       # prints id
 ```
 
-## 3. Put the ids in `wrangler.jsonc`
-Uncomment the `kv_namespaces` and `d1_databases` blocks at the bottom and replace the placeholders:
+## 3. Bind the ids in `wrangler.jsonc`
+The `kv_namespaces` and `d1_databases` blocks are already active in `wrangler.jsonc` (production ids). Only edit them when
+the namespace or database is recreated. Do not add a second copy of either key: duplicate JSON keys silently override each other.
 ```jsonc
 "kv_namespaces": [{ "binding": "MINICI_KV", "id": "<KV id>" }],
 "d1_databases": [{ "binding": "MINICI_D1", "database_name": "minici-telemetry",
                    "database_id": "<D1 id>", "migrations_dir": "migrations" }]
 ```
 
-## 4. Apply the migrations (0001 telemetry, 0002 cloud tiers/sharing/ledger)
+## 4. Apply all migrations (0001 telemetry, 0002 cloud tiers/sharing/ledger, 0003 waitlist, 0004 app installations, 0005 price catalog)
 ```bash
 npx wrangler d1 migrations apply minici-telemetry --remote
 npx wrangler d1 execute minici-telemetry --remote --command "SELECT name FROM sqlite_master WHERE type='table'"
-# expect: cloud_entitlements, shared_reports, cloud_run_ledger, repo_telemetry, ...
+# expect: cloud_entitlements, shared_reports, cloud_run_ledger, repo_telemetry, waitlist,
+#         github_installations, github_installation_repos, slack_installations, ci_skus, price_review, ...
 ```
 
 ## 5. Secrets
