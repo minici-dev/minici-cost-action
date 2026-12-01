@@ -2062,6 +2062,7 @@ pub struct GitlabPull {
     pub public_oss: bool,
     pub public_cost_factor: f64,
     pub partial_reasons: Vec<String>,
+    pub public_fallback: bool,
     pub csv: PathBuf,
 }
 
@@ -2069,11 +2070,12 @@ impl GitlabPull {
     pub fn to_json(&self) -> String {
         let reasons: Vec<String> = self.partial_reasons.iter().map(|r| format!("\"{}\"", json_escape(r))).collect();
         format!(
-            "{{\"provider\":\"gitlab-ci\",\"project\":\"{}\",\"window_days\":{},\"end_day\":\"{}\",\"auth\":\"{}\",\"method\":\"{}\",\"jobs\":{},\"list_usd\":{:.4},\"effective_usd\":{:.4},\"public_project\":{{\"declared\":{},\"cost_factor\":{},\"applied\":{},\"source\":\"https://docs.gitlab.com/ci/pipelines/compute_minutes/\"}},\"partial\":{},\"partial_reasons\":[{}],\"csv\":\"{}\"}}",
+            "{{\"provider\":\"gitlab-ci\",\"project\":\"{}\",\"window_days\":{},\"end_day\":\"{}\",\"auth\":\"{}\",\"public_fallback\":{},\"method\":\"{}\",\"jobs\":{},\"list_usd\":{:.4},\"effective_usd\":{:.4},\"public_project\":{{\"declared\":{},\"cost_factor\":{},\"applied\":{},\"source\":\"https://docs.gitlab.com/ci/pipelines/compute_minutes/\"}},\"partial\":{},\"partial_reasons\":[{}],\"csv\":\"{}\"}}",
             json_escape(&self.project),
             self.window_days,
             self.end_day,
             self.auth,
+            self.public_fallback,
             self.method,
             self.rows,
             self.list_usd,
@@ -2412,6 +2414,7 @@ pub fn pull_gitlab_telemetry_csv(
         public_oss,
         public_cost_factor,
         partial_reasons: got.partial_reasons,
+        public_fallback: !tok.is_some() && public_oss,
         csv: out_csv.to_path_buf(),
     };
     fs::write(out_csv.with_extension("summary.json"), pull.to_json()).map_err(|e| e.to_string())?;
@@ -3838,12 +3841,13 @@ mod tests {
             public_oss: true,
             public_cost_factor: 0.5,
             partial_reasons: vec!["pipelines updated x..y unavailable: HTTP 503".into()],
+            public_fallback: true,
             csv: PathBuf::from(".minici/vendor_telemetry.csv"),
         };
         let j = pull.to_json();
         assert!(j.contains("\"list_usd\":1.5000,\"effective_usd\":0.7500"), "{}", j);
         assert!(j.contains("\"public_project\":{\"declared\":true,\"cost_factor\":0.5,\"applied\":true"), "{}", j);
-        assert!(j.contains("\"auth\":\"anonymous\",\"method\":\"per_pipeline\""), "{}", j);
+        assert!(j.contains("\"auth\":\"anonymous\",\"public_fallback\":true,\"method\":\"per_pipeline\""), "{}", j);
         assert!(j.contains("\"partial\":true,\"partial_reasons\":[\"pipelines updated x..y unavailable: HTTP 503\"]"), "{}", j);
     }
 

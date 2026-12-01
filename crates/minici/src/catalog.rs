@@ -2337,6 +2337,16 @@ mod tests {
     }
 
     #[test]
+    fn gitlab_labels_listed_twice_agree_on_rate() {
+        // Both tables are indexed by position, so a shared row stays in both; this keeps its rate from drifting.
+        for v in VENDOR_RUNNERS.iter().filter(|v| v.provider == "gitlab-ci") {
+            if let Some(e) = EMBEDDED_SKU_CATALOG.iter().find(|e| e.sku_label == v.label) {
+                assert!((e.rate_per_min_usd - v.rate_per_min_usd).abs() < 1e-9, "{}", v.label);
+            }
+        }
+    }
+
+    #[test]
     fn test_vendor_precedence_and_scaling() {
         let _guard = crate::assumptions::SCOPE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let bb = resolve_runner_sku("bitbucket-16x");
