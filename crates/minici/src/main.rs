@@ -2367,6 +2367,39 @@ fn print_subcommand_help(sub: &str) {
     }
 }
 
+fn render_vendor_sync_result(
+    format: &str,
+    vendor: &str,
+    cli_flag: &str,
+    target: &str,
+    output_csv: &Path,
+    success_label: &str,
+    result: Result<usize, String>,
+) -> String {
+    match result {
+        Ok(records) if format == "json" => format!(
+            "{{\"status\":\"synced\",\"vendor\":\"{}\",\"target\":\"{}\",\"records\":{},\"output_csv\":\"{}\"}}",
+            engine::json_escape(vendor),
+            engine::json_escape(target),
+            records,
+            engine::json_escape(&output_csv.display().to_string())
+        ),
+        Ok(records) => format!(
+            "✅ Pulled {} {} -> {}",
+            records,
+            success_label,
+            output_csv.display()
+        ),
+        Err(error) if format == "json" => format!(
+            "{{\"status\":\"offline_fallback\",\"vendor\":\"{}\",\"target\":\"{}\",\"note\":\"{}\"}}",
+            engine::json_escape(vendor),
+            engine::json_escape(target),
+            engine::json_escape(&error)
+        ),
+        Err(error) => format!("✓ minici sync {} offline fallback: {}", cli_flag, error),
+    }
+}
+
 pub fn run_mcp_stdio_stream<R: std::io::BufRead, W: std::io::Write>(
     mut reader: R,
     mut writer: W,
@@ -3474,38 +3507,65 @@ fn main() {
             }
             if let Some(ref gl) = gitlab_proj {
                 let csv_dest = path.join(".minici").join("gitlab_telemetry.csv");
-                match telemetry::pull_gitlab_telemetry_csv(gl, &csv_dest) {
-                    Ok(n) => {
-                        if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(gl)) {
-                            let _ = snap.save_lockfile(&path);
-                        }
-                        println!("✅ Pulled {} GitLab CI jobs -> {}", n, csv_dest.display());
+                let result = telemetry::pull_gitlab_telemetry_csv(gl, &csv_dest);
+                if result.is_ok() {
+                    if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(gl)) {
+                        let _ = snap.save_lockfile(&path);
                     }
-                    Err(e) => println!("✓ minici sync --gitlab offline fallback: {}", e),
                 }
+                println!(
+                    "{}",
+                    render_vendor_sync_result(
+                        &format,
+                        "gitlab-ci",
+                        "--gitlab",
+                        gl,
+                        &csv_dest,
+                        "GitLab CI jobs",
+                        result
+                    )
+                );
             } else if let Some(ref bb) = bitbucket_slug {
                 let csv_dest = path.join(".minici").join("bitbucket_telemetry.csv");
-                match telemetry::pull_bitbucket_telemetry_csv(bb, &csv_dest) {
-                    Ok(n) => {
-                        if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(bb)) {
-                            let _ = snap.save_lockfile(&path);
-                        }
-                        println!("✅ Pulled {} Bitbucket Pipelines steps -> {}", n, csv_dest.display());
+                let result = telemetry::pull_bitbucket_telemetry_csv(bb, &csv_dest);
+                if result.is_ok() {
+                    if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(bb)) {
+                        let _ = snap.save_lockfile(&path);
                     }
-                    Err(e) => println!("✓ minici sync --bitbucket offline fallback: {}", e),
                 }
+                println!(
+                    "{}",
+                    render_vendor_sync_result(
+                        &format,
+                        "bitbucket",
+                        "--bitbucket",
+                        bb,
+                        &csv_dest,
+                        "Bitbucket Pipelines steps",
+                        result
+                    )
+                );
             } else if let Some(ref cc) = circleci_slug {
                 let csv_dest = path.join(".minici").join("circleci_telemetry.csv");
                 let win_str = window_days.to_string();
-                match telemetry::pull_circleci_telemetry_csv(cc, &win_str, &csv_dest) {
-                    Ok(n) => {
-                        if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(cc)) {
-                            let _ = snap.save_lockfile(&path);
-                        }
-                        println!("✅ Pulled {} CircleCI v2 workflow insights -> {}", n, csv_dest.display());
+                let result = telemetry::pull_circleci_telemetry_csv(cc, &win_str, &csv_dest);
+                if result.is_ok() {
+                    if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(cc)) {
+                        let _ = snap.save_lockfile(&path);
                     }
-                    Err(e) => println!("✓ minici sync --circleci offline fallback: {}", e),
                 }
+                println!(
+                    "{}",
+                    render_vendor_sync_result(
+                        &format,
+                        "circleci",
+                        "--circleci",
+                        cc,
+                        &csv_dest,
+                        "CircleCI v2 workflow insights",
+                        result
+                    )
+                );
             } else if let Some(ref csv_file) = billing_csv {
                 match telemetry::parse_universal_billing_csv(csv_file, repo_slug.as_deref()) {
                     Ok(raw_snap) => {
@@ -4611,6 +4671,80 @@ fn main() {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn sync_vendor_json_output_covers_success_and_offline_fallback() {
+        let output_csv = Path::new(".minici/vendor_telemetry.csv");
+        for (vendor, flag, label) in [
+            ("gitlab-ci", "--gitlab", "GitLab CI jobs"),
+            ("circleci", "--circleci", "CircleCI v2 workflow insights"),
+            ("bitbucket", "--bitbucket", "Bitbucket Pipelines steps"),
+        ] {
+            let success = render_vendor_sync_result(
+                "json",
+                vendor,
+                flag,
+                "org/repo",
+                output_csv,
+                label,
+                Ok(7),
+            );
+            assert_eq!(
+                extract_json_str(&success, "status").as_deref(),
+                Some("synced")
+            );
+            assert_eq!(
+                extract_json_str(&success, "vendor").as_deref(),
+                Some(vendor)
+            );
+            assert!(success.contains("\"records\":7"));
+            assert!(success.contains("\"output_csv\":\".minici/vendor_telemetry.csv\""));
+
+            assert_eq!(
+                render_vendor_sync_result(
+                    "table",
+                    vendor,
+                    flag,
+                    "org/repo",
+                    output_csv,
+                    label,
+                    Ok(7),
+                ),
+                format!("✅ Pulled 7 {label} -> .minici/vendor_telemetry.csv")
+            );
+
+            let offline = render_vendor_sync_result(
+                "json",
+                vendor,
+                flag,
+                "org/repo",
+                output_csv,
+                label,
+                Err("API unavailable".to_string()),
+            );
+            assert_eq!(
+                extract_json_str(&offline, "status").as_deref(),
+                Some("offline_fallback")
+            );
+            assert_eq!(
+                extract_json_str(&offline, "note").as_deref(),
+                Some("API unavailable")
+            );
+            assert!(!offline.contains("✓ minici sync"));
+            assert_eq!(
+                render_vendor_sync_result(
+                    "table",
+                    vendor,
+                    flag,
+                    "org/repo",
+                    output_csv,
+                    label,
+                    Err("API unavailable".to_string()),
+                ),
+                format!("✓ minici sync {flag} offline fallback: API unavailable")
+            );
+        }
+    }
 
     #[test]
     fn test_matrix_combinatorics_and_free_vs_paid_tiers() {

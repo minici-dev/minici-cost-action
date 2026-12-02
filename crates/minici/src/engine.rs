@@ -87,6 +87,16 @@ pub fn normalize_ci_path(raw: &str) -> String {
     raw.replace('\\', "/")
 }
 
+fn truncate_compact_text(value: &str, max_chars: usize) -> String {
+    let mut chars = value.chars();
+    let mut truncated: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() && max_chars >= 3 {
+        truncated = value.chars().take(max_chars - 3).collect();
+        truncated.push_str("...");
+    }
+    truncated
+}
+
 #[derive(Debug, Clone)]
 pub struct ExpandedJobCost {
     pub workflow_file: String,
@@ -782,6 +792,24 @@ impl BreakdownReport {
     }
 
     pub fn agent_digest_json(&self) -> String {
+        self.agent_digest_json_with_limit(5, None)
+    }
+
+    fn compact_agent_digest_json(&self) -> String {
+        self.agent_digest_json_with_limit(3, Some(48))
+    }
+
+    fn agent_digest_json_with_limit(
+        &self,
+        max_top_jobs: usize,
+        text_limit: Option<usize>,
+    ) -> String {
+        let compact_field = |value: &str| {
+            let value = text_limit
+                .map(|limit| truncate_compact_text(value, limit))
+                .unwrap_or_else(|| value.to_string());
+            json_escape(&value)
+        };
         let app_costs = self.apportioned_job_monthly_costs();
         let mut ranked_indices: Vec<usize> = (0..self.jobs.len()).collect();
         ranked_indices.sort_by(|&a, &b| {
@@ -793,7 +821,7 @@ impl BreakdownReport {
 
         let top_jobs: Vec<String> = ranked_indices
             .into_iter()
-            .take(5)
+            .take(max_top_jobs)
             .map(|idx| {
                 let j = &self.jobs[idx];
                 let mut missing = Vec::new();
@@ -810,11 +838,11 @@ impl BreakdownReport {
                 let le = j.line_end.max(ls);
                 format!(
                     "{{\"workflow_file\":\"{}\",\"job_id\":\"{}\",\"line_start\":{},\"line_end\":{},\"runner_label\":\"{}\",\"monthly_cost_usd\":{:.2},\"missing_guardrails\":[{}]}}",
-                    json_escape(&normalize_ci_path(&j.workflow_file)),
-                    json_escape(&j.job_id),
+                    compact_field(&normalize_ci_path(&j.workflow_file)),
+                    compact_field(&j.job_id),
                     ls,
                     le,
-                    json_escape(&j.runner_label),
+                    compact_field(&j.runner_label),
                     app_costs[idx],
                     missing.join(",")
                 )
@@ -860,7 +888,7 @@ impl BreakdownReport {
 
         format!(
             "{{\"top_optimization_phase\":\"{}\",\"reducible_monthly_usd\":{:.2},\"top_cost_jobs\":[{}],\"next_actions\":[{}]}}",
-            json_escape(&cc.best_first_optimization_phase),
+            compact_field(&cc.best_first_optimization_phase),
             cc.monthly_total_reducible_phase_savings_usd,
             top_jobs.join(","),
             actions.join(",")
@@ -873,7 +901,7 @@ impl BreakdownReport {
             .iter()
             .map(|p| format!("\"{}\"", json_escape(p)))
             .collect();
-        format!(
+        let rendered = format!(
             "{{\n  \"schema\": \"minici.compact.v1\",\n  \"target_path\": \"{}\",\n  \"provenance_mode\": \"{}\",\n  \"execution_time_ms\": {:.3},\n  \"detected_providers\": [{}],\n  \"total_workflows\": {},\n  \"total_defined_jobs\": {},\n  \"total_expanded_matrix_jobs\": {},\n  \"billed_mins_per_run\": {:.2},\n  \"critical_path_wait_mins_per_run\": {:.2},\n  \"monthly_runs\": {:.1},\n  \"gross_monthly_compute_cost_usd\": {:.2},\n  \"net_billed_monthly_compute_cost_usd\": {:.2},\n  \"free_tier_quota_burn_pct\": {:.1},\n  \"monthly_dev_wait_cost_usd\": {:.2},\n  \"cost_per_merged_pr_usd\": {:.2},\n  \"spend_anomaly_alert_active\": {},\n  \"agent_digest\": {}\n}}",
             json_escape(&normalize_ci_path(&self.target_path)),
             json_escape(&self.provenance_mode),
@@ -891,7 +919,38 @@ impl BreakdownReport {
             self.monthly_dev_wait_cost_usd,
             self.cost_components.cost_per_merged_pr_usd,
             self.cost_components.spend_anomaly_alert_active,
-            self.agent_digest_json()
+            self.compact_agent_digest_json()
+        );
+        if rendered.len() < 2048 {
+            return rendered;
+        }
+
+        let target_path = truncate_compact_text(&normalize_ci_path(&self.target_path), 64);
+        let provenance = truncate_compact_text(&self.provenance_mode, 24);
+        let providers: Vec<String> = self
+            .detected_providers
+            .iter()
+            .take(3)
+            .map(|provider| format!("\"{}\"", json_escape(&truncate_compact_text(provider, 16))))
+            .collect();
+        format!(
+            "{{\"schema\":\"minici.compact.v1\",\"target_path\":\"{}\",\"provenance_mode\":\"{}\",\"execution_time_ms\":{:.3e},\"detected_providers\":[{}],\"total_workflows\":{},\"total_defined_jobs\":{},\"total_expanded_matrix_jobs\":{},\"billed_mins_per_run\":{:.3e},\"critical_path_wait_mins_per_run\":{:.3e},\"monthly_runs\":{:.3e},\"gross_monthly_compute_cost_usd\":{:.3e},\"net_billed_monthly_compute_cost_usd\":{:.3e},\"free_tier_quota_burn_pct\":{:.3e},\"monthly_dev_wait_cost_usd\":{:.3e},\"cost_per_merged_pr_usd\":{:.3e},\"spend_anomaly_alert_active\":{},\"agent_digest\":{{\"truncated\":true}}}}",
+            json_escape(&target_path),
+            json_escape(&provenance),
+            self.execution_time_ms,
+            providers.join(","),
+            self.total_workflows,
+            self.total_defined_jobs,
+            self.total_expanded_matrix_jobs,
+            self.billed_mins_per_run,
+            self.critical_path_wait_mins_per_run,
+            self.monthly_runs,
+            self.gross_monthly_compute_cost_usd,
+            self.net_billed_monthly_compute_cost_usd,
+            self.free_tier_quota_burn_pct,
+            self.monthly_dev_wait_cost_usd,
+            self.cost_components.cost_per_merged_pr_usd,
+            self.cost_components.spend_anomaly_alert_active
         )
     }
 
@@ -977,14 +1036,14 @@ impl DiffReport {
         let ch: Vec<String> = self
             .job_changes
             .iter()
-            .take(10)
-            .map(|c| format!("\"{}\"", json_escape(c)))
+            .take(5)
+            .map(|c| format!("\"{}\"", json_escape(&truncate_compact_text(c, 96))))
             .collect();
         let nz = |v: f64| if v.abs() < 0.0005 { 0.0 } else { v };
-        format!(
+        let rendered = format!(
             "{{\n  \"schema\": \"minici.diff.compact.v1\",\n  \"base_path\": \"{}\",\n  \"head_path\": \"{}\",\n  \"execution_time_us\": {},\n  \"base_expanded_jobs\": {},\n  \"head_expanded_jobs\": {},\n  \"delta_expanded_jobs\": {},\n  \"delta_billed_mins_per_run\": {:.2},\n  \"base_monthly_compute_usd\": {:.2},\n  \"head_monthly_compute_usd\": {:.2},\n  \"delta_monthly_compute_usd\": {:.2},\n  \"delta_monthly_compute_pct\": {:.1},\n  \"delta_monthly_dev_wait_usd\": {:.2},\n  \"total_job_changes\": {},\n  \"top_job_changes\": [{}],\n  \"head_agent_digest\": {}\n}}",
-            json_escape(&normalize_ci_path(&self.base_path)),
-            json_escape(&normalize_ci_path(&self.head_path)),
+            json_escape(&truncate_compact_text(&normalize_ci_path(&self.base_path), 96)),
+            json_escape(&truncate_compact_text(&normalize_ci_path(&self.head_path), 96)),
             self.execution_time_us,
             self.base_expanded_jobs,
             self.head_expanded_jobs,
@@ -997,7 +1056,27 @@ impl DiffReport {
             nz(self.delta_monthly_dev_wait_usd),
             self.job_changes.len(),
             ch.join(", "),
-            self.head_report.agent_digest_json()
+            self.head_report.compact_agent_digest_json()
+        );
+        if rendered.len() < 2048 {
+            return rendered;
+        }
+
+        format!(
+            "{{\"schema\":\"minici.diff.compact.v1\",\"base_path\":\"{}\",\"head_path\":\"{}\",\"execution_time_us\":{},\"base_expanded_jobs\":{},\"head_expanded_jobs\":{},\"delta_expanded_jobs\":{},\"delta_billed_mins_per_run\":{:.3e},\"base_monthly_compute_usd\":{:.3e},\"head_monthly_compute_usd\":{:.3e},\"delta_monthly_compute_usd\":{:.3e},\"delta_monthly_compute_pct\":{:.3e},\"delta_monthly_dev_wait_usd\":{:.3e},\"total_job_changes\":{},\"top_job_changes\":[],\"head_agent_digest\":{{\"truncated\":true}}}}",
+            json_escape(&truncate_compact_text(&normalize_ci_path(&self.base_path), 64)),
+            json_escape(&truncate_compact_text(&normalize_ci_path(&self.head_path), 64)),
+            self.execution_time_us,
+            self.base_expanded_jobs,
+            self.head_expanded_jobs,
+            self.delta_expanded_jobs,
+            nz(self.delta_billed_mins_per_run),
+            nz(self.base_monthly_compute_usd),
+            nz(self.head_monthly_compute_usd),
+            nz(self.delta_monthly_compute_usd),
+            nz(self.delta_monthly_compute_pct),
+            nz(self.delta_monthly_dev_wait_usd),
+            self.job_changes.len()
         )
     }
 

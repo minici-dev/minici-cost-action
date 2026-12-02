@@ -7,3 +7,4 @@ node_modules/
 **/target/
 .minici/
 .minici_breakdown.md
+test_artifacts/
