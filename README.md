@@ -25,7 +25,6 @@
   <a href="#ai-agent-skill--plugin-all-agents">AI Agent Skill</a> &middot;
   <a href="#permissions--zero-egress-security">Permissions &amp; Security</a> &middot;
   <a href="#action-inputs--outputs">Inputs &amp; Outputs</a> &middot;
-  <a href="./TESTING.md">Testing &amp; Regression Guide</a> &middot;
   <a href="#troubleshooting">Troubleshooting</a> &middot;
   <a href="#frequently-asked-questions-faq">FAQ</a>
 </p>
@@ -206,16 +205,6 @@ MiniCI never blocks PRs by default (`exit 0`), but platform teams can gate extre
 </details>
 
 ---
-
-## Run Project Tests
-
-From the repository root, run the unit and customer CLI regression tests with:
-
-```bash
-cargo test --manifest-path crates/minici/Cargo.toml
-```
-
-This is the same command used by the repository's CI workflow. It builds the CLI and runs the tests without requiring an installed `minici` binary or API credentials. See the [testing and regression guide](./TESTING.md) for focused test commands, coverage details, and the difference between CI tests and the PR bot.
 
 ## Local CLI Quickstart (Zero-Clone Audit)
 
