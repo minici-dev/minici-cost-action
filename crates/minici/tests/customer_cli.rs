@@ -32,12 +32,22 @@ impl CustomerRepo {
             .env("HOME", self.path.join("home"))
             .env_remove("MINICI_KEY")
             .env_remove("MINICI_CLOUD_KEY")
+            .env_remove("MINICI_CLOUD_PRICING_API_KEY")
             .env_remove("MINICI_RATES_URL")
+            .env_remove("MINICI_GITHUB_TOKEN")
+            .env_remove("MINICI_GITLAB_TOKEN")
+            .env_remove("MINICI_CIRCLE_TOKEN")
+            .env_remove("MINICI_BITBUCKET_TOKEN")
             .env_remove("GITHUB_TOKEN")
             .env_remove("GH_TOKEN")
             .env_remove("GITLAB_TOKEN")
             .env_remove("CIRCLECI_TOKEN")
             .env_remove("BITBUCKET_TOKEN")
+            .env_remove("INFRACOST_API_KEY")
+            .env_remove("MINICI_SYSTEMONE_URL")
+            .env_remove("MINICI_JEV_URL")
+            .env_remove("JEV_SYSTEMONE_URL")
+            .env_remove("TYPESAFE_API_KEY")
             .output()
             .unwrap()
     }
@@ -49,12 +59,22 @@ impl CustomerRepo {
             .env("HOME", self.path.join("home"))
             .env_remove("MINICI_KEY")
             .env_remove("MINICI_CLOUD_KEY")
+            .env_remove("MINICI_CLOUD_PRICING_API_KEY")
             .env_remove("MINICI_RATES_URL")
+            .env_remove("MINICI_GITHUB_TOKEN")
+            .env_remove("MINICI_GITLAB_TOKEN")
+            .env_remove("MINICI_CIRCLE_TOKEN")
+            .env_remove("MINICI_BITBUCKET_TOKEN")
             .env_remove("GITHUB_TOKEN")
             .env_remove("GH_TOKEN")
             .env_remove("GITLAB_TOKEN")
             .env_remove("CIRCLECI_TOKEN")
             .env_remove("BITBUCKET_TOKEN")
+            .env_remove("INFRACOST_API_KEY")
+            .env_remove("MINICI_SYSTEMONE_URL")
+            .env_remove("MINICI_JEV_URL")
+            .env_remove("JEV_SYSTEMONE_URL")
+            .env_remove("TYPESAFE_API_KEY")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -91,6 +111,27 @@ fn arg(value: impl AsRef<str>) -> String {
 
 fn cli_args(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_string()).collect()
+}
+
+fn json_string(value: &str) -> String {
+    format!(
+        "\"{}\"",
+        value
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\t', "\\t")
+    )
+}
+
+fn mcp_tool_call(id: usize, name: &str, arguments: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{},"method":"tools/call","params":{{"name":{},"arguments":{}}}}}"#,
+        id,
+        json_string(name),
+        arguments
+    )
 }
 
 fn assert_cli_cases(repo: &CustomerRepo, cases: Vec<(String, Vec<String>)>) {
@@ -710,4 +751,137 @@ fn cli_regression_matrix_exercises_mcp_protocol_and_hook_setup() {
     assert!(
         hooks.path.join(".mcp.json").is_file() || hooks.path.join(".agents/hooks.json").is_file()
     );
+}
+
+#[test]
+fn mcp_all_eight_tools_accept_offline_fixture_inputs() {
+    let repo = CustomerRepo::new();
+    let base = CustomerRepo::new();
+    write_customer_workflow(&repo, "ci.yml", 4.0, "customer-build");
+    write_customer_workflow(&base, "ci.yml", 2.0, "customer-build");
+    let repo_path = repo.path.display().to_string();
+    let base_path = base.path.display().to_string();
+    let billing_csv = repo.path.join("out/focus_billing.csv");
+    fs::create_dir_all(billing_csv.parent().unwrap()).unwrap();
+    fs::write(
+        &billing_csv,
+        "date,product,sku,quantity,unit_type,applied_cost_per_quantity,gross_amount,discount_amount,net_amount,repository\n\
+         2026-11-01,actions,Actions Linux,1500,minutes,0.006,9.00,9.00,0.00,owner/repo\n",
+    )
+    .unwrap();
+
+    let path_json = json_string(&repo_path);
+    let base_json = json_string(&base_path);
+    let billing_csv_json = json_string(&billing_csv.display().to_string());
+    let calls = [
+        (
+            "minici_breakdown",
+            format!(r#"{{"path":{},"compact":true}}"#, path_json),
+        ),
+        (
+            "minici_diff",
+            format!(
+                r#"{{"path":{},"compare_to":{},"compact":true}}"#,
+                path_json, base_json
+            ),
+        ),
+        (
+            "minici_sync_live",
+            format!(
+                r#"{{"path":{},"repo":{},"billing_csv":{}}}"#,
+                path_json,
+                json_string("owner/repo"),
+                billing_csv_json
+            ),
+        ),
+        (
+            "minici_permissions",
+            format!(
+                r#"{{"path":{},"repo":{},"live":false}}"#,
+                path_json, path_json
+            ),
+        ),
+        ("minici_anomalies", format!(r#"{{"path":{}}}"#, path_json)),
+        (
+            "minici_shrink",
+            format!(r#"{{"path":{},"apply":false}}"#, path_json),
+        ),
+        (
+            "minici_migrate",
+            format!(
+                r#"{{"path":{},"target":"github-arm64","apply":false}}"#,
+                path_json
+            ),
+        ),
+        (
+            "minici_ask",
+            format!(
+                r#"{{"path":{},"question":"What is the CI monthly cost?"}}"#,
+                path_json
+            ),
+        ),
+    ];
+    let mut requests =
+        vec![r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#.to_string()];
+    requests.extend(
+        calls
+            .iter()
+            .enumerate()
+            .map(|(index, (name, arguments))| mcp_tool_call(index + 2, name, arguments)),
+    );
+
+    let output = repo.run_with_input(
+        &cli_args(&["mcp", "--path", &repo_path]),
+        &format!("{}\n", requests.join("\n")),
+    );
+    assert!(
+        output.status.success(),
+        "MCP server failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let responses: Vec<_> = stdout
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    assert_eq!(responses.len(), 9, "unexpected MCP responses: {stdout}");
+    assert_eq!(
+        responses[0].matches("\"name\":\"minici_").count(),
+        8,
+        "tools/list did not return exactly eight MiniCI tools: {}",
+        responses[0]
+    );
+    for name in [
+        "minici_breakdown",
+        "minici_diff",
+        "minici_sync_live",
+        "minici_permissions",
+        "minici_anomalies",
+        "minici_shrink",
+        "minici_migrate",
+        "minici_ask",
+    ] {
+        assert!(
+            responses[0].contains(name),
+            "tools/list omitted {name}: {}",
+            responses[0]
+        );
+    }
+
+    for (response, (name, _)) in responses[1..].iter().zip(calls.iter()) {
+        assert!(
+            response.contains("\"isError\":false"),
+            "{name} MCP call failed: {response}"
+        );
+        assert!(
+            response.contains("\"text\":\"{"),
+            "{name} returned no JSON payload: {response}"
+        );
+        assert!(
+            !response.contains("\\\"error\\\""),
+            "{name} returned an error payload: {response}"
+        );
+    }
 }

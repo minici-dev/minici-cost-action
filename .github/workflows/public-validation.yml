@@ -1,0 +1,104 @@
+name: Public Repository & MCP Validation
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      include_live_telemetry:
+        description: Sync recent run/job telemetry from five public repositories
+        type: boolean
+        required: false
+        default: false
+      post_test_comment:
+        description: Post a cost comment on the dedicated MiniCI validation PR
+        type: boolean
+        required: false
+        default: false
+      pr_number:
+        description: Required only when post_test_comment is enabled
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-validation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'test/public-validation'
+    name: Validate on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Run deterministic test suite
+        run: cargo test --manifest-path crates/minici/Cargo.toml
+      - name: Build current MiniCI source
+        run: cargo build --locked --release --manifest-path crates/minici/Cargo.toml
+      - name: Compare five public workflow repositories
+        env:
+          MINICI_BIN: ${{ github.workspace }}/crates/minici/target/release/minici
+          MINICI_PUBLIC_VALIDATION_DIR: ${{ runner.temp }}/minici-public-validation-${{ matrix.os }}
+          MINICI_PUBLIC_VALIDATION_LIVE_TELEMETRY: ${{ inputs.include_live_telemetry }}
+          MINICI_GITHUB_TOKEN: ${{ secrets.PUBLIC_REPO_READ_TOKEN }}
+        run: bash scripts/validate_public_workflows.sh
+      - name: Upload public validation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: public-validation-${{ matrix.os }}
+          path: ${{ runner.temp }}/minici-public-validation-${{ matrix.os }}
+          if-no-files-found: warn
+
+  test-comment:
+    if: github.event_name == 'workflow_dispatch' && inputs.post_test_comment
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Verify the dedicated in-repository test PR and post its cost comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MINICI_GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          MINICI_BIN: ${{ github.workspace }}/crates/minici/target/release/minici
+        run: |
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "Set pr_number to the dedicated test PR number." >&2
+            exit 2
+          fi
+          pr_json="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")"
+          jq -e --arg repo "$GITHUB_REPOSITORY" \
+            '.head.repo.full_name == $repo and .head.ref == "test/public-validation"' \
+            <<< "$pr_json" >/dev/null || {
+              echo "Refusing to post outside this repository's test/public-validation PR." >&2
+              exit 2
+            }
+          base_ref="$(jq -r '.base.ref' <<< "$pr_json")"
+          git fetch origin \
+            "refs/pull/${PR_NUMBER}/head:minici-validation-pr-head" \
+            "refs/heads/${base_ref}:refs/remotes/origin/${base_ref}"
+          git checkout minici-validation-pr-head
+          cargo test --manifest-path crates/minici/Cargo.toml
+          cargo build --locked --release --manifest-path crates/minici/Cargo.toml
+          "$MINICI_BIN" comment github \
+            --path . \
+            --compare-to "origin/${base_ref}" \
+            --pr "$PR_NUMBER" \
+            --behavior update \
+            --post
