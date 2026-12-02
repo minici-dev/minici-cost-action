@@ -204,6 +204,12 @@ MiniCI never blocks PRs by default (`exit 0`), but platform teams can gate extre
 
 </details>
 
+### Live cloud pricing
+
+Request a live cloud VM rate with `minici cloud-price c7g.xlarge --region us-east-1 --live`. MiniCI uses `INFRACOST_API_KEY` or `MINICI_CLOUD_PRICING_API_KEY` when configured; it can also use an installed, authenticated Infracost CLI after `cloud-iac` consent. If neither source is available, MiniCI reports that it used embedded rates and prints setup guidance. MiniCI does not install Infracost or retrieve API keys automatically. Passing `--live` opts into the pricing network request; local CLI credentials require separate consent.
+
+This feature prices cloud VMs; it does not calculate GitHub Actions runner invoices. Use GitHub/vendor billing CSV data with `minici sync --billing-csv <FILE>` for invoice reconciliation.
+
 ---
 
 ## Local CLI Quickstart (Zero-Clone Audit)

@@ -2281,7 +2281,7 @@ fn print_subcommand_help(sub: &str) {
              Resolve AWS EC2, GCP Compute Engine, or Azure VM On-Demand & Spot pricing.\n\n\
              OPTIONS:\n\
                --region <REGION>              Cloud region (e.g. us-east-1, sa-east-1, asia-northeast1, westeurope)\n\
-               --live                         Refresh from upstream cloud pricing API when configured\n\
+               --live                         Request live Infracost pricing; uses configured API credentials or a consented CLI, otherwise explains the embedded fallback\n\
                --format <table|json>          Output format [default: table]"
         ),
         "telemetry" => println!(
@@ -3785,6 +3785,12 @@ fn main() {
                 i += 1;
             }
             let quote = providers::resolve_cloud_instance_price(&instance, &region, live);
+            if live && !quote.source.starts_with("live_cloud_") {
+                eprintln!(
+                    "⚠️ MiniCI: Live Infracost pricing was unavailable; using {} rates. Configure INFRACOST_API_KEY or MINICI_CLOUD_PRICING_API_KEY, or install and authenticate the Infracost CLI. MiniCI will not install software automatically; local CLI credentials require cloud-iac consent.",
+                    quote.source
+                );
+            }
             if format == "json" {
                 println!(
                     "{{\"cloud\":\"{}\",\"instance_type\":\"{}\",\"region\":\"{}\",\"on_demand_hourly_usd\":{:.4},\"spot_hourly_usd\":{:.4},\"rate_per_min_usd\":{:.5},\"source\":\"{}\"}}",

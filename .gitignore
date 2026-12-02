@@ -8,3 +8,4 @@ node_modules/
 .minici/
 .minici_breakdown.md
 test_artifacts/
+/infracost-api-key-*.txt

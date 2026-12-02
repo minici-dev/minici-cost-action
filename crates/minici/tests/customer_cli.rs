@@ -44,12 +44,44 @@ impl CustomerRepo {
             .env_remove("CIRCLECI_TOKEN")
             .env_remove("BITBUCKET_TOKEN")
             .env_remove("INFRACOST_API_KEY")
+            .env_remove("MINICI_IAC_SCANNER_BIN")
             .env_remove("MINICI_SYSTEMONE_URL")
             .env_remove("MINICI_JEV_URL")
             .env_remove("JEV_SYSTEMONE_URL")
             .env_remove("TYPESAFE_API_KEY")
             .output()
             .unwrap()
+    }
+
+    fn run_with_env(&self, args: &[String], vars: &[(&str, &str)]) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_minici"));
+        command
+            .args(args)
+            .current_dir(&self.path)
+            .env("HOME", self.path.join("home"))
+            .env_remove("MINICI_KEY")
+            .env_remove("MINICI_CLOUD_KEY")
+            .env_remove("MINICI_CLOUD_PRICING_API_KEY")
+            .env_remove("MINICI_RATES_URL")
+            .env_remove("MINICI_GITHUB_TOKEN")
+            .env_remove("MINICI_GITLAB_TOKEN")
+            .env_remove("MINICI_CIRCLE_TOKEN")
+            .env_remove("MINICI_BITBUCKET_TOKEN")
+            .env_remove("GITHUB_TOKEN")
+            .env_remove("GH_TOKEN")
+            .env_remove("GITLAB_TOKEN")
+            .env_remove("CIRCLECI_TOKEN")
+            .env_remove("BITBUCKET_TOKEN")
+            .env_remove("INFRACOST_API_KEY")
+            .env_remove("MINICI_IAC_SCANNER_BIN")
+            .env_remove("MINICI_SYSTEMONE_URL")
+            .env_remove("MINICI_JEV_URL")
+            .env_remove("JEV_SYSTEMONE_URL")
+            .env_remove("TYPESAFE_API_KEY");
+        for (name, value) in vars {
+            command.env(name, value);
+        }
+        command.output().unwrap()
     }
 
     fn run_with_input(&self, args: &[String], input: &str) -> Output {
@@ -71,6 +103,7 @@ impl CustomerRepo {
             .env_remove("CIRCLECI_TOKEN")
             .env_remove("BITBUCKET_TOKEN")
             .env_remove("INFRACOST_API_KEY")
+            .env_remove("MINICI_IAC_SCANNER_BIN")
             .env_remove("MINICI_SYSTEMONE_URL")
             .env_remove("MINICI_JEV_URL")
             .env_remove("JEV_SYSTEMONE_URL")
@@ -884,4 +917,85 @@ fn mcp_all_eight_tools_accept_offline_fixture_inputs() {
             "{name} returned an error payload: {response}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_price_live_reports_embedded_fallback_and_setup_steps() {
+    let repo = CustomerRepo::new();
+    let empty_bin = repo.path.join("home/empty-bin");
+    fs::create_dir_all(&empty_bin).unwrap();
+    let path = empty_bin.display().to_string();
+    let output = repo.run_with_env(
+        &cli_args(&["cloud-price", "c7g.xlarge", "--live", "--format", "json"]),
+        &[("PATH", &path)],
+    );
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stdout.contains("\"source\":\"embedded_seed\""), "{stdout}");
+    assert!(
+        stderr.contains("Live Infracost pricing was unavailable")
+            && stderr.contains("INFRACOST_API_KEY")
+            && stderr.contains("will not install software automatically")
+            && stderr.contains("cloud-iac consent"),
+        "missing actionable live-pricing setup guidance: {stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_price_live_uses_api_key_on_stdin_and_parses_live_rates() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = CustomerRepo::new();
+    let bin = repo.path.join("home/mock-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let args_log = repo.path.join("home/curl-args.txt");
+    let headers_log = repo.path.join("home/curl-headers.txt");
+    let fake_curl = bin.join("curl");
+    fs::write(
+        &fake_curl,
+        "#!/bin/sh\n\
+         printf '%s\\n' \"$@\" > \"$CURL_ARGS_LOG\"\n\
+         while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$CURL_HEADERS_LOG\"; done\n\
+         printf '%s' '{\"data\":{\"products\":[{\"onDemand\":[{\"USD\":\"0.384\"}],\"spot\":[{\"USD\":\"0.12\"}]}]}}'\n",
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&fake_curl).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&fake_curl, permissions).unwrap();
+
+    let path = bin.display().to_string();
+    let args_log_path = args_log.display().to_string();
+    let headers_log_path = headers_log.display().to_string();
+    let output = repo.run_with_env(
+        &cli_args(&["cloud-price", "c7g.xlarge", "--live", "--format", "json"]),
+        &[
+            ("PATH", &path),
+            ("INFRACOST_API_KEY", "synthetic-test-key"),
+            ("CURL_ARGS_LOG", &args_log_path),
+            ("CURL_HEADERS_LOG", &headers_log_path),
+        ],
+    );
+
+    assert!(
+        output.status.success(),
+        "cloud-price failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("\"source\":\"live_cloud_graphql\""), "{stdout}");
+    assert!(
+        stdout.contains("\"on_demand_hourly_usd\":0.3840"),
+        "{stdout}"
+    );
+    assert_eq!(
+        fs::read_to_string(headers_log).unwrap(),
+        "X-Api-Key: synthetic-test-key\n"
+    );
+    let args = fs::read_to_string(args_log).unwrap();
+    assert!(args.lines().any(|arg| arg == "@-"), "{args}");
+    assert!(!args.contains("synthetic-test-key"), "{args}");
 }

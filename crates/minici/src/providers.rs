@@ -18,8 +18,9 @@ use crate::catalog::{lookup_infracost_cloud_spec, resolve_runner_sku};
 use crate::engine::{json_escape, ExpandedJobCost};
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepoVisibility {
@@ -648,7 +649,7 @@ pub struct CloudInstanceQuote {
     pub ram_gb: f64,
     pub on_demand_hourly_usd: f64,
     pub spot_hourly_usd: f64,
-    pub source: String, // "hot_cache" | "live_cloud_graphql" | "embedded_seed"
+    pub source: String, // "hot_cache" | "live_cloud_graphql" | "live_cloud_iac" | seeded source
 }
 
 impl CloudInstanceQuote {
@@ -1223,6 +1224,55 @@ fn strip_cloud_vendor_prefix(inst: &str) -> &str {
         .unwrap_or(inst)
 }
 
+fn query_infracost_cloud_pricing_api(api_key: &str, query: &str) -> Option<String> {
+    let mut child = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "2",
+            "-m",
+            "4",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-H",
+            "@-",
+            "-d",
+            query,
+            "https://pricing.api.infracost.io/graphql",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_remove("MINICI_CLOUD_PRICING_API_KEY")
+        .env_remove("INFRACOST_API_KEY")
+        .spawn()
+        .ok()?;
+
+    let mut stdin = match child.stdin.take() {
+        Some(stdin) => stdin,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+    if writeln!(stdin, "X-Api-Key: {}", api_key).is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+    drop(stdin);
+
+    let output = child.wait_with_output().ok()?;
+    if output.status.success() {
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        None
+    }
+}
+
 /// Queries live upstream cloud pricing API when `allow_network == true` and caches into `~/.minici/cloud_prices.json`,
 /// falling back cleanly in `< 0.05 ms` to the embedded cloud catalog with regional adjustment when offline.
 pub fn resolve_cloud_instance_price(
@@ -1275,64 +1325,44 @@ pub fn resolve_cloud_instance_price(
                 "{{\"query\":\"{{ products(filter: {{ vendorName: \\\"{}\\\", service: \\\"{}\\\", region: \\\"{}\\\", attributeFilters: {} }}) {{ onDemand: prices(filter: {{ purchaseOption: \\\"on_demand\\\" }}) {{ USD }} spot: prices(filter: {{ purchaseOption: \\\"spot\\\" }}) {{ USD }} }} }}\"}}",
                 vendor, service, lower_reg, attr_filters
             );
-            if let Ok(out) = Command::new("curl")
-                .args([
-                    "-fsSL",
-                    "--connect-timeout",
-                    "2",
-                    "-m",
-                    "4",
-                    "-X",
-                    "POST",
-                    "-H",
-                    "Content-Type: application/json",
-                    "-H",
-                    &format!("X-Api-Key: {}", api_key),
-                    "-d",
-                    &gql,
-                    "https://pricing.api.infracost.io/graphql",
-                ])
-                .output()
-            {
-                if out.status.success() {
-                    let body = String::from_utf8_lossy(&out.stdout);
-                    if let Some(usd_hr) = extract_named_graphql_usd(&body, "\"onDemand\":")
-                        .or_else(|| extract_graphql_usd_price(&body))
-                    {
-                        if usd_hr > 0.0 && usd_hr < 500.0 {
-                            let seed = lookup_infracost_cloud_spec(&lower_inst);
-                            let vcpus = seed
-                                .map(|s| s.vcpus)
-                                .unwrap_or_else(|| resolve_runner_sku(&lower_inst).vcpus);
-                            let ram_gb = seed
-                                .map(|s| s.ram_gb)
-                                .unwrap_or_else(|| resolve_runner_sku(&lower_inst).ram_gb);
-                            let spot_hr = extract_named_graphql_usd(&body, "\"spot\":")
-                                .filter(|v| *v > 0.0 && *v < usd_hr)
-                                .unwrap_or_else(|| (usd_hr * 0.33 * 10000.0).round() / 10000.0);
-                            persist_cloud_price_entry(
-                                &cache_path,
-                                &cache_key,
-                                usd_hr,
-                                spot_hr,
-                                vcpus,
-                                ram_gb,
-                            );
-                            return CloudInstanceQuote {
-                                vendor: vendor.to_string(),
-                                instance_type: lower_inst,
-                                region: lower_reg,
-                                vcpus,
-                                ram_gb,
-                                on_demand_hourly_usd: usd_hr,
-                                spot_hourly_usd: spot_hr,
-                                source: "live_cloud_graphql".to_string(),
-                            };
-                        }
+            if let Some(body) = query_infracost_cloud_pricing_api(&api_key, &gql) {
+                if let Some(usd_hr) = extract_named_graphql_usd(&body, "\"onDemand\":")
+                    .or_else(|| extract_graphql_usd_price(&body))
+                {
+                    if usd_hr > 0.0 && usd_hr < 500.0 {
+                        let seed = lookup_infracost_cloud_spec(&lower_inst);
+                        let vcpus = seed
+                            .map(|s| s.vcpus)
+                            .unwrap_or_else(|| resolve_runner_sku(&lower_inst).vcpus);
+                        let ram_gb = seed
+                            .map(|s| s.ram_gb)
+                            .unwrap_or_else(|| resolve_runner_sku(&lower_inst).ram_gb);
+                        let spot_hr = extract_named_graphql_usd(&body, "\"spot\":")
+                            .filter(|v| *v > 0.0 && *v < usd_hr)
+                            .unwrap_or_else(|| (usd_hr * 0.33 * 10000.0).round() / 10000.0);
+                        persist_cloud_price_entry(
+                            &cache_path,
+                            &cache_key,
+                            usd_hr,
+                            spot_hr,
+                            vcpus,
+                            ram_gb,
+                        );
+                        return CloudInstanceQuote {
+                            vendor: vendor.to_string(),
+                            instance_type: lower_inst,
+                            region: lower_reg,
+                            vcpus,
+                            ram_gb,
+                            on_demand_hourly_usd: usd_hr,
+                            spot_hourly_usd: spot_hr,
+                            source: "live_cloud_graphql".to_string(),
+                        };
                     }
                 }
             }
-        } else if let Some((usd_hr, spot_hr)) =
+        }
+        if let Some((usd_hr, spot_hr)) =
             query_cloud_vm_via_iac_cli(detected_vendor, &lower_inst, &lower_reg)
         {
             let seed = lookup_infracost_cloud_spec(&lower_inst);
