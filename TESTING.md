@@ -42,23 +42,49 @@ To test live cloud pricing without network access or real credentials:
 
 ```bash
 cargo test --manifest-path crates/minici/Cargo.toml --test customer_cli cloud_price_live_
+cargo test --manifest-path crates/minici/Cargo.toml providers::tests::infracost_credentials_parser_reads_quoted_api_key
 ```
 
-These tests verify the missing-credential fallback/setup instructions and a mocked Infracost GraphQL response. The mock confirms the API key is supplied through curl stdin rather than command-line arguments; no real API key or external request is used.
+The cloud-price tests cover both API-key environment variables, Linux and macOS credentials-file discovery, consent required for local credentials, the no-credential fallback, and a mocked GraphQL response. The mock checks the returned on-demand and Spot rates and confirms the synthetic API key is sent via curl stdin, not command-line arguments or the child process environment. No real API key or external request is used. These shell-based API mocks run on Unix (macOS/Linux).
+
+The tagged Bitbucket guide's fixture can also be regression-tested offline:
+
+```bash
+cargo test --manifest-path crates/minici/Cargo.toml --test customer_cli bitbucket_ci_doc_fixture_supports_offline_breakdown_and_shrink_preview
+```
+
+This checks that the fixture is detected as Bitbucket CI, has one workflow and eight defined jobs, and supports a non-mutating `shrink` preview.
 
 ## What the tests check and guarantee
 
 | Test | What it exercises | What a pass demonstrates | What it does not demonstrate |
 |---|---|---|---|
-| Rust unit tests | Engine calculations, provider parsing, cost models, optimizer rules, telemetry handling, and MCP protocol behavior | The covered functions return the expected results for deterministic fixtures and edge cases | Correctness for every third-party workflow or actual vendor invoices |
-| Customer CLI integration tests | The compiled CLI against temporary workflow repositories; known job counts, costs, reports, compact JSON, and 112 deterministic command/flag cases | The tested CLI commands execute and produce their asserted output shapes without relying on a user's repository | Live provider API access or live pricing |
+| Rust unit tests | Engine calculations, provider parsing (including Infracost credentials YAML), cost models, optimizer rules, telemetry handling, and MCP protocol behavior | The covered functions return the expected results for deterministic fixtures and edge cases | Correctness for every third-party workflow or actual vendor invoices |
+| Customer CLI integration tests | The compiled CLI against temporary repositories; known costs, Infracost environment/file credentials, consent, live-price parsing via mock, setup fallback, and 112 deterministic command/flag cases | The tested CLI paths work with controlled inputs and preserve documented output shapes | Live provider API access, real Infracost account quotas, or actual market rates |
+| Bitbucket doc fixture integration test | Offline `breakdown` and `shrink` preview on `tests/fixtures/ci/bitbucket-pipelines/bitbucket-pipelines.yml` | The documented fixture parses as one Bitbucket workflow/eight defined jobs, and preview does not edit it | A live Bitbucket Cloud pipeline run |
 | MCP offline integration test | `tools/list` and calls to all eight tools with local workflow and billing CSV fixtures | The stdio server advertises exactly eight MiniCI tools and each accepts its tested input and returns a non-error JSON result | Discovery or invocation inside a desktop client's UI |
 | Vendor sync tests | Supported billing CSV schemas and success/offline-fallback JSON responses | The tested CSV inputs parse and sync results preserve the documented output shape | Reconciliation against a vendor invoice unless real invoice data is supplied |
 | Compact-output test | Compact `breakdown` and `diff` output, including a large workflow set | The tested outputs remain under 2 KiB and truncation is represented as expected | That every possible workflow can fit in the compact output |
 
 The customer CLI tests also exercise MCP initialize/tools-list/Content-Length handling and hook setup. These are regression checks: a later change that breaks an asserted behavior fails the local command or CI run.
 
-At this revision, the suite has 65 Rust unit tests and 5 CLI integration test functions. The broad regression test function runs the 112 CLI cases listed above.
+At this revision, the suite has 66 Rust unit tests and 10 CLI integration test functions. The broad regression test function runs the 112 CLI cases listed above.
+
+### Infracost credentials, free plan, and cost boundaries
+
+For live `cloud-price` data, MiniCI first checks `MINICI_CLOUD_PRICING_API_KEY`, then `INFRACOST_API_KEY`. If no API-key environment variable is supplied, it checks `~/.config/infracost/credentials.yml` (Linux/XDG) and `~/Library/Application Support/infracost/credentials.yml` (macOS); reading a local credentials file requires `cloud-iac` consent. It can also use an Infracost executable found on `PATH` (with consent) or explicitly named by `MINICI_IAC_SCANNER_BIN`. No key is required for the embedded catalog: `--live` prints a fallback notice and reports its source when live pricing is unavailable.
+
+To install/authenticate Infracost and obtain its free API key, follow the vendor's [`infracost setup` instructions](https://www.infracost.io/docs/). MiniCI does not install it or extract a key from an arbitrary repository file. The vendor's [pricing page](https://www.infracost.io/pricing/) currently lists 1,000 free runs/month for its CI/CD plan. The public docs do not specify whether MiniCI's direct GraphQL price requests count against those runs, and MiniCI does not query usage quotas or include any Infracost subscription charge in the VM-rate estimate. Validate plan usage with Infracost; do not treat the VM hourly rate as an Infracost service fee or a CI invoice.
+
+### Test file map
+
+| File | Purpose |
+|---|---|
+| `crates/minici/src/providers.rs` | Infracost API-key discovery/parsing, API request, cloud-price resolution, and mock scanner unit tests |
+| `crates/minici/src/permissions.rs` | Consent ledger behavior and provider-consent checks |
+| `crates/minici/tests/customer_cli.rs` | Offline CLI integration tests, synthetic API keys, fake curl, credential-path/consent checks, fallback output, and Bitbucket fixture smoke test |
+| `tests/fixtures/ci/bitbucket-pipelines/bitbucket-pipelines.yml` | Sample input referenced by `docs/ci/bitbucket-pipelines.md` |
+| `docs/ci/bitbucket-pipelines.md` | User-facing offline Bitbucket example; its fixture's analysis and non-mutating optimizer preview are tested, not a live vendor pipeline |
 
 ## What is not in the regular test run
 

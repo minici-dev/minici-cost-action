@@ -206,9 +206,9 @@ MiniCI never blocks PRs by default (`exit 0`), but platform teams can gate extre
 
 ### Live cloud pricing
 
-Request a live cloud VM rate with `minici cloud-price c7g.xlarge --region us-east-1 --live`. MiniCI uses `INFRACOST_API_KEY` or `MINICI_CLOUD_PRICING_API_KEY` when configured; it can also use an installed, authenticated Infracost CLI after `cloud-iac` consent. If neither source is available, MiniCI reports that it used embedded rates and prints setup guidance. MiniCI does not install Infracost or retrieve API keys automatically. Passing `--live` opts into the pricing network request; local CLI credentials require separate consent.
+Request a live cloud VM rate with `minici cloud-price c7g.xlarge --region us-east-1 --live`. MiniCI uses `INFRACOST_API_KEY` or `MINICI_CLOUD_PRICING_API_KEY` when configured; it can also use an installed, authenticated Infracost CLI after `cloud-iac` consent. Infracost's [`infracost setup`](https://www.infracost.io/docs/) can provide a free API key. MiniCI checks the standard Linux credentials file (`~/.config/infracost/credentials.yml`) and macOS credentials file (`~/Library/Application Support/infracost/credentials.yml`) only with `cloud-iac` consent. If no live source is available, MiniCI reports that it used embedded rates and prints setup guidance. MiniCI does not install Infracost or retrieve API keys automatically. Passing `--live` opts into the pricing network request; local credentials require separate consent.
 
-This feature prices cloud VMs; it does not calculate GitHub Actions runner invoices. Use GitHub/vendor billing CSV data with `minici sync --billing-csv <FILE>` for invoice reconciliation.
+The [Infracost pricing page](https://www.infracost.io/pricing/) currently lists 1,000 free runs/month for its CI/CD plan. Its public docs do not specify whether direct GraphQL price lookups from MiniCI count toward that run quota; MiniCI does not query Infracost usage or add an Infracost subscription charge to its estimates. The returned amount is a cloud VM rate, not GitHub Actions runner spend or an invoice. Use GitHub/vendor billing CSV data with `minici sync --billing-csv <FILE>` for invoice reconciliation.
 
 ---
 

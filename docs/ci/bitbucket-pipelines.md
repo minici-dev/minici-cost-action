@@ -15,7 +15,7 @@ pipelines:
           image: ubuntu:24.04
           script:
             - apt-get update && apt-get install -y curl ca-certificates
-            - curl -fsSL https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/scripts/install.sh | MINICI_VERSION=v0.9.2 bash
+            - curl -fsSL https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/scripts/install.sh | MINICI_VERSION=v0.9.3 bash
             - export PATH="$HOME/.local/bin:$PATH"
             - minici breakdown --path . --format markdown --quiet --out-file minici-cost.md
             - minici shrink --path .

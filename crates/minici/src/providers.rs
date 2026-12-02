@@ -700,22 +700,15 @@ fn discover_upstream_cloud_api_key() -> Option<String> {
                 .join("infracost")
                 .join("credentials.yml"),
         ] {
-            if let Ok(raw) = fs::read_to_string(cred_path) {
-                for line in raw.lines() {
-                    if let Some(rest) = line.trim().strip_prefix("api_key:") {
-                        let key = rest.trim().trim_matches('"').trim_matches('\'');
-                        if !key.is_empty() {
-                            if crate::permissions::check_or_prompt_provider_consent(
-                                "cloud-iac",
-                                "local cloud IaC credentials.yml",
-                                "live cloud VM pricing",
-                            ) {
-                                return Some(key.to_string());
-                            }
-                            return None;
-                        }
-                    }
+            if let Some(key) = read_infracost_credentials_key(&cred_path) {
+                if crate::permissions::check_or_prompt_provider_consent(
+                    "cloud-iac",
+                    "local cloud IaC credentials.yml",
+                    "live cloud VM pricing",
+                ) {
+                    return Some(key);
                 }
+                return None;
             }
         }
         if let Some(secret_key) = crate::permissions::read_env_kv_from_file(
@@ -732,6 +725,19 @@ fn discover_upstream_cloud_api_key() -> Option<String> {
         }
     }
     None
+}
+
+fn read_infracost_credentials_key(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    raw.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("api_key:")?;
+        let key = value
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .trim();
+        (!key.is_empty()).then(|| key.to_string())
+    })
 }
 
 fn discover_iac_scanner_bin() -> Option<(PathBuf, bool)> {
@@ -1701,6 +1707,34 @@ pub fn compute_5layer_platform_switching_tco(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn infracost_credentials_parser_reads_quoted_api_key() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = env::temp_dir().join(format!(
+            "minici_infracost_credentials_test_{}_{}",
+            std::process::id(),
+            nonce
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let credentials = dir.join("credentials.yml");
+        fs::write(
+            &credentials,
+            "# Infracost credentials\napi_key: \napi_key: 'synthetic-key'\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            read_infracost_credentials_key(&credentials),
+            Some("synthetic-key".to_string())
+        );
+        fs::write(&credentials, "api_key: \"  \"\n").unwrap();
+        assert_eq!(read_infracost_credentials_key(&credentials), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn test_azure_sku_canonicalization_and_iac_v2_json_parser() {

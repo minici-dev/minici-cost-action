@@ -45,6 +45,8 @@ impl CustomerRepo {
             .env_remove("BITBUCKET_TOKEN")
             .env_remove("INFRACOST_API_KEY")
             .env_remove("MINICI_IAC_SCANNER_BIN")
+            .env_remove("MINICI_CONSENT")
+            .env_remove("MINICI_NON_INTERACTIVE")
             .env_remove("MINICI_SYSTEMONE_URL")
             .env_remove("MINICI_JEV_URL")
             .env_remove("JEV_SYSTEMONE_URL")
@@ -74,6 +76,8 @@ impl CustomerRepo {
             .env_remove("BITBUCKET_TOKEN")
             .env_remove("INFRACOST_API_KEY")
             .env_remove("MINICI_IAC_SCANNER_BIN")
+            .env_remove("MINICI_CONSENT")
+            .env_remove("MINICI_NON_INTERACTIVE")
             .env_remove("MINICI_SYSTEMONE_URL")
             .env_remove("MINICI_JEV_URL")
             .env_remove("JEV_SYSTEMONE_URL")
@@ -165,6 +169,31 @@ fn mcp_tool_call(id: usize, name: &str, arguments: &str) -> String {
         json_string(name),
         arguments
     )
+}
+
+#[cfg(unix)]
+fn install_mock_curl(repo: &CustomerRepo) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = repo.path.join("home/mock-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let args_log = repo.path.join("home/curl-args.txt");
+    let headers_log = repo.path.join("home/curl-headers.txt");
+    let env_log = repo.path.join("home/curl-env.txt");
+    let fake_curl = bin.join("curl");
+    fs::write(
+        &fake_curl,
+        "#!/bin/sh\n\
+         printf '%s\\n' \"$@\" > \"$CURL_ARGS_LOG\"\n\
+         while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$CURL_HEADERS_LOG\"; done\n\
+         if [ -n \"$INFRACOST_API_KEY\" ] || [ -n \"$MINICI_CLOUD_PRICING_API_KEY\" ]; then printf 'present' > \"$CURL_ENV_LOG\"; else printf 'absent' > \"$CURL_ENV_LOG\"; fi\n\
+         printf '%s' '{\"data\":{\"products\":[{\"onDemand\":[{\"USD\":\"0.384\"}],\"spot\":[{\"USD\":\"0.12\"}]}]}}'\n",
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&fake_curl).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&fake_curl, permissions).unwrap();
+    (bin, args_log, headers_log, env_log)
 }
 
 fn assert_cli_cases(repo: &CustomerRepo, cases: Vec<(String, Vec<String>)>) {
@@ -919,6 +948,48 @@ fn mcp_all_eight_tools_accept_offline_fixture_inputs() {
     }
 }
 
+#[test]
+fn bitbucket_ci_doc_fixture_supports_offline_breakdown_and_shrink_preview() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/ci/bitbucket-pipelines/bitbucket-pipelines.yml")
+        .canonicalize()
+        .unwrap();
+    let contents = fs::read(&fixture).unwrap();
+    let repo = CustomerRepo::new();
+    let workflow = repo.path.join("bitbucket-pipelines.yml");
+    fs::write(&workflow, &contents).unwrap();
+    let repo_path = repo.path.display().to_string();
+
+    let breakdown = repo.run(&cli_args(&[
+        "breakdown",
+        "--path",
+        &repo_path,
+        "--format",
+        "json",
+        "--quiet",
+    ]));
+    assert!(
+        breakdown.status.success(),
+        "Bitbucket fixture breakdown failed: {}",
+        String::from_utf8_lossy(&breakdown.stderr)
+    );
+    let report = String::from_utf8_lossy(&breakdown.stdout);
+    assert!(
+        report.contains("\"detected_providers\": [\"bitbucket\"]"),
+        "{report}"
+    );
+    assert!(report.contains("\"total_workflows\": 1"), "{report}");
+    assert!(report.contains("\"total_defined_jobs\": 8"), "{report}");
+
+    let shrink = repo.run(&cli_args(&["shrink", "--path", &repo_path, "--format", "json"]));
+    assert!(
+        shrink.status.success(),
+        "Bitbucket fixture shrink preview failed: {}",
+        String::from_utf8_lossy(&shrink.stderr)
+    );
+    assert_eq!(fs::read(workflow).unwrap(), contents);
+}
+
 #[cfg(unix)]
 #[test]
 fn cloud_price_live_reports_embedded_fallback_and_setup_steps() {
@@ -946,56 +1017,119 @@ fn cloud_price_live_reports_embedded_fallback_and_setup_steps() {
 
 #[cfg(unix)]
 #[test]
-fn cloud_price_live_uses_api_key_on_stdin_and_parses_live_rates() {
-    use std::os::unix::fs::PermissionsExt;
+fn cloud_price_live_uses_supported_environment_keys_on_stdin() {
+    for api_key_var in ["INFRACOST_API_KEY", "MINICI_CLOUD_PRICING_API_KEY"] {
+        let repo = CustomerRepo::new();
+        let (bin, args_log, headers_log, env_log) = install_mock_curl(&repo);
+        let path = bin.display().to_string();
+        let args_log_path = args_log.display().to_string();
+        let headers_log_path = headers_log.display().to_string();
+        let env_log_path = env_log.display().to_string();
+        let output = repo.run_with_env(
+            &cli_args(&["cloud-price", "c7g.xlarge", "--live", "--format", "json"]),
+            &[
+                ("PATH", &path),
+                (api_key_var, "synthetic-test-key"),
+                ("CURL_ARGS_LOG", &args_log_path),
+                ("CURL_HEADERS_LOG", &headers_log_path),
+                ("CURL_ENV_LOG", &env_log_path),
+            ],
+        );
 
+        assert!(
+            output.status.success(),
+            "cloud-price failed for {api_key_var}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("\"source\":\"live_cloud_graphql\""),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("\"on_demand_hourly_usd\":0.3840")
+                && stdout.contains("\"spot_hourly_usd\":0.1200"),
+            "{stdout}"
+        );
+        assert_eq!(
+            fs::read_to_string(headers_log).unwrap(),
+            "X-Api-Key: synthetic-test-key\n"
+        );
+        let args = fs::read_to_string(args_log).unwrap();
+        assert!(args.lines().any(|arg| arg == "@-"), "{args}");
+        assert!(!args.contains("synthetic-test-key"), "{args}");
+        assert_eq!(fs::read_to_string(env_log).unwrap(), "absent");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_price_live_reads_macos_and_linux_credentials_after_consent() {
+    for relative_path in [
+        ".config/infracost/credentials.yml",
+        "Library/Application Support/infracost/credentials.yml",
+    ] {
+        let repo = CustomerRepo::new();
+        let home = repo.path.join("home");
+        let credentials = home.join(relative_path);
+        fs::create_dir_all(credentials.parent().unwrap()).unwrap();
+        fs::write(&credentials, "api_key: 'synthetic-file-key'\n").unwrap();
+        let (bin, args_log, headers_log, env_log) = install_mock_curl(&repo);
+        let path = bin.display().to_string();
+        let args_log_path = args_log.display().to_string();
+        let headers_log_path = headers_log.display().to_string();
+        let env_log_path = env_log.display().to_string();
+        let output = repo.run_with_env(
+            &cli_args(&["cloud-price", "c7g.xlarge", "--live", "--format", "json"]),
+            &[
+                ("PATH", &path),
+                ("MINICI_CONSENT", "cloud-iac"),
+                ("CURL_ARGS_LOG", &args_log_path),
+                ("CURL_HEADERS_LOG", &headers_log_path),
+                ("CURL_ENV_LOG", &env_log_path),
+            ],
+        );
+
+        assert!(
+            output.status.success(),
+            "cloud-price failed for {relative_path}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("\"source\":\"live_cloud_graphql\""),
+            "{stdout}"
+        );
+        assert_eq!(
+            fs::read_to_string(headers_log).unwrap(),
+            "X-Api-Key: synthetic-file-key\n"
+        );
+        let args = fs::read_to_string(args_log).unwrap();
+        assert!(args.lines().any(|arg| arg == "@-"), "{args}");
+        assert!(!args.contains("synthetic-file-key"), "{args}");
+        assert_eq!(fs::read_to_string(env_log).unwrap(), "absent");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_price_live_does_not_read_ambient_credentials_without_consent() {
     let repo = CustomerRepo::new();
-    let bin = repo.path.join("home/mock-bin");
-    fs::create_dir_all(&bin).unwrap();
-    let args_log = repo.path.join("home/curl-args.txt");
-    let headers_log = repo.path.join("home/curl-headers.txt");
-    let fake_curl = bin.join("curl");
-    fs::write(
-        &fake_curl,
-        "#!/bin/sh\n\
-         printf '%s\\n' \"$@\" > \"$CURL_ARGS_LOG\"\n\
-         while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$CURL_HEADERS_LOG\"; done\n\
-         printf '%s' '{\"data\":{\"products\":[{\"onDemand\":[{\"USD\":\"0.384\"}],\"spot\":[{\"USD\":\"0.12\"}]}]}}'\n",
-    )
-    .unwrap();
-    let mut permissions = fs::metadata(&fake_curl).unwrap().permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&fake_curl, permissions).unwrap();
-
+    let home = repo.path.join("home");
+    let credentials = home.join(".config/infracost/credentials.yml");
+    fs::create_dir_all(credentials.parent().unwrap()).unwrap();
+    fs::write(&credentials, "api_key: 'synthetic-file-key'\n").unwrap();
+    let (bin, args_log, headers_log, _) = install_mock_curl(&repo);
     let path = bin.display().to_string();
-    let args_log_path = args_log.display().to_string();
-    let headers_log_path = headers_log.display().to_string();
     let output = repo.run_with_env(
         &cli_args(&["cloud-price", "c7g.xlarge", "--live", "--format", "json"]),
-        &[
-            ("PATH", &path),
-            ("INFRACOST_API_KEY", "synthetic-test-key"),
-            ("CURL_ARGS_LOG", &args_log_path),
-            ("CURL_HEADERS_LOG", &headers_log_path),
-        ],
+        &[("PATH", &path)],
     );
 
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("\"source\":\"embedded_seed\""));
     assert!(
-        output.status.success(),
-        "cloud-price failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+        !headers_log.exists() && !args_log.exists(),
+        "mock curl was called without cloud-iac consent"
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("\"source\":\"live_cloud_graphql\""), "{stdout}");
-    assert!(
-        stdout.contains("\"on_demand_hourly_usd\":0.3840"),
-        "{stdout}"
-    );
-    assert_eq!(
-        fs::read_to_string(headers_log).unwrap(),
-        "X-Api-Key: synthetic-test-key\n"
-    );
-    let args = fs::read_to_string(args_log).unwrap();
-    assert!(args.lines().any(|arg| arg == "@-"), "{args}");
-    assert!(!args.contains("synthetic-test-key"), "{args}");
 }
