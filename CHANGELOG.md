@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.5
+
+- Add `cloud-price --verbose` / `--debug` / `-v` diagnostics without exposing credential values, and bound Infracost version and scan processes with timeouts.
+- If an Infracost API request fails, continue to the consented local Infracost CLI before falling back to embedded estimates.
+- Use AWS, GCP, and Azure-specific regions for cloud catalog listing, batch sync, and cached quote lookup; preserve the quote's region in the cache.
+- Include cloud VM SKUs in filtered and unfiltered catalog output, and apply cached cloud prices to runner/migration estimates.
+- Add hermetic cloud CLI, provider-region sync, API-to-CLI fallback, cache-to-migration, invalid-flag, and timeout regression tests.
+- Keep the cloud pricing tests offline and synthetic; no customer credentials or live pricing API calls are required.
+
 ## 0.9.4
 
 This release is not the full 1.0. Known open items are listed at the end.

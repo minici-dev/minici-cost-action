@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to package and publish (e.g. v0.9.2)"
+        description: "Release tag to package and publish (e.g. v0.9.5)"
         required: true
-        default: "v0.9.2"
+        default: "v0.9.5"
 
 permissions:
   contents: write
@@ -22,12 +22,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Run Rust Unit & CLI Contract Lock Suite
-        run: cargo test --manifest-path crates/minici/Cargo.toml
+        run: cargo test --locked --manifest-path crates/minici/Cargo.toml
       - name: Verify release version and canonical SKU catalog
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          cargo build --release --manifest-path crates/minici/Cargo.toml
+          cargo build --locked --release --manifest-path crates/minici/Cargo.toml
           test "$(crates/minici/target/release/minici --version)" = "minici ${RELEASE_TAG#v}"
           python3 tools/sync_rust_sku_catalog.py --check --bin crates/minici/target/release/minici
 

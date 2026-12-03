@@ -2476,7 +2476,8 @@ fn print_subcommand_help(sub: &str) {
                --instance <INSTANCE_TYPE>     Same as the positional <INSTANCE_TYPE>\n\
                --region <REGION>              Cloud region (e.g. us-east-1, sa-east-1, asia-northeast1, westeurope)\n\
                                               [default: $AWS_REGION, else us-east-1]\n\
-               --live                         Refresh from upstream cloud pricing API when configured; with MINICI_KEY, /v1/cloud/price (2s)\n\
+               --live                         Request live Infracost pricing; uses configured API credentials or consented CLI, otherwise explains the embedded fallback\n\
+               --verbose, --debug, -v         Trace credential discovery, consent, request, timeout, parsing, and fallback to stderr; never prints API keys\n\
                --format <table|markdown|json> Output format [default: table]; price_source is 'live', 'cached' or 'est. (static <date>)'"
         ),
         "telemetry" => println!(
@@ -4075,6 +4076,7 @@ fn main() {
             let mut instance: Option<String> = None;
             let mut region = env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
             let mut live = false;
+            let mut verbose = false;
             let mut format = "table".to_string();
             let mut i = 0;
             while i < rest.len() {
@@ -4093,6 +4095,7 @@ fn main() {
                         i += 1;
                     }
                     "--live" => live = true,
+                    "--verbose" | "--debug" | "-v" => verbose = true,
                     arg if !arg.starts_with('-') => instance = Some(arg.to_string()),
                     other => {
                         eprintln!("❌ Unknown option `{}` for `minici cloud-price`. See `minici cloud-price --help`.", other);
@@ -4106,10 +4109,30 @@ fn main() {
                 std::process::exit(1);
             };
             if format != "table" && format != "json" && format != "markdown" {
-                eprintln!("❌ Invalid --format `{}` (expected `table`, `markdown` or `json`).", format);
+                eprintln!(
+                    "❌ Invalid --format `{}` for `minici cloud-price` (expected `table`, `markdown` or `json`).",
+                    format
+                );
                 std::process::exit(1);
             }
-            let quote = providers::resolve_cloud_instance_price(&instance, &region, live);
+            let quote = providers::resolve_cloud_instance_price_with_debug(
+                &instance, &region, live, verbose,
+            );
+            if verbose {
+                eprintln!(
+                    "[minici cloud-price] Final result: provider={}, instance={}, region={}, source={}.",
+                    quote.vendor, quote.instance_type, quote.region, quote.source
+                );
+            }
+            if live
+                && quote.source != "live_cloud_route"
+                && !quote.source.starts_with("live_cloud_")
+            {
+                eprintln!(
+                    "⚠️ MiniCI: Live Infracost pricing was unavailable; using {} rates. Configure INFRACOST_API_KEY or MINICI_CLOUD_PRICING_API_KEY, or install and authenticate the Infracost CLI. MiniCI will not install software automatically; local CLI credentials require cloud-iac consent.",
+                    quote.source
+                );
+            }
             if quote.source == "estimated_family_rate" {
                 eprintln!(
                     "ℹ️ `{}` is not in the embedded catalog; the prices below are an estimate from the per-vCPU family rate.",
@@ -4174,15 +4197,17 @@ fn main() {
                     let mut synced_live = providers::batch_sync_cloud_catalog_via_iac_cli();
                     if synced_live == 0 {
                         for cloud in catalog::INFRACOST_CLOUD_CATALOG {
-                            let r = providers::resolve_cloud_instance_price(cloud.instance_type, "us-east-1", true);
+                            let region = catalog::cloud_region_for_provider(cloud.provider);
+                            let r = providers::resolve_cloud_instance_price(cloud.instance_type, &region, true);
                             if r.source == "live_cloud_graphql" || r.source == "live_cloud_iac" {
                                 synced_live += 1;
                             }
                         }
                     } else {
                         for cloud in catalog::INFRACOST_CLOUD_CATALOG {
-                            if providers::load_cached_cloud_price(cloud.instance_type, "us-east-1").is_none() {
-                                let _ = providers::resolve_cloud_instance_price(cloud.instance_type, "us-east-1", false);
+                            let region = catalog::cloud_region_for_provider(cloud.provider);
+                            if providers::load_cached_cloud_price(cloud.instance_type, &region).is_none() {
+                                let _ = providers::resolve_cloud_instance_price(cloud.instance_type, &region, false);
                             }
                         }
                     }
@@ -4378,29 +4403,12 @@ fn main() {
                 let mut k = 0usize;
                 while k < rest.len() {
                     if rest[k] == "--filter" && k + 1 < rest.len() {
-                        filter_opt = Some(rest[k + 1].to_ascii_lowercase());
+                        filter_opt = Some(rest[k + 1].clone());
                         k += 1;
                     }
                     k += 1;
                 }
-                if let Some(flt) = filter_opt {
-                    let items: Vec<String> = catalog::EMBEDDED_SKU_CATALOG
-                        .iter()
-                        .filter_map(|s| {
-                            let mut c = s.clone();
-                            catalog::apply_live_override(&mut c, s.sku_label);
-                            let js = c.to_json();
-                            if js.to_ascii_lowercase().contains(&flt) {
-                                Some(format!("  {}", js))
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    println!("[\n{}\n]", items.join(",\n"));
-                } else {
-                    println!("{}", catalog::catalog_to_json());
-                }
+                println!("{}", catalog::catalog_to_json_filtered(filter_opt.as_deref()));
             }
         }
 

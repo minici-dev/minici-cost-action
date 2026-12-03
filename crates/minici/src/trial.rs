@@ -1083,7 +1083,21 @@ mod tests {
     }
 
     fn git_out(dir: &Path, args: &[&str]) -> String {
-        git_trim(dir, args).unwrap()
+        let out = Command::new("git")
+            .arg("-c")
+            .arg("safe.bareRepository=all")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
     /// Work clone plus a bare `origin` on local disk, with `files` committed on `main`.

@@ -19,8 +19,20 @@ use crate::curl_auth::{self, Auth, Provider};
 use crate::engine::{json_escape, ExpandedJobCost};
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const INFRACOST_VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+const INFRACOST_SCAN_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn cloud_price_debug(enabled: bool, message: impl AsRef<str>) {
+    if enabled {
+        eprintln!("[minici cloud-price] {}", message.as_ref());
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepoVisibility {
@@ -678,88 +690,216 @@ pub fn cloud_prices_cache_path() -> PathBuf {
 }
 
 fn discover_upstream_cloud_api_key() -> Option<String> {
+    discover_upstream_cloud_api_key_with_debug(false).map(|(key, _)| key)
+}
+
+fn discover_upstream_cloud_api_key_with_debug(verbose: bool) -> Option<(String, String)> {
     let mut saw_explicit_empty = false;
     for var in ["MINICI_CLOUD_PRICING_API_KEY", "INFRACOST_API_KEY"] {
         if let Ok(k) = env::var(var) {
             let trimmed = k.trim();
             if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
+                return Some((trimmed.to_string(), var.to_string()));
             }
             saw_explicit_empty = true;
         }
     }
     if saw_explicit_empty {
+        cloud_price_debug(
+            verbose,
+            "A supported API-key environment variable is set but empty; skipping credential-file discovery.",
+        );
         return None;
     }
     if let Ok(home) = env::var("HOME").or_else(|_| env::var("USERPROFILE")) {
         let h = Path::new(&home);
-        for cred_path in [
-            h.join(".config").join("infracost").join("credentials.yml"),
-            h.join("Library")
-                .join("Application Support")
-                .join("infracost")
-                .join("credentials.yml"),
+        for (cred_path, source) in [
+            (
+                h.join(".config").join("infracost").join("credentials.yml"),
+                "Linux/XDG Infracost credentials",
+            ),
+            (
+                h.join("Library")
+                    .join("Application Support")
+                    .join("infracost")
+                    .join("credentials.yml"),
+                "macOS Infracost credentials",
+            ),
         ] {
-            if let Ok(raw) = fs::read_to_string(cred_path) {
-                for line in raw.lines() {
-                    if let Some(rest) = line.trim().strip_prefix("api_key:") {
-                        let key = rest.trim().trim_matches('"').trim_matches('\'');
-                        if !key.is_empty() {
-                            if crate::permissions::check_or_prompt_provider_consent(
-                                "cloud-iac",
-                                "local cloud IaC credentials.yml",
-                                "live cloud VM pricing",
-                            ) {
-                                return Some(key.to_string());
-                            }
-                            return None;
-                        }
-                    }
+            if let Some(key) = read_infracost_credentials_key(&cred_path) {
+                cloud_price_debug(
+                    verbose,
+                    format!("{source} found; requesting cloud-iac consent."),
+                );
+                if crate::permissions::check_or_prompt_provider_consent(
+                    "cloud-iac",
+                    "local cloud IaC credentials.yml",
+                    "live cloud VM pricing",
+                ) {
+                    return Some((key, source.to_string()));
                 }
+                cloud_price_debug(verbose, "Credential-file consent was not granted.");
+                return None;
             }
         }
         if let Some(secret_key) = crate::permissions::read_env_kv_from_file(
             &h.join(".minici").join("test-secrets.env"),
             &["MINICI_CLOUD_PRICING_API_KEY", "INFRACOST_API_KEY"],
         ) {
+            cloud_price_debug(
+                verbose,
+                "~/.minici/test-secrets.env contains a supported key; requesting cloud-iac consent.",
+            );
             if crate::permissions::check_or_prompt_provider_consent(
                 "cloud-iac",
                 "~/.minici/test-secrets.env",
                 "live cloud VM pricing",
             ) {
-                return Some(secret_key);
+                return Some((secret_key, "~/.minici/test-secrets.env".to_string()));
             }
+            cloud_price_debug(verbose, "Credential-file consent was not granted.");
+        } else {
+            cloud_price_debug(
+                verbose,
+                "No supported API-key environment variable or standard credentials file was found.",
+            );
         }
+    } else {
+        cloud_price_debug(verbose, "HOME is unavailable; cannot inspect standard credentials files.");
     }
     None
 }
 
+fn read_infracost_credentials_key(path: &Path) -> Option<String> {
+    let raw = fs::read_to_string(path).ok()?;
+    raw.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("api_key:")?;
+        let key = value
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .trim();
+        (!key.is_empty()).then(|| key.to_string())
+    })
+}
+
 fn discover_iac_scanner_bin() -> Option<(PathBuf, bool)> {
+    discover_iac_scanner_bin_with_debug(false)
+}
+
+fn discover_iac_scanner_bin_with_debug(verbose: bool) -> Option<(PathBuf, bool)> {
     if let Ok(custom) = env::var("MINICI_IAC_SCANNER_BIN") {
         let t = custom.trim();
         if !t.is_empty() {
             let p = PathBuf::from(t);
             if p.exists() {
+                cloud_price_debug(verbose, "Using the configured Infracost CLI scanner override.");
                 return Some((p, true));
             }
         }
+        cloud_price_debug(
+            verbose,
+            "MINICI_IAC_SCANNER_BIN is set but does not point to an existing executable.",
+        );
         return None;
     }
     if let Ok(path_var) = env::var("PATH") {
         for dir in env::split_paths(&path_var) {
             let p = dir.join("infracost");
             if p.is_file() {
+                cloud_price_debug(verbose, "Found an Infracost executable on PATH.");
                 return Some((p, false));
             }
         }
     }
+    cloud_price_debug(verbose, "No Infracost executable was found on PATH.");
     None
 }
 
 /// Detects major CLI generation (`1` for legacy `v0.x` / `v1.x` `breakdown --format json`,
 /// `2` for `v2.x+` OAuth `scan --json`).
 pub fn detect_iac_scanner_major_version(bin: &Path) -> u32 {
-    if let Ok(out) = Command::new(bin).arg("--version").output() {
+    detect_iac_scanner_major_version_with_debug(bin, false)
+}
+
+fn run_command_with_timeout(
+    mut command: Command,
+    timeout: Duration,
+    label: &str,
+    verbose: bool,
+) -> Option<Output> {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(_) => {
+            cloud_price_debug(verbose, format!("Could not start {label}."));
+            return None;
+        }
+    };
+    let mut stdout = child.stdout.take()?;
+    let mut stderr = child.stderr.take()?;
+    let stdout_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr.read_to_end(&mut bytes);
+        bytes
+    });
+
+    let deadline = Instant::now() + timeout;
+    let (status, timed_out) = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break (status, false),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(100)),
+            Ok(None) => {
+                cloud_price_debug(
+                    verbose,
+                    format!(
+                        "{label} exceeded the {} second timeout; terminating it.",
+                        timeout.as_secs()
+                    ),
+                );
+                let _ = child.kill();
+                let status = child.wait().ok()?;
+                break (status, true);
+            }
+            Err(_) => {
+                cloud_price_debug(verbose, format!("Could not wait for {label}; terminating it."));
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if timed_out {
+        drop(stdout_reader);
+        drop(stderr_reader);
+        return None;
+    }
+    let stdout = stdout_reader.join().ok()?;
+    let stderr = stderr_reader.join().ok()?;
+    if !status.success() {
+        cloud_price_debug(verbose, format!("{label} exited with status {status}."));
+    }
+    Some(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn detect_iac_scanner_major_version_with_debug(bin: &Path, verbose: bool) -> u32 {
+    let mut command = Command::new(bin);
+    command.arg("--version").stdin(Stdio::null());
+    if let Some(out) = run_command_with_timeout(
+        command,
+        INFRACOST_VERSION_TIMEOUT,
+        "Infracost version check",
+        verbose,
+    ) {
         let combined = format!(
             "{} {}",
             String::from_utf8_lossy(&out.stdout),
@@ -777,53 +917,60 @@ pub fn detect_iac_scanner_major_version(bin: &Path) -> u32 {
     2
 }
 
-fn run_iac_scanner_json(bin: &Path, tf_dir: &Path) -> Option<String> {
-    let major = detect_iac_scanner_major_version(bin);
-    if major >= 2 {
-        if let Ok(out) = Command::new(bin)
-            .args(["scan", "--json", "--no-color"])
-            .arg(tf_dir)
-            .output()
-        {
-            let s = String::from_utf8_lossy(&out.stdout).to_string();
-            if s.contains("\"resources\"") {
-                return Some(s);
-            }
-        }
-        if let Ok(out) = Command::new(bin)
-            .arg("breakdown")
-            .arg("--path")
-            .arg(tf_dir)
-            .args(["--format", "json", "--no-color"])
-            .output()
-        {
-            let s = String::from_utf8_lossy(&out.stdout).to_string();
-            if s.contains("\"resources\"") {
-                return Some(s);
-            }
-        }
+fn run_iac_scanner_variant(
+    bin: &Path,
+    tf_dir: &Path,
+    scan_command: bool,
+    verbose: bool,
+) -> Option<String> {
+    let label = if scan_command {
+        "Infracost scan --json"
     } else {
-        if let Ok(out) = Command::new(bin)
+        "Infracost breakdown --format json"
+    };
+    cloud_price_debug(
+        verbose,
+        format!(
+            "Running {label} (timeout: {} seconds).",
+            INFRACOST_SCAN_TIMEOUT.as_secs()
+        ),
+    );
+    let mut command = Command::new(bin);
+    if scan_command {
+        command.args(["scan", "--json", "--no-color"]).arg(tf_dir);
+    } else {
+        command
             .arg("breakdown")
             .arg("--path")
             .arg(tf_dir)
-            .args(["--format", "json", "--no-color"])
-            .output()
-        {
-            let s = String::from_utf8_lossy(&out.stdout).to_string();
-            if s.contains("\"resources\"") {
-                return Some(s);
-            }
-        }
-        if let Ok(out) = Command::new(bin)
-            .args(["scan", "--json", "--no-color"])
-            .arg(tf_dir)
-            .output()
-        {
-            let s = String::from_utf8_lossy(&out.stdout).to_string();
-            if s.contains("\"resources\"") {
-                return Some(s);
-            }
+            .args(["--format", "json", "--no-color"]);
+    }
+    command.stdin(Stdio::null());
+    let output = run_command_with_timeout(command, INFRACOST_SCAN_TIMEOUT, label, verbose)?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if stdout.contains("\"resources\"") {
+        cloud_price_debug(verbose, format!("{label} returned resource data."));
+        Some(stdout)
+    } else {
+        cloud_price_debug(
+            verbose,
+            format!("{label} returned no recognizable resource data."),
+        );
+        None
+    }
+}
+
+fn run_iac_scanner_json(bin: &Path, tf_dir: &Path, verbose: bool) -> Option<String> {
+    let major = detect_iac_scanner_major_version_with_debug(bin, verbose);
+    cloud_price_debug(verbose, format!("Detected Infracost CLI generation {major}."));
+    let commands = if major >= 2 {
+        [true, false]
+    } else {
+        [false, true]
+    };
+    for scan_command in commands {
+        if let Some(output) = run_iac_scanner_variant(bin, tf_dir, scan_command, verbose) {
+            return Some(output);
         }
     }
     None
@@ -860,14 +1007,14 @@ fn normalize_region_for_vendor(vendor: &str, raw_region: &str) -> String {
     let r = raw_region.trim().to_ascii_lowercase();
     match vendor {
         "gcp" => {
-            if r.is_empty() || r.starts_with("us-east-") || r.starts_with("eu-") || r.starts_with("ap-") || r == "eastus" {
+            if r.is_empty() {
                 "us-central1".to_string()
             } else {
                 r
             }
         }
         "azure" => {
-            if r.is_empty() || r.contains('-') {
+            if r.is_empty() {
                 "eastus".to_string()
             } else {
                 r
@@ -1020,18 +1167,34 @@ fn query_cloud_vm_via_iac_cli_with_bin(
     lower_inst: &str,
     lower_reg: &str,
 ) -> Option<(f64, f64)> {
+    query_cloud_vm_via_iac_cli_with_bin_debug(bin_override, vendor, lower_inst, lower_reg, false)
+}
+
+fn query_cloud_vm_via_iac_cli_with_bin_debug(
+    bin_override: Option<&Path>,
+    vendor: &str,
+    lower_inst: &str,
+    lower_reg: &str,
+    verbose: bool,
+) -> Option<(f64, f64)> {
     let bin = match bin_override {
         Some(b) => b.to_path_buf(),
         None => {
-            let (discovered, explicit_bin) = discover_iac_scanner_bin()?;
-            if !explicit_bin
-                && !crate::permissions::check_or_prompt_provider_consent(
+            let (discovered, explicit_bin) = discover_iac_scanner_bin_with_debug(verbose)?;
+            if !explicit_bin {
+                cloud_price_debug(
+                    verbose,
+                    "The local Infracost CLI requires cloud-iac consent; a terminal prompt may appear.",
+                );
+                if !crate::permissions::check_or_prompt_provider_consent(
                     "cloud-iac",
                     "local cloud IaC CLI session",
                     "live cloud VM pricing",
-                )
-            {
-                return None;
+                ) {
+                    cloud_price_debug(verbose, "Infracost CLI consent was not granted.");
+                    return None;
+                }
+                cloud_price_debug(verbose, "Infracost CLI consent was granted.");
             }
             discovered
         }
@@ -1060,12 +1223,30 @@ fn query_cloud_vm_via_iac_cli_with_bin(
         return None;
     }
 
-    let stdout_opt = run_iac_scanner_json(&bin, &tmp_dir);
+    let stdout_opt = run_iac_scanner_json(&bin, &tmp_dir, verbose);
     let _ = fs::remove_dir_all(&tmp_dir);
 
-    let stdout = stdout_opt?;
+    let stdout = match stdout_opt {
+        Some(stdout) => stdout,
+        None => {
+            cloud_price_debug(
+                verbose,
+                "The Infracost CLI did not return usable resource output.",
+            );
+            return None;
+        }
+    };
     let parsed = parse_iac_scan_vm_hourly_prices(&stdout);
-    let (_, od_hr) = parsed.into_iter().find(|(id, _)| id == "vm_target")?;
+    let (_, od_hr) = match parsed.into_iter().find(|(id, _)| id == "vm_target") {
+        Some(price) => price,
+        None => {
+            cloud_price_debug(
+                verbose,
+                "No hourly VM price was found in the Infracost CLI output.",
+            );
+            return None;
+        }
+    };
     let sp_hr = ((od_hr * spot_ratio_for_instance(lower_inst)) * 10000.0).round() / 10000.0;
     Some((od_hr, sp_hr))
 }
@@ -1098,8 +1279,17 @@ pub fn batch_sync_cloud_catalog_via_iac_cli() -> usize {
         return 0;
     }
 
-    let mut hcl = String::from(
-        "provider \"aws\" {\n  region = \"us-east-1\"\n}\n\nprovider \"google\" {\n  project = \"ci-quote\"\n  region  = \"us-central1\"\n  zone    = \"us-central1-a\"\n}\n\nprovider \"azurerm\" {\n  features {}\n}\n\n",
+    let aws_region = normalize_region_for_vendor(
+        "aws",
+        &crate::catalog::cloud_region_for_provider("self-hosted-aws"),
+    );
+    let gcp_region = normalize_region_for_vendor(
+        "gcp",
+        &crate::catalog::cloud_region_for_provider("self-hosted-gcp"),
+    );
+    let mut hcl = format!(
+        "provider \"aws\" {{\n  region = \"{}\"\n}}\n\nprovider \"google\" {{\n  project = \"ci-quote\"\n  region  = \"{}\"\n  zone    = \"{}-a\"\n}}\n\nprovider \"azurerm\" {{\n  features {{}}\n}}\n\n",
+        aws_region, gcp_region, gcp_region
     );
     for (idx, spec) in crate::catalog::INFRACOST_CLOUD_CATALOG.iter().enumerate() {
         let vendor = if spec.provider.contains("gcp") {
@@ -1109,7 +1299,10 @@ pub fn batch_sync_cloud_catalog_via_iac_cli() -> usize {
         } else {
             "aws"
         };
-        let eff_reg = normalize_region_for_vendor(vendor, "us-east-1");
+        let eff_reg = normalize_region_for_vendor(
+            vendor,
+            &crate::catalog::cloud_region_for_provider(spec.provider),
+        );
         let res_id = format!("vm_{}", idx);
         append_vm_hcl_resource(&mut hcl, vendor, &res_id, spec.instance_type, &eff_reg);
     }
@@ -1119,7 +1312,7 @@ pub fn batch_sync_cloud_catalog_via_iac_cli() -> usize {
         return 0;
     }
 
-    let stdout_opt = run_iac_scanner_json(&bin, &tmp_dir);
+    let stdout_opt = run_iac_scanner_json(&bin, &tmp_dir, false);
     let _ = fs::remove_dir_all(&tmp_dir);
 
     let stdout = match stdout_opt {
@@ -1140,14 +1333,13 @@ pub fn batch_sync_cloud_catalog_via_iac_cli() -> usize {
                     } else {
                         "aws"
                     };
-                    let eff_reg = normalize_region_for_vendor(vendor, "us-east-1");
+                    let eff_reg = normalize_region_for_vendor(
+                        vendor,
+                        &crate::catalog::cloud_region_for_provider(spec.provider),
+                    );
                     let cache_key = format!("{}@{}", spec.instance_type, eff_reg);
                     let sp_hr = ((od_hr * spot_ratio_for_instance(spec.instance_type)) * 10000.0).round() / 10000.0;
                     persist_cloud_price_entry(&cache_path, &cache_key, od_hr, sp_hr, spec.vcpus, spec.ram_gb);
-                    if eff_reg != "us-east-1" {
-                        let alias_key = format!("{}@us-east-1", spec.instance_type);
-                        persist_cloud_price_entry(&cache_path, &alias_key, od_hr, sp_hr, spec.vcpus, spec.ram_gb);
-                    }
                     synced += 1;
                 }
             }
@@ -1190,7 +1382,14 @@ pub fn load_cached_cloud_price(instance_type: &str, region: &str) -> Option<(f64
     let raw = fs::read_to_string(&cache_path).ok()?;
     let lower_inst = strip_cloud_vendor_prefix(&instance_type.trim().to_ascii_lowercase()).to_string();
     let lower_reg = region.trim().to_ascii_lowercase();
-    for candidate_reg in [lower_reg.as_str(), "us-east-1"] {
+    let default_region = crate::catalog::lookup_infracost_cloud_spec(&lower_inst)
+        .map(|spec| crate::catalog::default_cloud_region_for_provider(spec.provider))
+        .or_else(|| {
+            crate::catalog::lookup_seeded_cloud_spec(&lower_inst)
+                .map(|spec| crate::catalog::default_cloud_region_for_provider(&spec.provider))
+        })
+        .unwrap_or("us-east-1");
+    for candidate_reg in [lower_reg.as_str(), default_region] {
         let needle = format!("\"{}@{}\":", lower_inst, candidate_reg);
         if let Some(idx) = raw.find(&needle) {
             let sub = &raw[idx + needle.len()..];
@@ -1226,15 +1425,93 @@ fn strip_cloud_vendor_prefix(inst: &str) -> &str {
 
 /// Queries live upstream cloud pricing API when `allow_network == true` and caches into `~/.minici/cloud_prices.json`,
 /// falling back cleanly in `< 0.05 ms` to the embedded cloud catalog with regional adjustment when offline.
+fn query_infracost_cloud_pricing_api(
+    api_key: &str,
+    query: &str,
+    verbose: bool,
+) -> Option<String> {
+    cloud_price_debug(
+        verbose,
+        "Sending a live GraphQL price request to Infracost (key value hidden; network timeout: 4 seconds).",
+    );
+    let auth = Auth::named(Provider::Infracost, "X-Api-Key", api_key);
+    match curl_auth::request(
+        "https://pricing.api.infracost.io/graphql",
+        &[
+            "-fsSL",
+            "--connect-timeout",
+            "2",
+            "-m",
+            "4",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+        ],
+        Some(&auth),
+        Some(query),
+    ) {
+        Ok(output) if output.status.success() => {
+            cloud_price_debug(verbose, "Infracost GraphQL request completed successfully.");
+            Some(String::from_utf8_lossy(&output.stdout).into_owned())
+        }
+        Ok(output) => {
+            cloud_price_debug(
+                verbose,
+                format!(
+                    "Infracost GraphQL request failed with curl status {}; response details suppressed.",
+                    output.status
+                ),
+            );
+            None
+        }
+        Err(_) => {
+            cloud_price_debug(
+                verbose,
+                "Could not collect the curl response; response details suppressed.",
+            );
+            None
+        }
+    }
+}
+
 pub fn resolve_cloud_instance_price(
     instance_type: &str,
     region: &str,
     allow_network: bool,
 ) -> CloudInstanceQuote {
+    resolve_cloud_instance_price_with_debug(instance_type, region, allow_network, false)
+}
+
+pub fn resolve_cloud_instance_price_with_debug(
+    instance_type: &str,
+    region: &str,
+    allow_network: bool,
+    verbose: bool,
+) -> CloudInstanceQuote {
     // Entitled + online: the MiniCI route (`GET /v1/cloud/price`, 2s budget) supplies the on-demand rate.
     // Any miss keeps the local resolution, so the route never makes a quote worse than before.
-    let local = resolve_cloud_instance_price_inner(instance_type, region, false);
-    if allow_network && local.vendor == "aws" && std::env::var("MINICI_NO_UPDATE").map(|v| v != "1").unwrap_or(true) {
+    cloud_price_debug(
+        verbose,
+        format!(
+            "Starting quote: provider={}, instance={}, region={}, live={}.",
+            infer_cloud_vendor(&instance_type.trim().to_ascii_lowercase()),
+            instance_type.trim(),
+            region.trim(),
+            allow_network
+        ),
+    );
+    let local = resolve_cloud_instance_price_inner(instance_type, region, false, verbose);
+    if allow_network
+        && local.vendor == "aws"
+        && std::env::var("MINICI_NO_UPDATE")
+            .map(|v| v != "1")
+            .unwrap_or(true)
+    {
+        cloud_price_debug(
+            verbose,
+            "Checking the configured MiniCI cloud-pricing route before external providers.",
+        );
         let (key, api_url) = crate::load_saved_cloud_credentials();
         let route = crate::catalog_remote::live_cloud_price(key.is_some(), || {
             key.as_deref().and_then(|k| {
@@ -1242,26 +1519,48 @@ pub fn resolve_cloud_instance_price(
             })
         });
         if let Some(usd) = route {
-            return CloudInstanceQuote { on_demand_hourly_usd: usd, source: "live_cloud_route".to_string(), ..local };
+            cloud_price_debug(verbose, "MiniCI cloud-pricing route returned an on-demand quote.");
+            return CloudInstanceQuote {
+                on_demand_hourly_usd: usd,
+                source: "live_cloud_route".to_string(),
+                ..local
+            };
         }
+        cloud_price_debug(verbose, "MiniCI cloud-pricing route had no usable quote.");
     }
     if allow_network {
-        return resolve_cloud_instance_price_inner(instance_type, region, true);
+        return resolve_cloud_instance_price_inner(instance_type, region, true, verbose);
     }
+    cloud_price_debug(verbose, format!("Final result source={}.", local.source));
     local
 }
 
-fn resolve_cloud_instance_price_inner(instance_type: &str, region: &str, allow_network: bool) -> CloudInstanceQuote {
+fn resolve_cloud_instance_price_inner(
+    instance_type: &str,
+    region: &str,
+    allow_network: bool,
+    verbose: bool,
+) -> CloudInstanceQuote {
     let raw_lower = instance_type.trim().to_ascii_lowercase();
     let detected_vendor = infer_cloud_vendor(&raw_lower);
     let lower_inst = strip_cloud_vendor_prefix(&raw_lower).to_string();
     let lower_reg = region.trim().to_ascii_lowercase();
     let cache_key = format!("{}@{}", lower_inst, lower_reg);
     let cache_path = cloud_prices_cache_path();
+    cloud_price_debug(
+        verbose,
+        format!(
+            "Resolving provider={detected_vendor}, instance={lower_inst}, region={lower_reg}, live={allow_network}."
+        ),
+    );
 
     // 1. Check local `~/.minici/cloud_prices.json` hot cache first (< 0.1 ms) when not forcing a live refresh
     if !allow_network {
         if let Some((od, sp, vcpus, ram_gb)) = load_cached_cloud_price(&lower_inst, &lower_reg) {
+            cloud_price_debug(
+                verbose,
+                "Using the local hot-cache quote; live lookup was not requested.",
+            );
             return CloudInstanceQuote {
                 vendor: detected_vendor.to_string(),
                 instance_type: lower_inst,
@@ -1273,11 +1572,16 @@ fn resolve_cloud_instance_price_inner(instance_type: &str, region: &str, allow_n
                 source: "hot_cache".to_string(),
             };
         }
+        cloud_price_debug(verbose, "No hot-cache entry; resolving from the embedded catalog.");
     }
 
     // 2. Optional live GraphQL lookup against upstream Cloud Pricing API when network sync is requested
     if allow_network {
-        if let Some(api_key) = discover_upstream_cloud_api_key() {
+        if let Some((api_key, key_source)) = discover_upstream_cloud_api_key_with_debug(verbose) {
+            cloud_price_debug(
+                verbose,
+                format!("Using API credentials from {key_source}; the key value will not be shown."),
+            );
             let vendor = detected_vendor;
             let service = match vendor {
                 "gcp" => "Compute Engine",
@@ -1291,60 +1595,87 @@ fn resolve_cloud_instance_price_inner(instance_type: &str, region: &str, allow_n
                     lower_inst
                 ),
                 "gcp" => format!("[{{ key: \\\"machineType\\\", value: \\\"{}\\\" }}]", lower_inst),
-                _ => format!("[{{ key: \\\"armSkuName\\\", value: \\\"{}\\\" }}]", lower_inst),
+                _ => format!(
+                    "[{{ key: \\\"armSkuName\\\", value: \\\"{}\\\" }}]",
+                    canonicalize_azure_vm_size(&lower_inst)
+                ),
             };
             let gql = format!(
                 "{{\"query\":\"{{ products(filter: {{ vendorName: \\\"{}\\\", service: \\\"{}\\\", region: \\\"{}\\\", attributeFilters: {} }}) {{ onDemand: prices(filter: {{ purchaseOption: \\\"on_demand\\\" }}) {{ USD }} spot: prices(filter: {{ purchaseOption: \\\"spot\\\" }}) {{ USD }} }} }}\"}}",
                 vendor, service, lower_reg, attr_filters
             );
-            let auth = Auth::named(Provider::Infracost, "X-Api-Key", &api_key);
-            if let Ok(out) = curl_auth::request(
-                "https://pricing.api.infracost.io/graphql",
-                &["-fsSL", "--connect-timeout", "2", "-m", "4", "-X", "POST", "-H", "Content-Type: application/json"],
-                Some(&auth),
-                Some(&gql),
-            ) {
-                if out.status.success() {
-                    let body = String::from_utf8_lossy(&out.stdout);
-                    if let Some(usd_hr) = extract_named_graphql_usd(&body, "\"onDemand\":")
-                        .or_else(|| extract_graphql_usd_price(&body))
-                    {
-                        if usd_hr > 0.0 && usd_hr < 500.0 {
-                            let seed = lookup_infracost_cloud_spec(&lower_inst);
-                            let vcpus = seed
-                                .map(|s| s.vcpus)
-                                .unwrap_or_else(|| resolve_runner_sku(&lower_inst).vcpus);
-                            let ram_gb = seed
-                                .map(|s| s.ram_gb)
-                                .unwrap_or_else(|| resolve_runner_sku(&lower_inst).ram_gb);
-                            let spot_hr = extract_named_graphql_usd(&body, "\"spot\":")
-                                .filter(|v| *v > 0.0 && *v < usd_hr)
-                                .unwrap_or_else(|| (usd_hr * 0.33 * 10000.0).round() / 10000.0);
-                            persist_cloud_price_entry(
-                                &cache_path,
-                                &cache_key,
-                                usd_hr,
-                                spot_hr,
-                                vcpus,
-                                ram_gb,
-                            );
-                            return CloudInstanceQuote {
-                                vendor: vendor.to_string(),
-                                instance_type: lower_inst,
-                                region: lower_reg,
-                                vcpus,
-                                ram_gb,
-                                on_demand_hourly_usd: usd_hr,
-                                spot_hourly_usd: spot_hr,
-                                source: "live_cloud_graphql".to_string(),
-                            };
-                        }
+            if let Some(body) = query_infracost_cloud_pricing_api(&api_key, &gql, verbose) {
+                if let Some(usd_hr) = extract_named_graphql_usd(&body, "\"onDemand\":")
+                    .or_else(|| extract_graphql_usd_price(&body))
+                {
+                    if usd_hr > 0.0 && usd_hr < 500.0 {
+                        let seed = lookup_infracost_cloud_spec(&lower_inst);
+                        let vcpus = seed
+                            .map(|s| s.vcpus)
+                            .unwrap_or_else(|| resolve_runner_sku(&lower_inst).vcpus);
+                        let ram_gb = seed
+                            .map(|s| s.ram_gb)
+                            .unwrap_or_else(|| resolve_runner_sku(&lower_inst).ram_gb);
+                        let spot_hr = extract_named_graphql_usd(&body, "\"spot\":")
+                            .filter(|v| *v > 0.0 && *v < usd_hr)
+                            .unwrap_or_else(|| (usd_hr * 0.33 * 10000.0).round() / 10000.0);
+                        cloud_price_debug(
+                            verbose,
+                            "Parsed a valid live on-demand quote; caching the response.",
+                        );
+                        persist_cloud_price_entry(
+                            &cache_path,
+                            &cache_key,
+                            usd_hr,
+                            spot_hr,
+                            vcpus,
+                            ram_gb,
+                        );
+                        return CloudInstanceQuote {
+                            vendor: vendor.to_string(),
+                            instance_type: lower_inst,
+                            region: lower_reg,
+                            vcpus,
+                            ram_gb,
+                            on_demand_hourly_usd: usd_hr,
+                            spot_hourly_usd: spot_hr,
+                            source: "live_cloud_graphql".to_string(),
+                        };
                     }
+                    cloud_price_debug(
+                        verbose,
+                        "The live response did not contain a valid on-demand hourly USD price.",
+                    );
+                } else {
+                    cloud_price_debug(
+                        verbose,
+                        "The live response did not contain a parseable on-demand price.",
+                    );
                 }
+            } else {
+                cloud_price_debug(
+                    verbose,
+                    "The direct GraphQL request failed; trying the Infracost CLI.",
+                );
             }
-        } else if let Some((usd_hr, spot_hr)) =
+        } else {
+            cloud_price_debug(
+                verbose,
+                "No direct API key was available; checking for the consented Infracost CLI path.",
+            );
+        }
+        let live_iac_quote = if verbose {
+            query_cloud_vm_via_iac_cli_with_bin_debug(
+                None,
+                detected_vendor,
+                &lower_inst,
+                &lower_reg,
+                true,
+            )
+        } else {
             query_cloud_vm_via_iac_cli(detected_vendor, &lower_inst, &lower_reg)
-        {
+        };
+        if let Some((usd_hr, spot_hr)) = live_iac_quote {
             let seed = lookup_infracost_cloud_spec(&lower_inst);
             let vcpus = seed
                 .map(|s| s.vcpus)
@@ -1354,6 +1685,10 @@ fn resolve_cloud_instance_price_inner(instance_type: &str, region: &str, allow_n
                 .unwrap_or_else(|| resolve_runner_sku(&lower_inst).ram_gb);
             let eff_reg = normalize_region_for_vendor(detected_vendor, &lower_reg);
             let eff_key = format!("{}@{}", lower_inst, eff_reg);
+            cloud_price_debug(
+                verbose,
+                "Parsed a live Infracost CLI quote; caching the response.",
+            );
             persist_cloud_price_entry(&cache_path, &eff_key, usd_hr, spot_hr, vcpus, ram_gb);
             if eff_key != cache_key {
                 persist_cloud_price_entry(&cache_path, &cache_key, usd_hr, spot_hr, vcpus, ram_gb);
@@ -1369,9 +1704,14 @@ fn resolve_cloud_instance_price_inner(instance_type: &str, region: &str, allow_n
                 source: "live_cloud_iac".to_string(),
             };
         }
+        cloud_price_debug(
+            verbose,
+            "No live source returned a usable quote; using embedded pricing.",
+        );
         // Persist regional embedded quote into hot-cache so `cloud_prices.json` is populated, while honestly reporting `embedded_seed`
         let reg_mult = crate::catalog::regional_seed_multiplier(&lower_reg);
         if let Some(seed) = lookup_infracost_cloud_spec(&lower_inst) {
+            cloud_price_debug(verbose, "Returning the embedded cloud catalog rate.");
             let od_hr = ((seed.on_demand_per_min_usd * 60.0 * reg_mult) * 10000.0).round() / 10000.0;
             let sp_hr = ((seed.spot_per_min_usd * 60.0 * reg_mult) * 10000.0).round() / 10000.0;
             persist_cloud_price_entry(&cache_path, &cache_key, od_hr, sp_hr, seed.vcpus, seed.ram_gb);
@@ -1681,6 +2021,42 @@ pub fn compute_5layer_platform_switching_tco(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_region_ids_are_preserved_and_defaults_are_vendor_specific() {
+        assert_eq!(normalize_region_for_vendor("aws", "ap-south-1"), "ap-south-1");
+        assert_eq!(normalize_region_for_vendor("gcp", "us-east4"), "us-east4");
+        assert_eq!(
+            normalize_region_for_vendor("gcp", "asia-northeast1"),
+            "asia-northeast1"
+        );
+        assert_eq!(
+            normalize_region_for_vendor("azure", "westeurope"),
+            "westeurope"
+        );
+        assert_eq!(
+            normalize_region_for_vendor("azure", "francecentral"),
+            "francecentral"
+        );
+        assert_eq!(normalize_region_for_vendor("gcp", ""), "us-central1");
+        assert_eq!(normalize_region_for_vendor("azure", ""), "eastus");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn infracost_cli_process_timeout_does_not_wait_for_inherited_pipes() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 2 & wait"]);
+        let started = Instant::now();
+        assert!(run_command_with_timeout(
+            command,
+            Duration::from_millis(50),
+            "mock Infracost command",
+            false,
+        )
+        .is_none());
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 
     #[test]
     fn test_azure_sku_canonicalization_and_iac_v2_json_parser() {

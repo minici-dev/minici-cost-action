@@ -638,14 +638,30 @@ pub static EMBEDDED_SKU_CATALOG: &[RunnerSkuSpec] = &[
 ];
 
 pub fn catalog_to_json() -> String {
-    let items: Vec<String> = EMBEDDED_SKU_CATALOG
-        .iter()
-        .map(|s| {
-            let mut c = s.clone();
-            apply_live_override(&mut c, s.sku_label);
-            c.to_json()
-        })
-        .collect();
+    catalog_to_json_filtered(None)
+}
+
+pub fn catalog_to_json_filtered(filter: Option<&str>) -> String {
+    let filter = filter.map(str::to_ascii_lowercase);
+    let matches_filter = |json: &str| match filter.as_deref() {
+        Some(needle) => json.to_ascii_lowercase().contains(needle),
+        None => true,
+    };
+    let mut items = Vec::new();
+    for spec in EMBEDDED_SKU_CATALOG {
+        let mut sku = spec.clone();
+        apply_live_override(&mut sku, spec.sku_label);
+        let json = sku.to_json();
+        if matches_filter(&json) {
+            items.push(json);
+        }
+    }
+    for cloud in INFRACOST_CLOUD_CATALOG {
+        let json = resolve_runner_sku(cloud.instance_type).to_json();
+        if matches_filter(&json) {
+            items.push(json);
+        }
+    }
     format!("[\n  {}\n]", items.join(",\n  "))
 }
 
@@ -719,6 +735,10 @@ pub fn apply_live_override(spec: &mut RunnerSkuSpec, raw_label: &str) {
             if let Some(val) = lookup_key(&spot_sku_key) {
                 spec.rate_per_min_usd = val;
             }
+            return;
+        }
+
+        if lookup_infracost_cloud_spec(&raw_low).is_some() {
             return;
         }
 
@@ -1104,8 +1124,49 @@ pub fn lookup_seeded_cloud_spec(lower_label: &str) -> Option<&'static SeededClou
     dynamic_pricing_registry()
         .cloud_seed
         .iter()
-        .filter(|spec| lower_label.contains(&spec.instance_type))
+        .filter(|spec| contains_ascii_case_insensitive(lower_label, &spec.instance_type))
         .max_by_key(|spec| spec.instance_type.len())
+}
+
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    let needle = needle.as_bytes();
+    !needle.is_empty()
+        && haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+pub fn cloud_region_for_provider(provider: &str) -> String {
+    cloud_region_for_provider_with(provider, |name| std::env::var(name))
+}
+
+pub fn default_cloud_region_for_provider(provider: &str) -> &'static str {
+    match provider {
+        "self-hosted-gcp" | "gcp" => "us-central1",
+        "self-hosted-azure" | "azure" => "eastus",
+        _ => "us-east-1",
+    }
+}
+
+fn cloud_region_for_provider_with(
+    provider: &str,
+    mut get_environment: impl FnMut(&str) -> Result<String, std::env::VarError>,
+) -> String {
+    let environment_names: &[&str] = match provider {
+        "self-hosted-gcp" | "gcp" => &["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION"],
+        "self-hosted-azure" | "azure" => &["AZURE_REGION", "AZURE_LOCATION"],
+        _ => &["AWS_REGION", "AWS_DEFAULT_REGION"],
+    };
+    environment_names
+        .iter()
+        .find_map(|name| {
+            get_environment(name)
+                .ok()
+                .map(|region| region.trim().to_string())
+                .filter(|region| !region.is_empty())
+        })
+        .unwrap_or_else(|| default_cloud_region_for_provider(provider).to_string())
 }
 
 /// Price route for a runner or SKU label. CI vendor SKUs come from the signed catalog (A, free).
@@ -1290,7 +1351,7 @@ pub const INFRACOST_CLOUD_CATALOG: &[InfracostCloudSpec] = &[
 pub fn lookup_infracost_cloud_spec(lower: &str) -> Option<&'static InfracostCloudSpec> {
     INFRACOST_CLOUD_CATALOG
         .iter()
-        .filter(|spec| lower.contains(spec.instance_type))
+        .filter(|spec| contains_ascii_case_insensitive(lower, spec.instance_type))
         .max_by_key(|spec| spec.instance_type.len())
 }
 
@@ -1552,10 +1613,50 @@ pub fn resolve_runner_sku(raw_label: &str) -> RunnerSkuSpec {
 }
 
 fn resolve_runner_sku_unscaled(raw_label: &str) -> RunnerSkuSpec {
+    resolve_runner_sku_unscaled_with(raw_label, |instance, region| {
+        crate::providers::load_cached_cloud_price(instance, region)
+    })
+}
+
+fn resolve_runner_sku_unscaled_with(
+    raw_label: &str,
+    mut load_cached_price: impl FnMut(&str, &str) -> Option<(f64, f64, u32, f64)>,
+) -> RunnerSkuSpec {
     let lower = raw_label.trim().to_lowercase();
+    let use_spot = lower.contains("spot") || lower.contains("preemptible");
     for spec in EMBEDDED_SKU_CATALOG {
         if lower == spec.sku_label.to_lowercase() {
             let mut s = spec.clone();
+            if s.provider.starts_with("self-hosted-") {
+                if let Some(cloud) = lookup_infracost_cloud_spec(&lower) {
+                    let region = cloud_region_for_provider(cloud.provider);
+                    let region_multiplier = regional_seed_multiplier(&region);
+                    let (on_demand_per_min, spot_per_min) =
+                        if let Some((od_hr, spot_hr, _, _)) =
+                            load_cached_price(cloud.instance_type, &region)
+                        {
+                            (
+                                ((od_hr / 60.0) * 100000.0).round() / 100000.0,
+                                ((spot_hr / 60.0) * 100000.0).round() / 100000.0,
+                            )
+                        } else {
+                            (
+                                ((cloud.on_demand_per_min_usd * region_multiplier) * 100000.0)
+                                    .round()
+                                    / 100000.0,
+                                ((cloud.spot_per_min_usd * region_multiplier) * 100000.0)
+                                    .round()
+                                    / 100000.0,
+                            )
+                        };
+                    s.rate_per_min_usd = if use_spot {
+                        spot_per_min
+                    } else {
+                        on_demand_per_min
+                    };
+                    s.self_hosted_spot_rate_usd = spot_per_min;
+                }
+            }
             apply_live_override(&mut s, raw_label);
             return s;
         }
@@ -1566,15 +1667,13 @@ fn resolve_runner_sku_unscaled(raw_label: &str) -> RunnerSkuSpec {
         return s;
     }
 
-    let use_spot = lower.contains("spot") || lower.contains("preemptible");
-
     // 1. Exact Cloud Instance Catalog match (`45` Golden Static + `150` Dynamic Seeded Cloud VMs x `12` Regions — excluding managed `cloud-build` SaaS labels!)
     if !lower.contains("cloudbuild") && !lower.contains("cloud-build") {
         if let Some(cloud) = lookup_infracost_cloud_spec(&lower) {
-            let reg = std::env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
+            let reg = cloud_region_for_provider(cloud.provider);
             let reg_mult = regional_seed_multiplier(&reg);
             let (od_per_min, spot_per_min) =
-                if let Some((od_hr, sp_hr, _, _)) = crate::providers::load_cached_cloud_price(cloud.instance_type, &reg) {
+                if let Some((od_hr, sp_hr, _, _)) = load_cached_price(cloud.instance_type, &reg) {
                     (
                         ((od_hr / 60.0) * 100000.0).round() / 100000.0,
                         ((sp_hr / 60.0) * 100000.0).round() / 100000.0,
@@ -1605,10 +1704,10 @@ fn resolve_runner_sku_unscaled(raw_label: &str) -> RunnerSkuSpec {
             return s;
         }
         if let Some(seed) = lookup_seeded_cloud_spec(&lower) {
-            let reg = std::env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
+            let reg = cloud_region_for_provider(&seed.provider);
             let reg_mult = regional_seed_multiplier(&reg);
             let (od_per_min, spot_per_min) =
-                if let Some((od_hr, sp_hr, _, _)) = crate::providers::load_cached_cloud_price(&seed.instance_type, &reg) {
+                if let Some((od_hr, sp_hr, _, _)) = load_cached_price(&seed.instance_type, &reg) {
                     (
                         ((od_hr / 60.0) * 100000.0).round() / 100000.0,
                         ((sp_hr / 60.0) * 100000.0).round() / 100000.0,
@@ -2310,6 +2409,65 @@ fn extract_json_score(raw: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_catalog_listing_includes_filtered_vm_prices() {
+        let all = catalog_to_json();
+        assert!(all.contains("\"provider\":\"self-hosted-aws\""));
+        assert!(all.contains("\"sku_label\":\"c7g.xlarge\""));
+        assert!(all.contains("\"provider\":\"self-hosted-gcp\""));
+        assert!(all.contains("\"sku_label\":\"n2-standard-4\""));
+        assert!(all.contains("\"provider\":\"self-hosted-azure\""));
+        assert!(all.contains("\"sku_label\":\"standard_d4s_v5\""));
+
+        let gcp = catalog_to_json_filtered(Some("GCP"));
+        assert!(gcp.contains("\"provider\":\"self-hosted-gcp\""));
+        assert!(gcp.contains("\"sku_label\":\"n2-standard-4\""));
+        assert!(!gcp.contains("\"provider\":\"self-hosted-aws\""));
+    }
+
+    #[test]
+    fn cloud_regions_use_vendor_specific_environment_names() {
+        let env = |name: &str| match name {
+            "GOOGLE_CLOUD_REGION" => Ok(" asia-northeast1 ".to_string()),
+            "AWS_REGION" => Ok(" eu-west-1 ".to_string()),
+            "AZURE_LOCATION" => Ok(" westeurope ".to_string()),
+            _ => Err(std::env::VarError::NotPresent),
+        };
+        assert_eq!(
+            cloud_region_for_provider_with("self-hosted-gcp", env),
+            "asia-northeast1"
+        );
+
+        let env = |name: &str| match name {
+            "AZURE_REGION" => Ok("".to_string()),
+            "AZURE_LOCATION" => Ok("westeurope".to_string()),
+            _ => Err(std::env::VarError::NotPresent),
+        };
+        assert_eq!(
+            cloud_region_for_provider_with("self-hosted-azure", env),
+            "westeurope"
+        );
+        assert_eq!(
+            cloud_region_for_provider_with("self-hosted-gcp", |_| {
+                Err(std::env::VarError::NotPresent)
+            }),
+            "us-central1"
+        );
+    }
+
+    #[test]
+    fn cached_cloud_quotes_override_embedded_runner_rates() {
+        let cache_used = std::cell::Cell::new(false);
+        let sku = resolve_runner_sku_unscaled_with("gcp-n2-standard-4", |instance, region| {
+            assert_eq!(instance, "n2-standard-4");
+            assert!(!region.is_empty());
+            cache_used.set(true);
+            Some((3.0, 1.0, 4, 16.0))
+        });
+        assert!(cache_used.get());
+        assert!((sku.self_hosted_spot_rate_usd - 0.01667).abs() < 1e-6);
+    }
 
     #[test]
     fn test_infracost_cloud_catalog_exact_vcpus() {
