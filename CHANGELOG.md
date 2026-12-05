@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.9.7
 
 - Resolve public GitHub repository targets for optimizer previews and reject remote write requests.
-- Add deterministic optimization-engine acceptance fixtures and report the live/local comparison as inconclusive when source revisions or usage inputs differ.
+- Add deterministic optimization-engine acceptance fixtures, report, and per-unit recordings; identify live/local comparisons as inconclusive when source revisions or usage inputs differ.
+- Add remote optimizer preview and write-refusal regression coverage.
 
 ## 0.9.6
 
