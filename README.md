@@ -254,19 +254,20 @@ Reproduce any row below in seconds with `minici breakdown --repo <owner/repo>`:
 | `ggml-org/llama.cpp` | 62 wf / 148 jobs | ~30 ms | `$3,226.86/mo` | Multi-arch build caching & Spot/ARM64 right-sizing |
 
 <details>
-<summary><strong>Full CLI Subcommand Reference (15 Subcommands)</strong></summary>
+<summary><strong>Full CLI Subcommand Reference</strong></summary>
 
 | Subcommand | Purpose |
 | :--- | :--- |
-| `breakdown` | Compute CI/CD cost, quota burn, phase breakdown, and unit economics (`table`, `markdown`, `json`, `html`, `csv`) |
-| `diff` | Compare base vs. head Git refs or directories to quantify Pull Request matrix & dollar deltas |
-| `shrink` | Generate or apply comment-preserving YAML optimizations (`--apply`, `--rust-tools`, `--rust-everywhere`, `--security`, `--suggest-pr`) |
+| `breakdown` | Compute CI/CD cost, quota burn, phase breakdown, and unit economics (`table`, `markdown`, `json`, `html`, `csv`, Slack mrkdwn); zero-run reports include static projections |
+| `diff` | Compare base vs. head Git refs or directories to quantify Pull Request matrix & dollar deltas, including Slack mrkdwn |
+| `anomalies` | Report spend velocity, quota, timeout and savings signals (`table`, `json`, Slack mrkdwn); empty repositories emit `no_workflows_detected` |
+| `shrink` | Generate or apply comment-preserving YAML optimizations (`--apply`, `--rust-tools`, `--rust-everywhere`, `--security`, `--suggest-pr`, Slack mrkdwn) |
 | `accelerate` | Two-tier Rust CI acceleration: drop-in Rust toolchains (`uv`, `ruff`, `@biomejs/biome`, `prek`, `cargo nextest`) + scoped `rust-everywhere` bespoke CI-script converter (`.minici/rust-everywhere/<tool>/`) |
-| `migrate` | Run 6-gate runner right-sizing (`github-arm64`, `ubuntu-slim`, `codebuild-github-runner`, `aws-spot`) and 7×7 cross-vendor translation |
+| `migrate` | Run 6-gate runner right-sizing (`github-arm64`, `ubuntu-slim`, `codebuild-github-runner`, `aws-spot`) and 7×7 cross-vendor translation; supports Slack mrkdwn |
 | `ask` | Answer natural-language CI FinOps questions backed by deterministic Rust math |
 | `comment` | Render or post sticky GitHub PR comments, inline suggestions, and Slack Block Kit notifications |
 | `permissions` | Audit read-only token scopes and progressive telemetry coverage |
-| `sync` | Sync cached live run history or billing CSVs into `.minici/telemetry.lock.json` |
+| `sync` | Sync live run history or billing CSVs; remote `--repo` lockfiles use `~/.minici/cache/repos/<owner>_<repo>/` |
 | `telemetry` | Pull historical run CSVs from GitHub Actions, GitLab CI, CircleCI, or Bitbucket Pipelines |
 | `catalog` | Inspect, filter, or override 227+ runner and cloud VM rates (`~/.minici/pricing_overrides.json`) |
 | `cloud-price` | Query On-Demand and Spot VM pricing across AWS EC2, GCP, and Azure across 26 regions |

@@ -215,6 +215,65 @@ impl OptimizationReceipt {
         out
     }
 
+    pub fn render_slack_mrkdwn(&self) -> String {
+        let diff = &self.verified_diff;
+        let mut lines = vec![
+            format!("*MiniCI {} Preview*", self.operation.to_ascii_uppercase()),
+            format!(
+                "*Status:* {} • {} file(s), {} edit(s)",
+                if self.applied_to_disk {
+                    "applied"
+                } else {
+                    "dry run"
+                },
+                self.files_modified,
+                self.edits.len()
+            ),
+            format!(
+                "*Monthly compute:* ${:.2}/mo → ${:.2}/mo ({:+.2}/mo)",
+                diff.base_monthly_compute_usd,
+                diff.head_monthly_compute_usd,
+                diff.delta_monthly_compute_usd
+            ),
+            format!(
+                "*Billed minutes/run:* {:.1} → {:.1} ({:+.1})",
+                diff.base_billed_mins_per_run,
+                diff.head_billed_mins_per_run,
+                diff.delta_billed_mins_per_run
+            ),
+        ];
+        if self.in_place_shrink_monthly_savings_usd > 0.0 {
+            lines.push(format!(
+                "*Shrink savings:* ${:.2}/mo",
+                self.in_place_shrink_monthly_savings_usd
+            ));
+        }
+        if self.arm64_migration_monthly_savings_usd > 0.0 {
+            lines.push(format!(
+                "*ARM64 savings:* ${:.2}/mo",
+                self.arm64_migration_monthly_savings_usd
+            ));
+        }
+        for edit in self.edits.iter().take(3) {
+            lines.push(format!(
+                "• {}:{} — {}",
+                crate::renderer::slack_mrkdwn_text(&edit.workflow_file),
+                edit.line_number,
+                crate::renderer::slack_mrkdwn_text(&edit.description)
+            ));
+        }
+        lines.push(format!(
+            "*Next:* {}",
+            if self.applied_to_disk {
+                "Review the updated workflow files."
+            } else {
+                "Review the preview, then apply locally if approved."
+            }
+        ));
+        lines.truncate(11);
+        lines.join("\n")
+    }
+
     pub fn render_pr_suggestions_markdown(&self) -> String {
         let mut md = format!(
             "<!-- minici-cost-comment -->\n\

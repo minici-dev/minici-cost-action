@@ -2045,16 +2045,8 @@ static JEV_RUNNER_CACHE: std::sync::OnceLock<std::sync::Mutex<Vec<(String, Optio
     std::sync::OnceLock::new();
 
 fn tier3_jev_systemone_runner_choice(raw_label: &str) -> Option<&'static str> {
-    let mode = std::env::var("MINICI_INTERNAL_REASONER").unwrap_or_default();
-    let explicit_url = std::env::var("MINICI_SYSTEMONE_URL")
-        .ok()
-        .or_else(|| std::env::var("MINICI_JEV_URL").ok())
-        .or_else(|| std::env::var("JEV_SYSTEMONE_URL").ok())
-        .filter(|u| !u.trim().is_empty());
-    if mode != "llm_plus_jev" && explicit_url.is_none() {
-        return None;
-    }
-    let endpoint = explicit_url.unwrap_or_else(|| "http://127.0.0.1:8000/v1/systemone".to_string());
+    let client = crate::jev::SystemOneClient::from_env()?;
+    let endpoint = client.endpoint().to_string();
     let choices = [
         "ubuntu-latest",
         "ubuntu-24.04-arm",
@@ -2087,7 +2079,7 @@ fn tier3_jev_systemone_runner_choice(raw_label: &str) -> Option<&'static str> {
             let sub = &raw_dict[idx + key_needle.len()..];
             let end = sub.find('}').map(|e| e + 1).unwrap_or(sub.len());
             let entry = &sub[..end];
-            if extract_json_score(entry).unwrap_or(1.0) < 0.80 {
+            if extract_json_score(entry).unwrap_or(0.0) < 0.85 {
                 return None;
             }
             for &c in &choices {
@@ -2099,54 +2091,12 @@ fn tier3_jev_systemone_runner_choice(raw_label: &str) -> Option<&'static str> {
             }
             return None;
         }
-        let choices_json = choices
-            .iter()
-            .map(|c| format!("\"{}\"", c))
-            .collect::<Vec<_>>()
-            .join(",");
-        let timeout_secs = std::env::var("MINICI_SYSTEMONE_TIMEOUT_SECS")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|&v| (1..=120).contains(&v))
-            .unwrap_or(8)
-            .to_string();
-        let payload = format!(
-            "{{\"prompt\":\"Classify ambiguous CI runner pool label '{}' to canonical SKU.\",\"choice\":[{}],\"noul\":true,\"score\":true}}",
-            safe_lbl, choices_json
+        let prompt = format!(
+            "Classify ambiguous CI runner pool label '{}' to canonical SKU.",
+            raw_label.trim()
         );
-        let out = std::process::Command::new("curl")
-            .args([
-                "-fsSL",
-                "--connect-timeout",
-                "2",
-                "-m",
-                &timeout_secs,
-                "-X",
-                "POST",
-                "-H",
-                "Content-Type: application/json",
-                "-d",
-                &payload,
-                &endpoint,
-            ])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let body = String::from_utf8_lossy(&out.stdout);
-        if extract_json_score(&body).unwrap_or(1.0) < 0.80 {
-            return None;
-        }
-        for &c in &choices {
-            let pat1 = format!("\"choice\":\"{}\"", c);
-            let pat2 = format!("\"choice\": \"{}\"", c);
-            let pat3 = format!("\"result\":\"{}\"", c);
-            if body.contains(&pat1) || body.contains(&pat2) || body.contains(&pat3) {
-                return Some(c);
-            }
-        }
-        None
+        let (picked, _) = client.query_choice(&prompt, &choices, true)?;
+        choices.into_iter().find(|&choice| choice == picked)
     })();
 
     if let Ok(mut guard) = cache_lock.lock() {

@@ -2020,6 +2020,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn public_free_github_keeps_third_party_runner_spend_billable() {
+        let job = |runner_label: &str, run_cost: f64| ExpandedJobCost {
+            workflow_file: ".github/workflows/ci.yml".to_string(),
+            job_id: runner_label.to_string(),
+            line_start: 1,
+            line_end: 5,
+            matrix_combination_count: 1,
+            runner_label: runner_label.to_string(),
+            provider: "github-actions".to_string(),
+            os: "linux".to_string(),
+            vcpus: 2,
+            est_raw_duration_mins_per_job: 1.0,
+            billed_mins_per_job: 1.0,
+            total_billed_mins_all_matrix: 1.0,
+            rate_per_min_usd: run_cost,
+            run_compute_cost_usd: run_cost,
+            blacksmith_run_cost_usd: 0.0,
+            self_hosted_spot_run_cost_usd: 0.0,
+            has_concurrency_cancel: true,
+            has_timeout_minutes: true,
+            has_sparse_or_shallow_clone: true,
+            uses_cache: true,
+            uploads_artifacts: false,
+            artifact_retention_days: None,
+            monthly_runs_for_job: Some(10.0),
+        };
+        let jobs = [
+            job("namespace-2vcpu-ubuntu-latest", 0.02),
+            job("ubuntu-latest", 0.01),
+        ];
+        let receipt = GitHubProvider.compute_invoice_ledger(
+            &jobs,
+            10.0,
+            "free",
+            RepoVisibility::Public,
+        );
+
+        assert_eq!(receipt.effective_tier, "public-free (unlimited standard runners)");
+        assert!((receipt.third_party_or_self_hosted_monthly_usd - 0.20).abs() < 0.001);
+        assert!((receipt.net_billed_monthly_compute_cost_usd - 0.20).abs() < 0.001);
+        assert!((receipt.discount_allowance_monthly_usd - 0.10).abs() < 0.001);
+    }
+
+    #[test]
     fn infracost_credentials_parser_reads_quoted_api_key() {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

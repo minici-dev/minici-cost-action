@@ -160,57 +160,105 @@ fn fnv1a_128_hex(text: &str) -> String {
 static INTENT_CACHE: OnceLock<Mutex<Vec<(String, String, f64)>>> = OnceLock::new();
 static STEP_CACHE: OnceLock<Mutex<Vec<(String, StepSevenDecisions)>>> = OnceLock::new();
 
+pub struct SystemOneClient {
+    endpoint: String,
+}
+
+impl SystemOneClient {
+    pub fn from_env() -> Option<Self> {
+        let explicit_endpoint = env::var("MINICI_JEV_URL")
+            .ok()
+            .filter(|url| !url.trim().is_empty())
+            .or_else(|| env::var("MINICI_SYSTEMONE_URL").ok())
+            .filter(|url| !url.trim().is_empty())
+            .or_else(|| env::var("JEV_SYSTEMONE_URL").ok())
+            .filter(|url| !url.trim().is_empty());
+        let endpoint = explicit_endpoint.or_else(|| {
+            (env::var("MINICI_INTERNAL_REASONER").ok().as_deref() == Some("llm_plus_jev"))
+                .then(|| "http://127.0.0.1:11435/v1/systemone".to_string())
+        })?;
+        Some(Self { endpoint })
+    }
+
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    pub fn query_choice(
+        &self,
+        prompt: &str,
+        choices: &[&str],
+        allow_noul: bool,
+    ) -> Option<(String, f64)> {
+        if self.endpoint.starts_with("file://") {
+            return None;
+        }
+        let choice_json: Vec<String> = choices
+            .iter()
+            .map(|choice| format!("\"{}\"", json_escape(choice)))
+            .collect();
+        let payload = format!(
+            "{{\"prompt\":\"{}\",\"choice\":[{}],\"noul\":{},\"score\":true}}",
+            json_escape(prompt),
+            choice_json.join(","),
+            allow_noul
+        );
+        let mut command = Command::new("curl");
+        command.args([
+            "-fsSL",
+            "--connect-timeout",
+            "0.25",
+            "--max-time",
+            "0.5",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+        ]);
+        if let Ok(key) = env::var("TYPESAFE_API_KEY") {
+            if !key.trim().is_empty() {
+                command
+                    .arg("-H")
+                    .arg(format!("Authorization: Bearer {}", key.trim()));
+            }
+        }
+        let output = command
+            .arg("-d")
+            .arg(payload)
+            .arg(&self.endpoint)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        parse_systemone_choice_response(
+            &String::from_utf8_lossy(&output.stdout),
+            choices,
+            allow_noul,
+        )
+    }
+}
+
+fn parse_systemone_choice_response(
+    response: &str,
+    choices: &[&str],
+    allow_noul: bool,
+) -> Option<(String, f64)> {
+    let picked = extract_str(response, "choice").or_else(|| extract_str(response, "result"))?;
+    let score = extract_f64(response, "score").or_else(|| extract_f64(response, "confidence"))?;
+    let threshold = if allow_noul { 0.85 } else { 0.80 };
+    if !choices.contains(&picked.as_str()) || !(threshold..=1.0).contains(&score) {
+        return None;
+    }
+    Some((picked, score))
+}
+
 pub fn query_systemone_single_choice(
     prompt: &str,
     choices: &[&str],
     allow_noul: bool,
 ) -> Option<(String, f64)> {
-    let url = env::var("MINICI_SYSTEMONE_URL")
-        .ok()
-        .or_else(|| env::var("MINICI_JEV_URL").ok())
-        .or_else(|| env::var("JEV_SYSTEMONE_URL").ok())?;
-    if url.trim().is_empty() {
-        return None;
-    }
-    let choice_json: Vec<String> = choices.iter().map(|c| format!("\"{}\"", json_escape(c))).collect();
-    let payload = format!(
-        "{{\"prompt\":\"{}\",\"choice\":[{}],\"noul\":{},\"score\":true}}",
-        json_escape(prompt),
-        choice_json.join(","),
-        allow_noul
-    );
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-fsSL",
-        "--connect-timeout",
-        "2",
-        "-m",
-        "12",
-        "-X",
-        "POST",
-        "-H",
-        "Content-Type: application/json",
-    ]);
-    if let Ok(key) = env::var("TYPESAFE_API_KEY") {
-        if !key.trim().is_empty() {
-            cmd.arg("-H").arg(format!("Authorization: Bearer {}", key.trim()));
-        }
-    }
-    let out = cmd.arg("-d").arg(&payload).arg(url.trim()).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let resp = String::from_utf8_lossy(&out.stdout);
-    if resp.contains("\"choice\":null") || resp.contains("\"choice\": null") {
-        return None;
-    }
-    let picked = extract_str(&resp, "choice")?;
-    let score = extract_f64(&resp, "score").unwrap_or(0.88);
-    if choices.contains(&picked.as_str()) {
-        Some((picked, score))
-    } else {
-        None
-    }
+    SystemOneClient::from_env()?.query_choice(prompt, choices, allow_noul)
 }
 
 fn extract_str(raw: &str, key: &str) -> Option<String> {
@@ -804,6 +852,45 @@ pub fn answer_natural_language_finops_query(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn systemone_choice_requires_calibrated_confidence() {
+        let choices = ["run_cost", "runner_migration_roi"];
+        assert_eq!(
+            parse_systemone_choice_response(
+                r#"{"choice":"run_cost","confidence":0.80}"#,
+                &choices,
+                false
+            ),
+            Some(("run_cost".to_string(), 0.80))
+        );
+        assert!(parse_systemone_choice_response(
+            r#"{"choice":"run_cost","score":0.79}"#,
+            &choices,
+            false
+        )
+        .is_none());
+        assert!(parse_systemone_choice_response(
+            r#"{"choice":"run_cost","confidence":0.84}"#,
+            &choices,
+            true
+        )
+        .is_none());
+        assert_eq!(
+            parse_systemone_choice_response(
+                r#"{"choice":"run_cost","confidence":0.85}"#,
+                &choices,
+                true
+            ),
+            Some(("run_cost".to_string(), 0.85))
+        );
+        assert!(parse_systemone_choice_response(
+            r#"{"choice":"unexpected","score":0.99}"#,
+            &choices,
+            true
+        )
+        .is_none());
+    }
 
     #[test]
     fn test_7decision_step_classifier_and_warm_cache_and_ask_router() {

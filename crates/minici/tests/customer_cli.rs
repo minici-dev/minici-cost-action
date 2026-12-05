@@ -1064,6 +1064,26 @@ fn mcp_all_eight_tools_accept_offline_fixture_inputs() {
         "tools/list did not return exactly eight MiniCI tools: {}",
         responses[0]
     );
+    if let Ok(mut validator) = Command::new("python3")
+        .args(["-c", "import json,sys; json.loads(sys.stdin.read())"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        validator
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(responses[0].as_bytes())
+            .unwrap();
+        let output = validator.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "tools/list returned invalid JSON: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
     for name in [
         "minici_breakdown",
         "minici_diff",

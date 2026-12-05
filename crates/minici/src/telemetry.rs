@@ -1706,7 +1706,7 @@ pub fn sync_github_live_telemetry_window(
     };
 
     if let Some(dir) = save_dir {
-        let _ = snap.save_lockfile(dir);
+        snap.save_lockfile(dir)?;
     }
     Ok(snap)
 }
@@ -2052,16 +2052,8 @@ fn looks_like_date_or_identifier_col(raw_header: &str, sample_val: &str) -> bool
 /// for completely non-standard customer spreadsheet headers when `MINICI_INTERNAL_REASONER=llm_plus_jev`
 /// or `MINICI_SYSTEMONE_URL` / `JEV_SYSTEMONE_URL` is explicitly configured.
 fn tier3_jev_systemone_column_choice(raw_header: &str, sample_val: &str) -> Option<&'static str> {
-    let mode = env::var("MINICI_INTERNAL_REASONER").unwrap_or_default();
-    let explicit_url = env::var("MINICI_SYSTEMONE_URL")
-        .ok()
-        .or_else(|| env::var("MINICI_JEV_URL").ok())
-        .or_else(|| env::var("JEV_SYSTEMONE_URL").ok())
-        .filter(|u| !u.trim().is_empty());
-    if mode != "llm_plus_jev" && explicit_url.is_none() {
-        return None;
-    }
-    let endpoint = explicit_url.unwrap_or_else(|| "http://127.0.0.1:8000/v1/systemone".to_string());
+    let client = crate::jev::SystemOneClient::from_env()?;
+    let endpoint = client.endpoint().to_string();
     let choices = [
         "repository",
         "workflow",
@@ -2094,59 +2086,19 @@ fn tier3_jev_systemone_column_choice(raw_header: &str, sample_val: &str) -> Opti
             let sub = &raw_dict[idx + key_needle.len()..];
             let end = sub.find('}').map(|e| e + 1).unwrap_or(sub.len());
             let entry = &sub[..end];
-            let score = parse_num_field(entry, "score").unwrap_or(1.0);
-            if score < 0.80 {
+            let score = parse_num_field(entry, "score").unwrap_or(0.0);
+            if score < 0.85 {
                 return None;
             }
             let picked = parse_str_field(entry, "choice")?;
             return choices.into_iter().find(|&c| c == picked);
         }
-        let choices_json = choices
-            .iter()
-            .map(|c| format!("\"{}\"", c))
-            .collect::<Vec<_>>()
-            .join(",");
-        let timeout_secs = env::var("MINICI_SYSTEMONE_TIMEOUT_SECS")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|&v| (1..=120).contains(&v))
-            .unwrap_or(8)
-            .to_string();
         let prompt = format!(
             "Map CI FinOps CSV column header '{}' (sample '{}') to canonical FOCUS column (use 'ignore' for dates, IDs, or cost-center tags).",
             json_escape(raw_header),
             json_escape(sample_val)
         );
-        let payload = format!(
-            "{{\"prompt\":\"{}\",\"choice\":[{}],\"noul\":true,\"score\":true}}",
-            prompt, choices_json
-        );
-        let out = Command::new("curl")
-            .args([
-                "-fsSL",
-                "--connect-timeout",
-                "2",
-                "-m",
-                &timeout_secs,
-                "-X",
-                "POST",
-                "-H",
-                "Content-Type: application/json",
-                "-d",
-                &payload,
-                &endpoint,
-            ])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let body = String::from_utf8_lossy(&out.stdout);
-        let score = parse_num_field(&body, "score").unwrap_or(1.0);
-        if score < 0.80 {
-            return None;
-        }
-        let picked = parse_str_field(&body, "choice").or_else(|| parse_str_field(&body, "result"))?;
+        let (picked, _) = client.query_choice(&prompt, &choices, true)?;
         choices.into_iter().find(|&c| c == picked)
     })();
 

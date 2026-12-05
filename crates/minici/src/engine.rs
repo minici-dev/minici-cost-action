@@ -725,6 +725,8 @@ pub struct BreakdownReport {
     pub effective_tier: String,
     pub gross_compute_cost_per_run_usd: f64,
     pub gross_monthly_compute_cost_usd: f64,
+    pub static_projected_monthly_compute_cost_usd: Option<f64>,
+    pub static_projected_reducible_savings_usd: Option<f64>,
     pub discount_allowance_monthly_usd: f64,
     pub net_billed_monthly_compute_cost_usd: f64,
     pub third_party_runner_monthly_cost_usd: f64,
@@ -896,13 +898,14 @@ impl BreakdownReport {
     }
 
     pub fn to_compact_json(&self) -> String {
+        let static_projection = self.static_projection_json();
         let provs: Vec<String> = self
             .detected_providers
             .iter()
             .map(|p| format!("\"{}\"", json_escape(p)))
             .collect();
         let rendered = format!(
-            "{{\n  \"schema\": \"minici.compact.v1\",\n  \"target_path\": \"{}\",\n  \"provenance_mode\": \"{}\",\n  \"execution_time_ms\": {:.3},\n  \"detected_providers\": [{}],\n  \"total_workflows\": {},\n  \"total_defined_jobs\": {},\n  \"total_expanded_matrix_jobs\": {},\n  \"billed_mins_per_run\": {:.2},\n  \"critical_path_wait_mins_per_run\": {:.2},\n  \"monthly_runs\": {:.1},\n  \"gross_monthly_compute_cost_usd\": {:.2},\n  \"net_billed_monthly_compute_cost_usd\": {:.2},\n  \"free_tier_quota_burn_pct\": {:.1},\n  \"monthly_dev_wait_cost_usd\": {:.2},\n  \"cost_per_merged_pr_usd\": {:.2},\n  \"spend_anomaly_alert_active\": {},\n  \"agent_digest\": {}\n}}",
+            "{{\n  \"schema\": \"minici.compact.v1\",\n  \"target_path\": \"{}\",\n  \"provenance_mode\": \"{}\",\n  \"execution_time_ms\": {:.3},\n  \"detected_providers\": [{}],\n  \"total_workflows\": {},\n  \"total_defined_jobs\": {},\n  \"total_expanded_matrix_jobs\": {},\n  \"billed_mins_per_run\": {:.2},\n  \"critical_path_wait_mins_per_run\": {:.2},\n  \"monthly_runs\": {:.1},\n  \"gross_monthly_compute_cost_usd\": {:.2},\n  \"net_billed_monthly_compute_cost_usd\": {:.2},\n  \"static_projected_monthly\": {},\n  \"free_tier_quota_burn_pct\": {:.1},\n  \"monthly_dev_wait_cost_usd\": {:.2},\n  \"cost_per_merged_pr_usd\": {:.2},\n  \"spend_anomaly_alert_active\": {},\n  \"agent_digest\": {}\n}}",
             json_escape(&normalize_ci_path(&self.target_path)),
             json_escape(&self.provenance_mode),
             self.execution_time_ms,
@@ -915,6 +918,7 @@ impl BreakdownReport {
             self.monthly_runs,
             self.gross_monthly_compute_cost_usd,
             self.net_billed_monthly_compute_cost_usd,
+            static_projection,
             self.free_tier_quota_burn_pct,
             self.monthly_dev_wait_cost_usd,
             self.cost_components.cost_per_merged_pr_usd,
@@ -922,7 +926,7 @@ impl BreakdownReport {
             self.compact_agent_digest_json()
         );
         if rendered.len() < 2048 {
-            return rendered;
+            return self.with_no_workflows_diagnostic(rendered);
         }
 
         let target_path = truncate_compact_text(&normalize_ci_path(&self.target_path), 64);
@@ -934,7 +938,7 @@ impl BreakdownReport {
             .map(|provider| format!("\"{}\"", json_escape(&truncate_compact_text(provider, 16))))
             .collect();
         format!(
-            "{{\"schema\":\"minici.compact.v1\",\"target_path\":\"{}\",\"provenance_mode\":\"{}\",\"execution_time_ms\":{:.3e},\"detected_providers\":[{}],\"total_workflows\":{},\"total_defined_jobs\":{},\"total_expanded_matrix_jobs\":{},\"billed_mins_per_run\":{:.3e},\"critical_path_wait_mins_per_run\":{:.3e},\"monthly_runs\":{:.3e},\"gross_monthly_compute_cost_usd\":{:.3e},\"net_billed_monthly_compute_cost_usd\":{:.3e},\"free_tier_quota_burn_pct\":{:.3e},\"monthly_dev_wait_cost_usd\":{:.3e},\"cost_per_merged_pr_usd\":{:.3e},\"spend_anomaly_alert_active\":{},\"agent_digest\":{{\"truncated\":true}}}}",
+            "{{\"schema\":\"minici.compact.v1\",\"target_path\":\"{}\",\"provenance_mode\":\"{}\",\"execution_time_ms\":{:.3e},\"detected_providers\":[{}],\"total_workflows\":{},\"total_defined_jobs\":{},\"total_expanded_matrix_jobs\":{},\"billed_mins_per_run\":{:.3e},\"critical_path_wait_mins_per_run\":{:.3e},\"monthly_runs\":{:.3e},\"gross_monthly_compute_cost_usd\":{:.3e},\"net_billed_monthly_compute_cost_usd\":{:.3e},\"static_projected_monthly\":{},\"free_tier_quota_burn_pct\":{:.3e},\"monthly_dev_wait_cost_usd\":{:.3e},\"cost_per_merged_pr_usd\":{:.3e},\"spend_anomaly_alert_active\":{},\"agent_digest\":{{\"truncated\":true}}}}",
             json_escape(&target_path),
             json_escape(&provenance),
             self.execution_time_ms,
@@ -947,6 +951,7 @@ impl BreakdownReport {
             self.monthly_runs,
             self.gross_monthly_compute_cost_usd,
             self.net_billed_monthly_compute_cost_usd,
+            static_projection,
             self.free_tier_quota_burn_pct,
             self.monthly_dev_wait_cost_usd,
             self.cost_components.cost_per_merged_pr_usd,
@@ -954,7 +959,36 @@ impl BreakdownReport {
         )
     }
 
+    fn static_projection_json(&self) -> String {
+        match (
+            self.static_projected_monthly_compute_cost_usd,
+            self.static_projected_reducible_savings_usd,
+        ) {
+            (Some(compute), Some(savings)) => format!(
+                "{{\"monthly_compute_cost_usd\":{:.2},\"reducible_savings_usd\":{:.2},\"prs_per_week\":{:.1},\"runs_per_month\":{:.1}}}",
+                compute,
+                savings,
+                self.usage.prs_per_week,
+                self.usage.prs_per_week * self.usage.pushes_per_pr * 4.33
+            ),
+            _ => "null".to_string(),
+        }
+    }
+
+    fn with_no_workflows_diagnostic(&self, output: String) -> String {
+        if self.total_workflows == 0 {
+            output.replacen(
+                "{",
+                "{\"diagnostics\":[\"no_workflows_detected\"],",
+                1,
+            )
+        } else {
+            output
+        }
+    }
+
     pub fn to_json(&self) -> String {
+        let static_projection = self.static_projection_json();
         let provs: Vec<String> = self
             .detected_providers
             .iter()
@@ -967,8 +1001,8 @@ impl BreakdownReport {
             .zip(app_costs.iter())
             .map(|(j, &mc)| j.to_json_with_monthly(Some(mc)))
             .collect();
-        format!(
-            "{{\n  \"target_path\": \"{}\",\n  \"provenance_mode\": \"{}\",\n  \"execution_time_us\": {},\n  \"execution_time_ms\": {:.3},\n  \"detected_providers\": [{}],\n  \"usage\": {},\n  \"total_workflows\": {},\n  \"total_defined_jobs\": {},\n  \"total_expanded_matrix_jobs\": {},\n  \"raw_duration_mins_per_run\": {:.2},\n  \"critical_path_wait_mins_per_run\": {:.2},\n  \"billed_mins_per_run\": {:.2},\n  \"shard_setup_duplication_mins_per_run\": {:.2},\n  \"clones_per_ci_run\": {},\n  \"monthly_runs\": {:.1},\n  \"monthly_billed_mins\": {:.2},\n  \"free_tier_included_mins\": {:.1},\n  \"free_tier_quota_burn_pct\": {:.1},\n  \"effective_tier\": \"{}\",\n  \"gross_compute_cost_per_run_usd\": {:.4},\n  \"gross_monthly_compute_cost_usd\": {:.2},\n  \"discount_allowance_monthly_usd\": {:.2},\n  \"net_billed_monthly_compute_cost_usd\": {:.2},\n  \"third_party_runner_monthly_cost_usd\": {:.2},\n  \"dev_wait_cost_per_run_usd\": {:.2},\n  \"monthly_dev_wait_cost_usd\": {:.2},\n  \"monthly_artifact_storage_vendor_usd\": {:.2},\n  \"monthly_artifact_storage_s3_usd\": {:.2},\n  \"monthly_high_speed_microvm_cost_usd\": {:.2},\n  \"monthly_self_hosted_spot_cost_usd\": {:.2},\n  \"exceeds_5000m_self_hosted_breakeven\": {},\n  \"agent_digest\": {},\n  \"cost_components\": {},\n  \"jobs\": [\n    {}\n  ]\n}}",
+        let rendered = format!(
+            "{{\n  \"target_path\": \"{}\",\n  \"provenance_mode\": \"{}\",\n  \"execution_time_us\": {},\n  \"execution_time_ms\": {:.3},\n  \"detected_providers\": [{}],\n  \"usage\": {},\n  \"total_workflows\": {},\n  \"total_defined_jobs\": {},\n  \"total_expanded_matrix_jobs\": {},\n  \"raw_duration_mins_per_run\": {:.2},\n  \"critical_path_wait_mins_per_run\": {:.2},\n  \"billed_mins_per_run\": {:.2},\n  \"shard_setup_duplication_mins_per_run\": {:.2},\n  \"clones_per_ci_run\": {},\n  \"monthly_runs\": {:.1},\n  \"monthly_billed_mins\": {:.2},\n  \"free_tier_included_mins\": {:.1},\n  \"free_tier_quota_burn_pct\": {:.1},\n  \"effective_tier\": \"{}\",\n  \"gross_compute_cost_per_run_usd\": {:.4},\n              \"gross_monthly_compute_cost_usd\": {:.2},\n  \"static_projected_monthly\": {},\n  \"discount_allowance_monthly_usd\": {:.2},\n  \"net_billed_monthly_compute_cost_usd\": {:.2},\n  \"third_party_runner_monthly_cost_usd\": {:.2},\n  \"dev_wait_cost_per_run_usd\": {:.2},\n  \"monthly_dev_wait_cost_usd\": {:.2},\n  \"monthly_artifact_storage_vendor_usd\": {:.2},\n  \"monthly_artifact_storage_s3_usd\": {:.2},\n  \"monthly_high_speed_microvm_cost_usd\": {:.2},\n  \"monthly_self_hosted_spot_cost_usd\": {:.2},\n  \"exceeds_5000m_self_hosted_breakeven\": {},\n  \"agent_digest\": {},\n  \"cost_components\": {},\n  \"jobs\": [\n    {}\n  ]\n}}",
             json_escape(&self.target_path),
             json_escape(&self.provenance_mode),
             self.execution_time_us,
@@ -990,6 +1024,7 @@ impl BreakdownReport {
             json_escape(&self.effective_tier),
             self.gross_compute_cost_per_run_usd,
             self.gross_monthly_compute_cost_usd,
+            static_projection,
             self.discount_allowance_monthly_usd,
             self.net_billed_monthly_compute_cost_usd,
             self.third_party_runner_monthly_cost_usd,
@@ -1003,7 +1038,8 @@ impl BreakdownReport {
             self.agent_digest_json(),
             self.cost_components.to_json(),
             job_strs.join(",\n    ")
-        )
+        );
+        self.with_no_workflows_diagnostic(rendered)
     }
 }
 
@@ -4809,10 +4845,22 @@ pub fn analyze_path_with_telemetry(
     usage_override: Option<UsageConfig>,
     telemetry_override: Option<CanonicalTelemetrySnapshot>,
 ) -> BreakdownReport {
+    analyze_path_with_telemetry_internal(target, usage_override, telemetry_override, true)
+}
+
+fn analyze_path_with_telemetry_internal(
+    target: &Path,
+    usage_override: Option<UsageConfig>,
+    telemetry_override: Option<CanonicalTelemetrySnapshot>,
+    load_local_telemetry: bool,
+) -> BreakdownReport {
     let t0 = Instant::now();
     let usage = load_usage_config(target, usage_override);
     let mut visibility = load_repo_visibility(target);
     let active_telemetry = telemetry_override.or_else(|| {
+        if !load_local_telemetry {
+            return None;
+        }
         let lock_root = if target.is_file() {
             target.parent().unwrap_or_else(|| Path::new("."))
         } else {
@@ -7951,7 +7999,7 @@ pub fn analyze_path_with_telemetry(
 
     let elapsed_us = t0.elapsed().as_micros().max(1);
 
-    BreakdownReport {
+    let mut report = BreakdownReport {
         target_path: target.display().to_string(),
         provenance_mode,
         execution_time_us: elapsed_us,
@@ -7971,6 +8019,8 @@ pub fn analyze_path_with_telemetry(
         effective_tier,
         gross_compute_cost_per_run_usd,
         gross_monthly_compute_cost_usd,
+        static_projected_monthly_compute_cost_usd: None,
+        static_projected_reducible_savings_usd: None,
         discount_allowance_monthly_usd,
         net_billed_monthly_compute_cost_usd,
         third_party_runner_monthly_cost_usd,
@@ -7986,7 +8036,29 @@ pub fn analyze_path_with_telemetry(
             >= SELF_HOSTED_BREAKEVEN_MINS_PER_MONTH,
         cost_components,
         jobs,
+    };
+
+    let has_zero_run_live_telemetry = active_telemetry
+        .as_ref()
+        .map(|telemetry| {
+            telemetry.provenance_mode == "live_telemetry"
+                && telemetry.observed_monthly_runs == Some(0.0)
+        })
+        .unwrap_or(false);
+    if report.total_workflows > 0 && has_zero_run_live_telemetry {
+        let static_report = analyze_path_with_telemetry_internal(
+            target,
+            Some(report.usage.clone()),
+            None,
+            false,
+        );
+        report.static_projected_monthly_compute_cost_usd =
+            Some(static_report.gross_monthly_compute_cost_usd);
+        report.static_projected_reducible_savings_usd =
+            Some(static_report.cost_components.monthly_total_reducible_phase_savings_usd);
     }
+
+    report
 }
 
 pub fn compute_diff(base: &BreakdownReport, head: &BreakdownReport) -> DiffReport {
@@ -8146,6 +8218,53 @@ pub fn compute_diff(base: &BreakdownReport, head: &BreakdownReport) -> DiffRepor
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_run_live_telemetry_keeps_actual_zero_and_adds_static_projection() {
+        let dir = std::env::temp_dir().join(format!(
+            "minici-zero-live-runs-{}",
+            std::process::id()
+        ));
+        let workflow_dir = dir.join(".github").join("workflows");
+        let minici_dir = dir.join(".minici");
+        fs::create_dir_all(&workflow_dir).unwrap();
+        fs::create_dir_all(&minici_dir).unwrap();
+        fs::write(
+            workflow_dir.join("ci.yml"),
+            "name: CI\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm ci\n      - run: npm test\n",
+        )
+        .unwrap();
+        fs::write(
+            minici_dir.join("telemetry.lock.json"),
+            r#"{"provenance_mode":"live_telemetry","repo_slug":"example/project","visibility":"private","observed_runs_in_window":0,"observed_monthly_runs":0,"workflow_monthly_runs":[]}"#,
+        )
+        .unwrap();
+
+        let report = analyze_path(&dir, None);
+        assert_eq!(report.total_workflows, 1);
+        assert_eq!(report.monthly_runs, 0.0);
+        assert_eq!(report.gross_monthly_compute_cost_usd, 0.0);
+        assert!(report
+            .static_projected_monthly_compute_cost_usd
+            .is_some_and(|cost| cost > 0.0));
+        assert!(report.static_projected_reducible_savings_usd.is_some());
+        let json = report.to_json();
+        assert!(json.contains("\"static_projected_monthly\""));
+        assert!(json.contains("\"monthly_compute_cost_usd\":"));
+        assert!(report
+            .to_compact_json()
+            .contains("\"monthly_compute_cost_usd\":"));
+        assert!(crate::renderer::render_breakdown_markdown(&report)
+            .contains("Static projection"));
+        assert!(crate::renderer::render_breakdown_html(&report)
+            .contains("Static projection"));
+        let slack = crate::renderer::render_slack_mrkdwn_breakdown(&report);
+        assert!(slack.contains("*Live runs:* 0"));
+        assert!(slack.contains("*Static projection:*"));
+        assert!(slack.lines().count() < 12);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn bitbucket_definitions_anchors_are_not_counted_as_steps() {
