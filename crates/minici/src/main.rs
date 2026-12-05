@@ -475,13 +475,7 @@ fn extract_json_str(raw: &str, key: &str) -> Option<String> {
 
 /// Resolves a local path, a remote Git URL (`https://github.com/owner/repo` or `owner/repo`),
 /// or a local Git branch/ref (`main`, `HEAD~1`, `origin/main`) into a persistent cached or local directory.
-fn resolve_target_to_dir_ext(raw_spec: &str, force_refresh: bool, quiet: bool) -> (PathBuf, Option<PathBuf>, String) {
-    let p = Path::new(raw_spec);
-    if p.exists() {
-        return (p.to_path_buf(), None, raw_spec.to_string());
-    }
-
-    // Check if `raw_spec` is a Git URL (`https://...`, `git@...`) or `owner/repo` shorthand
+fn is_remote_repo_spec(raw_spec: &str) -> bool {
     let is_url = raw_spec.starts_with("https://")
         || raw_spec.starts_with("http://")
         || raw_spec.starts_with("git@");
@@ -489,8 +483,17 @@ fn resolve_target_to_dir_ext(raw_spec: &str, force_refresh: bool, quiet: bool) -
         && raw_spec.split('/').count() == 2
         && !raw_spec.starts_with('.')
         && !raw_spec.contains(' ');
+    is_url || is_owner_repo
+}
 
-    if is_url || is_owner_repo {
+fn resolve_target_to_dir_ext(raw_spec: &str, force_refresh: bool, quiet: bool) -> (PathBuf, Option<PathBuf>, String) {
+    let p = Path::new(raw_spec);
+    if p.exists() {
+        return (p.to_path_buf(), None, raw_spec.to_string());
+    }
+
+    // Check if `raw_spec` is a Git URL (`https://...`, `git@...`) or `owner/repo` shorthand
+    if is_remote_repo_spec(raw_spec) {
         let slug = raw_spec
             .trim_start_matches("https://github.com/")
             .trim_start_matches("http://github.com/")
@@ -3686,6 +3689,28 @@ fn main() {
                     _ => {}
                 }
                 i += 1;
+            }
+            if !path.exists() {
+                let raw_target = path.to_string_lossy().into_owned();
+                if is_remote_repo_spec(&raw_target) {
+                    if apply || out_file.is_some() {
+                        eprintln!(
+                            "MiniCI: Remote repositories are preview-only for `{}`; clone the repository locally before applying or writing patches.",
+                            sub
+                        );
+                        std::process::exit(2);
+                    }
+                    let (resolved, _cleanup, _label) =
+                        resolve_target_to_dir_ext(&raw_target, false, false);
+                    if !resolved.is_dir() {
+                        eprintln!(
+                            "MiniCI: Could not resolve remote repository `{}` to workflow files.",
+                            raw_target
+                        );
+                        std::process::exit(2);
+                    }
+                    path = resolved;
+                }
             }
             let plan = optimizer::run_surgical_optimizer_with_opts(
                 &path,

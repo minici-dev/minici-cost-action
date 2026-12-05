@@ -1,0 +1,4 @@
+{"version": 2, "width": 124, "height": 36, "timestamp": 1796477772, "env": {"SHELL": "/bin/zsh", "TERM": "xterm-256color"}, "title": "MiniCI Opt M1: ARM64 Savings and Switching TCO"}
+[1.5, "o", "Input: fixtures/opt_engines/M1/.github/workflows/ci.yml\r\nCommand: minici migrate --path crates/minici/tests/fixtures/opt_engines/M1 --to github-arm64 --format json\r\n"]
+[1.700111, "o", "\r\n[M1] ARM64-compatible runner migration\r\n"]
+[1.722634, "o", "  ARM64 monthly savings $1.73; shadow compute delta $-1.73\r\n  Cross-provider 5-layer TCO receipt present: MORE EXPENSIVE; payback 0.0 months.\r\n  Runner-only ARM64 migration does not emit provider-switching TCO; separate cross-provider migration does.\r\n  PASS: 1 edit(s)\r\n"]

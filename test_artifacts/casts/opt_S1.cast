@@ -1,0 +1,5 @@
+{"version": 2, "width": 124, "height": 36, "timestamp": 1796477772, "env": {"SHELL": "/bin/zsh", "TERM": "xterm-256color"}, "title": "MiniCI Opt S1: Shrink Preview and Shadow Diff"}
+[1.5, "o", "Input: fixtures/opt_engines/S1/.github/workflows/ci.yml\r\nCommand: minici shrink --path crates/minici/tests/fixtures/opt_engines/S1 --format json\r\n"]
+[3.0, "o", "\r\n[S1] Shrink preview and shadow diff\r\n"]
+[3.694042, "o", "  Preview emitted 5 edits and a shadow DiffReport; source fixture stayed unchanged.\r\n  Duplicate npm test steps remain (2); no dedup rule is implemented.\r\n  The current shrink engine does not add docs-only path filters.\r\n"]
+[3.694073, "o", "  PASS: 5 edit(s)\r\n"]

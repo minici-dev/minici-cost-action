@@ -1,0 +1,12 @@
+name: legacy-js-rust
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install
+      - run: npx eslint .
+      - run: npx prettier --check .
+      - run: cargo test

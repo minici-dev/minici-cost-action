@@ -1,0 +1,5 @@
+{"version": 2, "width": 124, "height": 36, "timestamp": 1796477772, "env": {"SHELL": "/bin/zsh", "TERM": "xterm-256color"}, "title": "MiniCI Opt A4: Rust Everywhere"}
+[1.5, "o", "Input: fixtures/opt_engines/A4/.github/workflows/ci.yml and scripts/opt_fixture.py\r\n"]
+[3.0, "o", "Command: minici accelerate --path <isolated A4 fixture> --apply --rust-everywhere --format json\r\n"]
+[4.5, "o", "\r\n[A4] Rust-everywhere conversion and compilation\r\n"]
+[5.738188, "o", "  Rust crate emitted, workflow rewritten, YAML parsed, and generated crate cargo check passed.\r\n  PASS: 2 edit(s)\r\n"]

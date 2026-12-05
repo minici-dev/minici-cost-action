@@ -248,6 +248,103 @@ fn install_failing_mock_curl(repo: &CustomerRepo) -> PathBuf {
     bin
 }
 
+#[cfg(unix)]
+#[test]
+fn remote_optimizer_resolves_public_repo_snapshot_and_refuses_writes() {
+    let repo = CustomerRepo::new();
+    let snapshots = repo.path.join("home/snapshots");
+    let snapshot = snapshots.join("openclaw");
+    fs::create_dir_all(snapshot.join(".github/workflows")).unwrap();
+    let workflow = "name: remote fixture\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo portable\n";
+    fs::write(
+        snapshot.join(".github/workflows/ci.yml"),
+        workflow,
+    )
+    .unwrap();
+
+    let mock_curl_bin = install_failing_mock_curl(&repo);
+    let path = format!(
+        "{}:{}",
+        mock_curl_bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let env = [
+        ("PATH", path.as_str()),
+        ("MINICI_SNAPSHOT_DIR", snapshots.to_str().unwrap()),
+    ];
+    let preview = repo.run_with_env(
+        &[
+            arg("migrate"),
+            arg("--repo"),
+            arg("openclaw/openclaw"),
+            arg("--to"),
+            arg("github-arm64"),
+            arg("--format"),
+            arg("json"),
+        ],
+        &env,
+    );
+    assert!(
+        preview.status.success(),
+        "remote snapshot preview failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&preview.stdout),
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let receipt = String::from_utf8(preview.stdout).unwrap();
+    assert!(receipt.contains("\"operation\": \"migrate\""));
+    assert!(receipt.contains("\"edits_count\": 1"));
+    assert!(receipt.contains("\"rule_id\":\"MINICI-MIGRATE-001\""));
+    assert!(receipt.contains("passed all 6 safety & cost gates"));
+    assert!(receipt.contains("\"applied_to_disk\": false"));
+    assert!(receipt.contains("\"delta_monthly_compute_usd\": -0.87"));
+    assert_eq!(
+        fs::read_to_string(snapshot.join(".github/workflows/ci.yml")).unwrap(),
+        workflow,
+        "preview must not modify the source snapshot"
+    );
+
+    let apply = repo.run_with_env(
+        &[
+            arg("migrate"),
+            arg("--repo"),
+            arg("openclaw/openclaw"),
+            arg("--to"),
+            arg("github-arm64"),
+            arg("--apply"),
+            arg("--format"),
+            arg("json"),
+        ],
+        &env,
+    );
+    assert_eq!(apply.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&apply.stderr).contains("Remote repositories are preview-only"));
+    assert_eq!(
+        fs::read_to_string(snapshot.join(".github/workflows/ci.yml")).unwrap(),
+        workflow,
+        "remote apply must not modify a cached or snapshotted repository"
+    );
+
+    let output_path = repo.path.join("remote-patch.md");
+    let output_path_arg = output_path.to_str().unwrap();
+    let out_file = repo.run_with_env(
+        &[
+            arg("migrate"),
+            arg("--repo"),
+            arg("openclaw/openclaw"),
+            arg("--to"),
+            arg("github-arm64"),
+            arg("--out-file"),
+            arg(output_path_arg),
+        ],
+        &env,
+    );
+    assert_eq!(out_file.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out_file.stderr).contains("Remote repositories are preview-only")
+    );
+    assert!(!output_path.exists(), "remote preview must not write an output file");
+}
+
 fn assert_cli_cases(repo: &CustomerRepo, cases: Vec<(String, Vec<String>)>) {
     for (name, args) in cases {
         let output = repo.run(&args);

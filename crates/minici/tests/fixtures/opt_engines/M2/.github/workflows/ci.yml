@@ -1,0 +1,10 @@
+name: x86-locked
+on: [push]
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --platform=linux/amd64 -t app .
+      - run: ./scripts/x86-only-binary

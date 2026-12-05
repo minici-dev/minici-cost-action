@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Resolve public GitHub repository targets for optimizer previews and reject remote write requests.
+- Add deterministic optimization-engine acceptance fixtures and report the live/local comparison as inconclusive when source revisions or usage inputs differ.
+
 ## 0.9.6
 
 - Added source-matched validation fixtures and Asciinema recordings for `migrate`, `accelerate`, and `shrink`.

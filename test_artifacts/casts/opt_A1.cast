@@ -1,0 +1,4 @@
+{"version": 2, "width": 124, "height": 36, "timestamp": 1796477772, "env": {"SHELL": "/bin/zsh", "TERM": "xterm-256color"}, "title": "MiniCI Opt A1: Python uv and Ruff"}
+[1.5, "o", "Input: fixtures/opt_engines/A1/.github/workflows/ci.yml\r\nCommand: minici accelerate --path <isolated A1 fixture> --apply --format json\r\n"]
+[3.0, "o", "\r\n[A1] Python uv and Ruff transformation\r\n"]
+[3.21609, "o", "  uv/Ruff replacements applied; pytest preserved; output YAML parses.\r\n  Ruff is not version-pinned by the current transformer or a MiniCI version catalog.\r\n  PASS: 5 edit(s)\r\n"]

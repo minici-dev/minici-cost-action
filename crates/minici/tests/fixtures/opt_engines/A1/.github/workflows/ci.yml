@@ -1,0 +1,12 @@
+name: legacy-python
+on: [push]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -r requirements.txt
+      - run: flake8 .
+      - run: black --check .
+      - run: pytest

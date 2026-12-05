@@ -1,0 +1,4 @@
+{"version": 2, "width": 124, "height": 36, "timestamp": 1796478049, "env": {"SHELL": "/bin/zsh", "TERM": "xterm-256color"}, "title": "MiniCI Opt M3: OpenClaw Local vs Live"}
+[0.018698, "o", "Input: local OpenClaw clone and live GitHub repository openclaw/openclaw\r\nCommand: minici migrate --repo openclaw/openclaw --to github-arm64 --format json\r\n"]
+[0.055391, "o", "\r\n[M3] OpenClaw local clone versus live repository\r\n"]
+[1.555391, "o", "  Live workflow fetch: 134 YAML files.\r\n  The fetched live workflow snapshot replay matches its remote migration receipt.\r\n  local clone cd3ff91a4f02 differs from GitHub HEAD 73e195a4cf82; local clone uses live_telemetry telemetry (16.0 observed monthly runs), while the remote preview uses default workload assumptions; exact comparison is INCONCLUSIVE.\r\n  Base compute local=3.56, live=4847.38; verdicts identical=False.\r\n  INCONCLUSIVE: 166 edit(s)\r\n"]

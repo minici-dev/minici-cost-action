@@ -1,0 +1,4 @@
+{"version": 2, "width": 124, "height": 36, "timestamp": 1796477772, "env": {"SHELL": "/bin/zsh", "TERM": "xterm-256color"}, "title": "MiniCI Opt A2: Biome and cargo-nextest"}
+[1.5, "o", "Input: fixtures/opt_engines/A2/.github/workflows/ci.yml\r\nCommand: minici accelerate --path <isolated A2 fixture> --apply --format json\r\n"]
+[2.678405, "o", "\r\n[A2] Biome and cargo-nextest transformation\r\n"]
+[2.804591, "o", "  Separate Biome lint/format and cargo-nextest replacements applied; doctest and install steps preserved.\r\n  Biome uses an unpinned npm package; nextest installer action is not pinned to a release tag.\r\n  PASS: 5 edit(s)\r\n"]

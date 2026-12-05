@@ -94,6 +94,19 @@ cargo test --locked --manifest-path crates/minici/Cargo.toml --test customer_cli
 
 This checks that the fixture is detected as Bitbucket CI, has one workflow and eight defined jobs, and supports a non-mutating `shrink` preview.
 
+### Optimization-engine acceptance suite
+
+The source-driven acceptance suite covers `migrate` (M1-M3), `accelerate` (A1-A4), and `shrink` (S1-S2). It runs deterministic offline fixtures plus a live public-repository comparison; the latter is reported as inconclusive when the local clone does not match GitHub's current revision or usage inputs. It requires Python 3, Ruby, Rust/Cargo, and GitHub network access for M3. `actionlint` is used when installed; `act` is optional and is not part of this suite.
+
+Run one unit or the complete suite and regenerate its Markdown report:
+
+```bash
+python3 scripts/validate_opt_engines.py --unit M1
+python3 scripts/validate_opt_engines.py
+```
+
+The acceptance fixtures are under `crates/minici/tests/fixtures/opt_engines/`. The report and nine per-unit terminal recordings are kept under `test_artifacts/`; the recordings are distinct so each one shows only its matching test unit. A nonzero suite exit is expected if any unit fails, is blocked, or is inconclusive; do not treat an inconclusive live comparison as a pass.
+
 ## What the tests check and guarantee
 
 | Test | What it exercises | What a pass demonstrates | What it does not demonstrate |
@@ -107,7 +120,7 @@ This checks that the fixture is detected as Bitbucket CI, has one workflow and e
 
 The customer CLI tests also exercise MCP initialize/tools-list/Content-Length handling and hook setup. These are regression checks: a later change that breaks an asserted behavior fails the local command or CI run.
 
-At this revision, the suite has 70 Rust unit tests and 19 CLI integration test functions. The broad regression test function runs the 112 CLI cases listed above.
+At this revision, the suite has 70 Rust unit tests and 20 CLI integration test functions. The broad regression test function runs the 112 CLI cases listed above.
 
 ### Infracost credentials, free plan, and cost boundaries
 
@@ -147,13 +160,15 @@ MiniCI's direct GraphQL request has a 4-second total timeout. The optional Infra
 |---|---|
 | `crates/minici/src/providers.rs` | Infracost API-key discovery/parsing, API request, cloud-price resolution, and mock scanner unit tests |
 | `crates/minici/src/permissions.rs` | Consent ledger behavior and provider-consent checks |
-| `crates/minici/tests/customer_cli.rs` | Offline CLI integration tests, synthetic API keys, fake curl, credential-path/consent checks, provider-specific cloud query/cache/catalog/sync/migration checks, fallback output, and Bitbucket fixture smoke test |
+| `crates/minici/tests/customer_cli.rs` | Offline CLI integration tests, synthetic API keys, fake curl, credential-path/consent checks, provider-specific cloud query/cache/catalog/sync/migration checks, fallback output, Bitbucket fixture smoke test, and remote optimizer target guard |
+| `crates/minici/tests/fixtures/opt_engines/` | Deterministic M1/M2, A1-A4, and S1/S2 optimizer acceptance inputs |
+| `scripts/validate_opt_engines.py` | Per-unit optimizer assertions, isolated apply validation, live/local comparison, and report generation |
 | `tests/fixtures/ci/bitbucket-pipelines/bitbucket-pipelines.yml` | Sample input referenced by `docs/ci/bitbucket-pipelines.md` |
 | `docs/ci/bitbucket-pipelines.md` | User-facing offline Bitbucket example; its fixture's analysis and non-mutating optimizer preview are tested, not a live vendor pipeline |
 
 ## What is not in the regular test run
 
-The earlier 144-case matrix was an exploratory test-artifact set, not 144 permanent tests. Its generated scripts and recordings under `test_artifacts/` are ignored by Git and are not required to run the automated suite.
+The earlier 144-case matrix was an exploratory test-artifact set, not 144 permanent tests. Unrelated generated artifacts remain ignored; only the optimizer acceptance report, runner scripts, executor scripts, and nine matching recordings are tracked.
 
 The automated tests intentionally avoid real credentialed or network-dependent paths. Live provider telemetry pulls, authenticated pricing feeds, desktop-client GUI interaction, and video/terminal recordings are not verified by `cargo test`. The live cloud-price integration tests use a synthetic key and a local mock executable, so they verify MiniCI's request and fallback behavior but not Infracost service availability or actual market rates.
 

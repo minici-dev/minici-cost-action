@@ -1,0 +1,4 @@
+{"version": 2, "width": 124, "height": 36, "timestamp": 1796477772, "env": {"SHELL": "/bin/zsh", "TERM": "xterm-256color"}, "title": "MiniCI Opt M2: X86 Safety Rejection"}
+[1.5, "o", "Input: fixtures/opt_engines/M2/.github/workflows/ci.yml\r\nCommand: minici migrate --path crates/minici/tests/fixtures/opt_engines/M2 --to github-arm64 --format json\r\n"]
+[2.193255, "o", "\r\n[M2] x86-pinned ARM64 safety rejection\r\n"]
+[2.204816, "o", "  No migration edit; linux/amd64 pin remains untouched.\r\n  CLI receipt has no structured blocker/rejection reason; rejection is inferred from no edit.\r\n  PASS: 0 edit(s)\r\n"]

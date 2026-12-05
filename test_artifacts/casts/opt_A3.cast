@@ -1,0 +1,4 @@
+{"version": 2, "width": 124, "height": 36, "timestamp": 1796477772, "env": {"SHELL": "/bin/zsh", "TERM": "xterm-256color"}, "title": "MiniCI Opt A3: Already Accelerated"}
+[1.5, "o", "Input: fixtures/opt_engines/A3/.github/workflows/ci.yml\r\nCommand: minici accelerate --path crates/minici/tests/fixtures/opt_engines/A3 --format json\r\n"]
+[3.0, "o", "\r\n[A3] Already-accelerated workflow idempotence\r\n"]
+[4.437626, "o", "  No Rust-tool replacement rules were emitted; existing workflow was not modified.\r\n  Non-Rust guardrail edits may still be proposed: [].\r\n  PASS: 0 edit(s)\r\n"]

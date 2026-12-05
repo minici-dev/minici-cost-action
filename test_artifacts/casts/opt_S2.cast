@@ -1,0 +1,4 @@
+{"version": 2, "width": 124, "height": 36, "timestamp": 1796477772, "env": {"SHELL": "/bin/zsh", "TERM": "xterm-256color"}, "title": "MiniCI Opt S2: Shrink Apply and Cost Delta"}
+[1.5, "o", "Input: fixtures/opt_engines/S2/.github/workflows/ci.yml\r\nCommand: minici shrink --path <isolated S2 fixture> --apply --format json\r\n"]
+[3.0, "o", "\r\n[S2] Shrink apply, preservation, and cost comparison\r\n"]
+[4.246526, "o", "  Applied changes are isolated, Git diff is nonempty, YAML parses, and required test commands remain.\r\n  Shadow monthly compute base/head/delta: 18.19/15.59/-2.6.\r\n  Breakdown per-run compute before/after: 0.042/0.036.\r\n  Post-apply compute decreased from $0.042 to $0.036 per run.\r\n  PASS: 5 edit(s)\r\n"]
