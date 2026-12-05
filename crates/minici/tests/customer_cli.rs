@@ -44,6 +44,12 @@ impl CustomerRepo {
             .env_remove("CIRCLECI_TOKEN")
             .env_remove("BITBUCKET_TOKEN")
             .env_remove("INFRACOST_API_KEY")
+            .env_remove("AWS_REGION")
+            .env_remove("AWS_DEFAULT_REGION")
+            .env_remove("GOOGLE_CLOUD_REGION")
+            .env_remove("CLOUDSDK_COMPUTE_REGION")
+            .env_remove("AZURE_REGION")
+            .env_remove("AZURE_LOCATION")
             .env_remove("MINICI_IAC_SCANNER_BIN")
             .env_remove("MINICI_CONSENT")
             .env_remove("MINICI_NON_INTERACTIVE")
@@ -75,6 +81,12 @@ impl CustomerRepo {
             .env_remove("CIRCLECI_TOKEN")
             .env_remove("BITBUCKET_TOKEN")
             .env_remove("INFRACOST_API_KEY")
+            .env_remove("AWS_REGION")
+            .env_remove("AWS_DEFAULT_REGION")
+            .env_remove("GOOGLE_CLOUD_REGION")
+            .env_remove("CLOUDSDK_COMPUTE_REGION")
+            .env_remove("AZURE_REGION")
+            .env_remove("AZURE_LOCATION")
             .env_remove("MINICI_IAC_SCANNER_BIN")
             .env_remove("MINICI_CONSENT")
             .env_remove("MINICI_NON_INTERACTIVE")
@@ -107,6 +119,12 @@ impl CustomerRepo {
             .env_remove("CIRCLECI_TOKEN")
             .env_remove("BITBUCKET_TOKEN")
             .env_remove("INFRACOST_API_KEY")
+            .env_remove("AWS_REGION")
+            .env_remove("AWS_DEFAULT_REGION")
+            .env_remove("GOOGLE_CLOUD_REGION")
+            .env_remove("CLOUDSDK_COMPUTE_REGION")
+            .env_remove("AZURE_REGION")
+            .env_remove("AZURE_LOCATION")
             .env_remove("MINICI_IAC_SCANNER_BIN")
             .env_remove("MINICI_SYSTEMONE_URL")
             .env_remove("MINICI_JEV_URL")
@@ -140,6 +158,22 @@ fn write_customer_workflow(repo: &CustomerRepo, file_name: &str, minutes: f64, j
             "name: Customer CI\non: pull_request\njobs:\n  {job_id}:\n    runs-on: ubuntu-latest\n    est-minutes: {minutes}\n    timeout-minutes: 30\n    steps:\n      - uses: actions/checkout@v4\n      - run: cargo test\n"
         ),
     );
+}
+
+fn json_number_field(raw: &str, field: &str) -> f64 {
+    let marker = format!("\"{field}\":");
+    let value = raw
+        .split_once(&marker)
+        .unwrap_or_else(|| panic!("missing JSON field {field}: {raw}"))
+        .1
+        .trim_start();
+    let number: String = value
+        .chars()
+        .take_while(|character| character.is_ascii_digit() || matches!(character, '.' | '-'))
+        .collect();
+    number
+        .parse()
+        .unwrap_or_else(|_| panic!("invalid number for {field}: {number}"))
 }
 
 fn arg(value: impl AsRef<str>) -> String {
@@ -184,7 +218,7 @@ fn install_mock_curl(repo: &CustomerRepo) -> (PathBuf, PathBuf, PathBuf, PathBuf
     fs::write(
         &fake_curl,
         "#!/bin/sh\n\
-         printf '%s\\n' \"$@\" > \"$CURL_ARGS_LOG\"\n\
+         printf '%s\\n' \"$@\" >> \"$CURL_ARGS_LOG\"\n\
          while IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$CURL_HEADERS_LOG\"; done\n\
          if [ -n \"$INFRACOST_API_KEY\" ] || [ -n \"$MINICI_CLOUD_PRICING_API_KEY\" ]; then printf 'present' > \"$CURL_ENV_LOG\"; else printf 'absent' > \"$CURL_ENV_LOG\"; fi\n\
          printf '%s' '{\"data\":{\"products\":[{\"onDemand\":[{\"USD\":\"0.384\"}],\"spot\":[{\"USD\":\"0.12\"}]}]}}'\n",
@@ -194,6 +228,24 @@ fn install_mock_curl(repo: &CustomerRepo) -> (PathBuf, PathBuf, PathBuf, PathBuf
     permissions.set_mode(0o755);
     fs::set_permissions(&fake_curl, permissions).unwrap();
     (bin, args_log, headers_log, env_log)
+}
+
+#[cfg(unix)]
+fn install_failing_mock_curl(repo: &CustomerRepo) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = repo.path.join("home/failing-curl-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let fake_curl = bin.join("curl");
+    fs::write(
+        &fake_curl,
+        "#!/bin/sh\nwhile IFS= read -r line; do :; done\nexit 22\n",
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&fake_curl).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&fake_curl, permissions).unwrap();
+    bin
 }
 
 fn assert_cli_cases(repo: &CustomerRepo, cases: Vec<(String, Vec<String>)>) {
@@ -1017,6 +1069,44 @@ fn cloud_price_live_reports_embedded_fallback_and_setup_steps() {
 
 #[cfg(unix)]
 #[test]
+fn cloud_price_live_graphql_failure_falls_back_without_leaking_credentials() {
+    let repo = CustomerRepo::new();
+    let bin = install_failing_mock_curl(&repo);
+    let path = bin.display().to_string();
+    let output = repo.run_with_env(
+        &cli_args(&[
+            "cloud-price",
+            "c7g.xlarge",
+            "--live",
+            "--verbose",
+            "--format",
+            "json",
+        ]),
+        &[
+            ("PATH", &path),
+            ("INFRACOST_API_KEY", "synthetic-failure-key"),
+        ],
+    );
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stdout.contains("\"source\":\"embedded_seed\""), "{stdout}");
+    assert!(
+        stderr.contains("direct GraphQL request failed")
+            && stderr.contains("No live source returned a usable quote"),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("synthetic-failure-key"), "{stdout}");
+    assert!(!stderr.contains("synthetic-failure-key"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
 fn cloud_price_live_uses_supported_environment_keys_on_stdin() {
     for api_key_var in ["INFRACOST_API_KEY", "MINICI_CLOUD_PRICING_API_KEY"] {
         let repo = CustomerRepo::new();
@@ -1060,6 +1150,518 @@ fn cloud_price_live_uses_supported_environment_keys_on_stdin() {
         assert!(!args.contains("synthetic-test-key"), "{args}");
         assert_eq!(fs::read_to_string(env_log).unwrap(), "absent");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_price_live_builds_provider_specific_queries() {
+    let cases = [
+        (
+            "c7g.xlarge",
+            "us-east-1",
+            "aws",
+            "AmazonEC2",
+            "instanceType",
+            "c7g.xlarge",
+        ),
+        (
+            "n2-standard-4",
+            "asia-northeast1",
+            "gcp",
+            "Compute Engine",
+            "machineType",
+            "n2-standard-4",
+        ),
+        (
+            "Standard_D4s_v5",
+            "westeurope",
+            "azure",
+            "Virtual Machines",
+            "armSkuName",
+            "Standard_D4s_v5",
+        ),
+    ];
+
+    for (instance, region, vendor, service, attribute, value) in cases {
+        let repo = CustomerRepo::new();
+        let (bin, args_log, headers_log, env_log) = install_mock_curl(&repo);
+        let path = bin.display().to_string();
+        let args_log_path = args_log.display().to_string();
+        let headers_log_path = headers_log.display().to_string();
+        let env_log_path = env_log.display().to_string();
+        let output = repo.run_with_env(
+            &cli_args(&[
+                "cloud-price",
+                instance,
+                "--region",
+                region,
+                "--live",
+                "--format",
+                "json",
+            ]),
+            &[
+                ("PATH", &path),
+                ("INFRACOST_API_KEY", "synthetic-test-key"),
+                ("CURL_ARGS_LOG", &args_log_path),
+                ("CURL_HEADERS_LOG", &headers_log_path),
+                ("CURL_ENV_LOG", &env_log_path),
+            ],
+        );
+
+        assert!(
+            output.status.success(),
+            "{vendor} live price failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(&format!("\"cloud\":\"{vendor}\""))
+                && stdout.contains("\"source\":\"live_cloud_graphql\""),
+            "{stdout}"
+        );
+        let query_args = fs::read_to_string(args_log).unwrap();
+        for expected in [
+            format!("vendorName: \\\"{vendor}\\\""),
+            format!("service: \\\"{service}\\\""),
+            format!("region: \\\"{region}\\\""),
+            format!("key: \\\"{attribute}\\\", value: \\\"{value}\\\""),
+        ] {
+            assert!(
+                query_args.contains(&expected),
+                "{vendor} query is missing {expected:?}:\n{query_args}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_price_uses_regional_hot_cache_for_each_cloud_without_network() {
+    let repo = CustomerRepo::new();
+    let cache_dir = repo.path.join("home/.minici");
+    fs::create_dir_all(&cache_dir).unwrap();
+    fs::write(
+        cache_dir.join("cloud_prices.json"),
+        "{\n\
+         \"c7g.xlarge@us-east-1\": {\"od_hr\":1.2000,\"spot_hr\":0.3000,\"vcpus\":4,\"ram_gb\":8.0},\n\
+         \"n2-standard-4@asia-northeast1\": {\"od_hr\":0.5000,\"spot_hr\":0.1500,\"vcpus\":4,\"ram_gb\":16.0},\n\
+         \"standard_d4s_v5@westeurope\": {\"od_hr\":0.8000,\"spot_hr\":0.2500,\"vcpus\":4,\"ram_gb\":16.0}\n\
+         }\n",
+    )
+    .unwrap();
+
+    for (instance, region, provider, hourly_rate) in [
+        ("c7g.xlarge", "us-east-1", "aws", "1.2000"),
+        ("n2-standard-4", "asia-northeast1", "gcp", "0.5000"),
+        ("Standard_D4s_v5", "westeurope", "azure", "0.8000"),
+    ] {
+        let output = repo.run_with_env(
+            &cli_args(&[
+                "cloud-price",
+                instance,
+                "--region",
+                region,
+                "--format",
+                "json",
+            ]),
+            &[("PATH", "")],
+        );
+        assert!(
+            output.status.success(),
+            "{provider}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains(&format!("\"cloud\":\"{provider}\"")), "{stdout}");
+        assert!(stdout.contains(&format!("\"region\":\"{region}\"")), "{stdout}");
+        assert!(
+            stdout.contains(&format!("\"on_demand_hourly_usd\":{hourly_rate}"))
+                && stdout.contains("\"source\":\"hot_cache\""),
+            "{stdout}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_catalog_lists_cloud_skus_and_uses_provider_specific_cache_regions() {
+    let repo = CustomerRepo::new();
+    let cache_dir = repo.path.join("home/.minici");
+    fs::create_dir_all(&cache_dir).unwrap();
+    fs::write(
+        cache_dir.join("cloud_prices.json"),
+        "{\n\
+         \"n2-standard-4@asia-northeast1\": {\"od_hr\":0.3840,\"spot_hr\":0.1200,\"vcpus\":4,\"ram_gb\":16.0},\n\
+         \"n2-standard-4@us-east-1\": {\"od_hr\":0.7680,\"spot_hr\":0.2400,\"vcpus\":4,\"ram_gb\":16.0},\n\
+         \"standard_d4s_v5@westeurope\": {\"od_hr\":0.3840,\"spot_hr\":0.1200,\"vcpus\":4,\"ram_gb\":16.0},\n\
+         \"standard_d4s_v5@us-east-1\": {\"od_hr\":0.7680,\"spot_hr\":0.2400,\"vcpus\":4,\"ram_gb\":16.0}\n\
+         }\n",
+    )
+    .unwrap();
+
+    let full = repo.run(&cli_args(&["catalog", "list"]));
+    assert!(full.status.success());
+    let full_catalog = String::from_utf8_lossy(&full.stdout);
+    for sku in ["c7g.xlarge", "n2-standard-4", "standard_d4s_v5"] {
+        assert!(
+            full_catalog.contains(&format!("\"sku_label\":\"{sku}\"")),
+            "full catalog omitted {sku}"
+        );
+    }
+
+    for (filter, provider, sku, alias_sku, region_var, region) in [
+        (
+            "n2-standard-4",
+            "self-hosted-gcp",
+            "n2-standard-4",
+            "gcp-n2-standard-4",
+            "GOOGLE_CLOUD_REGION",
+            "asia-northeast1",
+        ),
+        (
+            "standard_d4s_v5",
+            "self-hosted-azure",
+            "standard_d4s_v5",
+            "azure-Standard_D4s_v5",
+            "AZURE_REGION",
+            "westeurope",
+        ),
+    ] {
+        let filtered = repo.run_with_env(
+            &cli_args(&["catalog", "list", "--filter", filter]),
+            &[("AWS_REGION", "us-east-1"), (region_var, region)],
+        );
+        assert!(filtered.status.success());
+        let output = String::from_utf8_lossy(&filtered.stdout);
+        let row = output
+            .lines()
+            .find(|line| {
+                line.contains(&format!("\"provider\":\"{provider}\""))
+                    && line.contains(&format!("\"sku_label\":\"{sku}\""))
+            })
+            .unwrap_or_else(|| panic!("filtered catalog omitted {provider}/{sku}: {output}"));
+        assert!(
+            row.contains("\"rate_per_min_usd\":0.006400"),
+            "cache lookup ignored {region_var}={region}: {row}"
+        );
+        let alias_row = output
+            .lines()
+            .find(|line| {
+                line.contains(&format!("\"provider\":\"{provider}\""))
+                    && line.contains(&format!("\"sku_label\":\"{alias_sku}\""))
+            })
+            .unwrap_or_else(|| panic!("filtered catalog omitted {provider}/{alias_sku}: {output}"));
+        assert!(
+            alias_row.contains("\"rate_per_min_usd\":0.006400"),
+            "cached rates were not applied to prefixed runner label {alias_sku}: {alias_row}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_catalog_sync_works_offline_without_infracost() {
+    let repo = CustomerRepo::new();
+    let output = repo.run_with_env(&cli_args(&["catalog", "sync", "--cloud"]), &[("PATH", "")]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("0 live cloud quotes") && stdout.contains("embedded seed"),
+        "{stdout}"
+    );
+
+    let cache_path = repo.path.join("home/.minici/cloud_prices.json");
+    let cache = fs::read_to_string(cache_path).expect("offline sync should persist seed quotes");
+    assert!(cache.contains("\"c7g.xlarge@us-east-1\""), "{cache}");
+    assert!(cache.contains("\"n2-standard-4@us-central1\""), "{cache}");
+    assert!(cache.contains("\"standard_d4s_v5@eastus\""), "{cache}");
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_catalog_sync_uses_infracost_cli_without_api_key_and_provider_region_aliases() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = CustomerRepo::new();
+    let bin = repo.path.join("home/mock-infracost-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let scanner = bin.join("infracost");
+    fs::write(
+        &scanner,
+        r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\n' "Infracost v2.19.0"
+  exit 0
+fi
+if [ "$1" = "scan" ]; then
+  printf '%s\n' "$@" >> "$SCANNER_ARGS_LOG"
+  /bin/cat "$4/main.tf" > "$SCANNER_HCL_LOG"
+  /bin/cat <<'JSON'
+{"projects":[{"resources":[
+  {"name":"aws_instance.vm_0","cost_components":[{"unit":"hours","price":"0.58"}]},
+  {"name":"google_compute_instance.vm_48","cost_components":[{"unit":"hours","price":"0.29"}]},
+  {"name":"azurerm_linux_virtual_machine.vm_68","cost_components":[{"unit":"hours","price":"0.19"}]}
+]}]}
+JSON
+  exit 0
+fi
+exit 1
+"#,
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&scanner).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&scanner, permissions).unwrap();
+
+    let path = bin.display().to_string();
+    let scanner_path = scanner.display().to_string();
+    let args_log = repo.path.join("home/scanner-args.txt");
+    let args_log_path = args_log.display().to_string();
+    let hcl_log = repo.path.join("home/scanner-input.tf");
+    let hcl_log_path = hcl_log.display().to_string();
+    let output = repo.run_with_env(
+        &cli_args(&["catalog", "sync", "--cloud"]),
+        &[
+            ("PATH", &path),
+            ("MINICI_IAC_SCANNER_BIN", &scanner_path),
+            ("SCANNER_ARGS_LOG", &args_log_path),
+            ("SCANNER_HCL_LOG", &hcl_log_path),
+            ("AWS_DEFAULT_REGION", "eu-central-1"),
+            ("CLOUDSDK_COMPUTE_REGION", "asia-northeast1"),
+            ("AZURE_LOCATION", "westeurope"),
+        ],
+    );
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("3 live cloud quotes") && stdout.contains("76 embedded seed"),
+        "{stdout}"
+    );
+
+    let scanner_args = fs::read_to_string(args_log).unwrap();
+    assert_eq!(
+        scanner_args.lines().filter(|line| *line == "scan").count(),
+        1,
+        "catalog sync should batch all cloud SKUs into one Infracost scan: {scanner_args}"
+    );
+    assert!(scanner_args.lines().any(|line| line == "--json"));
+    let hcl = fs::read_to_string(hcl_log).unwrap();
+    for expected in [
+        "region = \"eu-central-1\"",
+        "region  = \"asia-northeast1\"",
+        "zone    = \"asia-northeast1-a\"",
+        "location              = \"westeurope\"",
+        "size                  = \"Standard_D2s_v5\"",
+    ] {
+        assert!(hcl.contains(expected), "missing {expected:?} in HCL:\n{hcl}");
+    }
+
+    let cache =
+        fs::read_to_string(repo.path.join("home/.minici/cloud_prices.json")).unwrap();
+    for (key, price) in [
+        ("t3.micro@eu-central-1", "0.5800"),
+        ("e2-medium@asia-northeast1", "0.2900"),
+        ("standard_d2s_v5@westeurope", "0.1900"),
+    ] {
+        assert!(
+            cache.contains(&format!("\"{key}\": {{\"od_hr\":{price}")),
+            "missing live quote for {key} in cache:\n{cache}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_catalog_sync_uses_provider_specific_regions_for_live_queries() {
+    let repo = CustomerRepo::new();
+    let (bin, args_log, headers_log, env_log) = install_mock_curl(&repo);
+    let path = bin.display().to_string();
+    let args_log_path = args_log.display().to_string();
+    let headers_log_path = headers_log.display().to_string();
+    let env_log_path = env_log.display().to_string();
+    let output = repo.run_with_env(
+        &cli_args(&["catalog", "sync", "--cloud"]),
+        &[
+            ("PATH", &path),
+            ("INFRACOST_API_KEY", "synthetic-test-key"),
+            ("AWS_REGION", "eu-central-1"),
+            ("GOOGLE_CLOUD_REGION", "asia-northeast1"),
+            ("AZURE_REGION", "westeurope"),
+            ("CURL_ARGS_LOG", &args_log_path),
+            ("CURL_HEADERS_LOG", &headers_log_path),
+            ("CURL_ENV_LOG", &env_log_path),
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("live cloud quotes") && stdout.contains("0 embedded seed"),
+        "{stdout}"
+    );
+    let queries = fs::read_to_string(args_log).unwrap();
+    for (vendor, region) in [
+        ("aws", "eu-central-1"),
+        ("gcp", "asia-northeast1"),
+        ("azure", "westeurope"),
+    ] {
+        assert!(
+            queries.contains(&format!("vendorName: \\\"{vendor}\\\"")),
+            "{queries}"
+        );
+        assert!(
+            queries.contains(&format!("region: \\\"{region}\\\"")),
+            "missing {vendor} region {region} in sync query"
+        );
+    }
+
+    let cache = fs::read_to_string(repo.path.join("home/.minici/cloud_prices.json")).unwrap();
+    assert!(cache.contains("\"c7g.xlarge@eu-central-1\""), "{cache}");
+    assert!(
+        cache.contains("\"n2-standard-4@asia-northeast1\""),
+        "{cache}"
+    );
+    assert!(cache.contains("\"standard_d4s_v5@westeurope\""), "{cache}");
+}
+
+#[cfg(unix)]
+#[test]
+fn live_cloud_price_cache_changes_migration_estimate_without_infracost() {
+    let repo = CustomerRepo::new();
+    write_customer_workflow(&repo, "ci.yml", 60.0, "test");
+    let install_dir = repo.path.join("home/bin");
+    let install_dir_string = install_dir.display().to_string();
+    let update = repo.run_with_env(
+        &cli_args(&[
+            "self-update",
+            "--quiet",
+            "--install-dir",
+            &install_dir_string,
+        ]),
+        &[("PATH", "")],
+    );
+    assert!(
+        update.status.success(),
+        "{}",
+        String::from_utf8_lossy(&update.stderr)
+    );
+
+    let migrate_args = cli_args(&[
+        "migrate", "--path", ".", "--to", "aws-spot", "--format", "json",
+    ]);
+
+    let offline_before = repo.run_with_env(&migrate_args, &[("PATH", "")]);
+    assert!(
+        offline_before.status.success(),
+        "{}",
+        String::from_utf8_lossy(&offline_before.stderr)
+    );
+    let before = String::from_utf8_lossy(&offline_before.stdout);
+    assert!(before.contains("aws-c7g.xlarge-spot"), "{before}");
+    let embedded_estimate = json_number_field(&before, "head_monthly_compute_usd");
+
+    let (bin, args_log, headers_log, env_log) = install_mock_curl(&repo);
+    let path = bin.display().to_string();
+    let args_log_path = args_log.display().to_string();
+    let headers_log_path = headers_log.display().to_string();
+    let env_log_path = env_log.display().to_string();
+    let quote = repo.run_with_env(
+        &cli_args(&[
+            "cloud-price",
+            "c7g.xlarge",
+            "--region",
+            "us-east-1",
+            "--live",
+            "--format",
+            "json",
+        ]),
+        &[
+            ("PATH", &path),
+            ("INFRACOST_API_KEY", "synthetic-test-key"),
+            ("CURL_ARGS_LOG", &args_log_path),
+            ("CURL_HEADERS_LOG", &headers_log_path),
+            ("CURL_ENV_LOG", &env_log_path),
+        ],
+    );
+    assert!(
+        quote.status.success(),
+        "{}",
+        String::from_utf8_lossy(&quote.stderr)
+    );
+    assert!(String::from_utf8_lossy(&quote.stdout).contains("\"source\":\"live_cloud_graphql\""));
+
+    let catalog = repo.run(&cli_args(&["catalog", "list", "--filter", "c7g.xlarge"]));
+    let catalog_output = String::from_utf8_lossy(&catalog.stdout);
+    assert!(
+        catalog_output.contains("\"rate_per_min_usd\":0.006400"),
+        "{catalog_output}"
+    );
+
+    let offline_after = repo.run_with_env(&migrate_args, &[("PATH", "")]);
+    assert!(
+        offline_after.status.success(),
+        "{}",
+        String::from_utf8_lossy(&offline_after.stderr)
+    );
+    let after = String::from_utf8_lossy(&offline_after.stdout);
+    let cached_estimate = json_number_field(&after, "head_monthly_compute_usd");
+    assert_ne!(
+        cached_estimate, embedded_estimate,
+        "migration did not consume the cached live cloud quote"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_price_debug_traces_live_resolution_without_printing_api_key() {
+    let repo = CustomerRepo::new();
+    let (bin, _, _, _) = install_mock_curl(&repo);
+    let path = bin.display().to_string();
+    let output = repo.run_with_env(
+        &cli_args(&[
+            "cloud-price",
+            "c7g.xlarge",
+            "--live",
+            "--debug",
+            "--format",
+            "json",
+        ]),
+        &[
+            ("PATH", &path),
+            ("INFRACOST_API_KEY", "synthetic-debug-key"),
+        ],
+    );
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stdout.contains("\"source\":\"live_cloud_graphql\""),
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains("Using API credentials from INFRACOST_API_KEY"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Sending a live GraphQL price request"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Final result:"), "{stderr}");
+    assert!(!stdout.contains("synthetic-debug-key"), "{stdout}");
+    assert!(!stderr.contains("synthetic-debug-key"), "{stderr}");
 }
 
 #[cfg(unix)]

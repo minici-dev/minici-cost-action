@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.6
+
+- Added source-matched validation fixtures and Asciinema recordings for `migrate`, `accelerate`, and `shrink`.
+- Added bounded Infracost CLI execution and redacted `cloud-price --verbose` diagnostics.
+- Integrated cloud VM SKUs, provider-specific regions, and cached live quotes across catalog sync, catalog listing, and migration estimates.
+- Expanded offline/mocked unit and CLI regressions for parser boundaries, scanner fallback, cache reads, GraphQL failures, and no-key Infracost CLI sync.
+- Added locked Ubuntu/macOS test gates and release-binary cloud-price/catalog smoke checks.
+
 ## 0.9.3
 
 - Linux release binaries are now static musl builds (`minici-linux-x86_64`, `minici-linux-aarch64`). They have no glibc floor, so they run on Alpine, Ubuntu 20.04 and Amazon Linux 2023. The v0.9.2 aarch64 asset needed GLIBC_2.39, and x86_64 failed on glibc 2.31.

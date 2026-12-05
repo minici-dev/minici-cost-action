@@ -49,7 +49,7 @@ COMMANDS:\n  \
   cloud-price  Look up AWS EC2, GCP Compute Engine, or Azure VM on-demand and spot prices\n  \
   telemetry    Pull GitLab CI, CircleCI, or Bitbucket Pipelines run data into a normalized CSV\n  \
   mcp          Run the 8-tool MCP server over stdio (JSON-RPC 2.0) for AI agents and editors\n  \
-  self-update  Refresh the pricing catalog, check for drift, and install the binary (--install-dir <DIR>)\n  \
+  self-update  Refresh local pricing data, check catalog drift, and reinstall this binary (--install-dir <DIR>)\n  \
   init-hooks   Scaffold PreToolUse/PostToolUse hooks, .mcp.json, and a GitHub Actions cost workflow\n  \
   login        Save, verify, or remove an optional Polar.sh license key for paid plans\n  \
   share        Upload an unlisted FinOps report to MiniCI Cloud and get a /r/<id> link [paid plan]\n  \
@@ -2271,7 +2271,7 @@ fn print_subcommand_help(sub: &str) {
             "Usage: minici catalog [list|sync|set|reset] [OPTIONS]\n\n\
              Inspect, filter, sync, or override the Multi-Vendor & Cloud Compute Pricing SKU Catalog.\n\n\
              SUBCOMMANDS & OPTIONS:\n\
-               list [--filter <SUBSTR>]       Print compiled & overridden SKUs as JSON\n\
+               list [--filter <SUBSTR>]       Print compiled CI and cloud VM SKUs as JSON\n\
                sync [--cloud] [--live] [--rates-url <URL>]  Sync pricing overrides & cloud VM quotes\n\
                set <SKU> <RATE_PER_MIN_USD>   Hot-reload custom rate without recompiling\n\
                reset                          Restore official 2026 baseline rates"
@@ -2282,6 +2282,7 @@ fn print_subcommand_help(sub: &str) {
              OPTIONS:\n\
                --region <REGION>              Cloud region (e.g. us-east-1, sa-east-1, asia-northeast1, westeurope)\n\
                --live                         Request live Infracost pricing; uses configured API credentials or a consented CLI, otherwise explains the embedded fallback\n\
+               --verbose, --debug, -v         Trace credential discovery, consent, request, timeout, parsing, and fallback to stderr; never prints API keys\n\
                --format <table|json>          Output format [default: table]"
         ),
         "telemetry" => println!(
@@ -2314,7 +2315,8 @@ fn print_subcommand_help(sub: &str) {
         ),
         "self-update" | "upgrade" => println!(
             "Usage: minici self-update [--install-dir <DIR>] [--quiet]\n\n\
-             Refresh pricing overrides, check the catalog for drift against upstream (0.00% means none), and install the binary.\n\n\
+             Refresh local pricing overrides from the compiled catalog and cached cloud quotes, check catalog drift, and copy this binary to the install directory.\n\
+             This does not download a newer release or request live Infracost pricing.\n\n\
              OPTIONS:\n\
                --install-dir <DIR>            Directory to install the binary into\n\
                --quiet, -q                    Suppress progress output"
@@ -3762,6 +3764,7 @@ fn main() {
             let mut instance = "c7g.xlarge".to_string();
             let mut region = env::var("AWS_REGION").unwrap_or_else(|_| "us-east-1".to_string());
             let mut live = false;
+            let mut verbose = false;
             let mut format = "table".to_string();
             let mut i = 0;
             while i < rest.len() {
@@ -3773,6 +3776,7 @@ fn main() {
                         }
                     }
                     "--live" => live = true,
+                    "--verbose" | "--debug" | "-v" => verbose = true,
                     "--format" => {
                         if i + 1 < rest.len() {
                             format = rest[i + 1].clone();
@@ -3784,7 +3788,14 @@ fn main() {
                 }
                 i += 1;
             }
-            let quote = providers::resolve_cloud_instance_price(&instance, &region, live);
+            let quote =
+                providers::resolve_cloud_instance_price_with_debug(&instance, &region, live, verbose);
+            if verbose {
+                eprintln!(
+                    "[minici cloud-price] Final result: provider={}, instance={}, region={}, source={}.",
+                    quote.vendor, quote.instance_type, quote.region, quote.source
+                );
+            }
             if live && !quote.source.starts_with("live_cloud_") {
                 eprintln!(
                     "⚠️ MiniCI: Live Infracost pricing was unavailable; using {} rates. Configure INFRACOST_API_KEY or MINICI_CLOUD_PRICING_API_KEY, or install and authenticate the Infracost CLI. MiniCI will not install software automatically; local CLI credentials require cloud-iac consent.",
@@ -3928,15 +3939,27 @@ fn main() {
                     let mut synced_live = providers::batch_sync_cloud_catalog_via_iac_cli();
                     if synced_live == 0 {
                         for cloud in catalog::INFRACOST_CLOUD_CATALOG {
-                            let r = providers::resolve_cloud_instance_price(cloud.instance_type, "us-east-1", true);
+                            let region = catalog::cloud_region_for_provider(cloud.provider);
+                            let r = providers::resolve_cloud_instance_price(
+                                cloud.instance_type,
+                                &region,
+                                true,
+                            );
                             if r.source == "live_cloud_graphql" || r.source == "live_cloud_iac" {
                                 synced_live += 1;
                             }
                         }
                     } else {
                         for cloud in catalog::INFRACOST_CLOUD_CATALOG {
-                            if providers::load_cached_cloud_price(cloud.instance_type, "us-east-1").is_none() {
-                                let _ = providers::resolve_cloud_instance_price(cloud.instance_type, "us-east-1", false);
+                            let region = catalog::cloud_region_for_provider(cloud.provider);
+                            if providers::load_cached_cloud_price(cloud.instance_type, &region)
+                                .is_none()
+                            {
+                                let _ = providers::resolve_cloud_instance_price(
+                                    cloud.instance_type,
+                                    &region,
+                                    false,
+                                );
                             }
                         }
                     }
@@ -4136,24 +4159,7 @@ fn main() {
                     }
                     k += 1;
                 }
-                if let Some(flt) = filter_opt {
-                    let items: Vec<String> = catalog::EMBEDDED_SKU_CATALOG
-                        .iter()
-                        .filter_map(|s| {
-                            let mut c = s.clone();
-                            catalog::apply_live_override(&mut c, s.sku_label);
-                            let js = c.to_json();
-                            if js.to_ascii_lowercase().contains(&flt) {
-                                Some(format!("  {}", js))
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    println!("[\n{}\n]", items.join(",\n"));
-                } else {
-                    println!("{}", catalog::catalog_to_json());
-                }
+                println!("{}", catalog::catalog_to_json_filtered(filter_opt.as_deref()));
             }
         }
 

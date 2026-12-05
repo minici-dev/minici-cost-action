@@ -107,9 +107,11 @@ minici breakdown --path . --report ci-summary.md
 # Print all compiled SaaS & Cloud runner SKUs as JSON
 minici catalog
 
-# Verify 0.00% catalog drift and refresh local override cache (~/.minici/pricing_overrides.json)
+# Refresh local overrides from embedded/cached pricing, check catalog drift, and reinstall this binary
 minici self-update
 ```
+
+`self-update` does not download a newer release or refresh live Infracost pricing. Use `minici catalog sync --cloud` for an explicit cloud-price sync; without credentials or a consented Infracost CLI, it records embedded fallback prices instead.
 
 ---
 

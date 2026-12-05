@@ -210,6 +210,10 @@ Request a live cloud VM rate with `minici cloud-price c7g.xlarge --region us-eas
 
 The [Infracost pricing page](https://www.infracost.io/pricing/) currently lists 1,000 free runs/month for its CI/CD plan. Its public docs do not specify whether direct GraphQL price lookups from MiniCI count toward that run quota; MiniCI does not query Infracost usage or add an Infracost subscription charge to its estimates. The returned amount is a cloud VM rate, not GitHub Actions runner spend or an invoice. Use GitHub/vendor billing CSV data with `minici sync --billing-csv <FILE>` for invoice reconciliation.
 
+`minici catalog list` includes the embedded CI runner catalog and curated cloud VM SKUs; `minici catalog sync --cloud` explicitly tries live sources and reports how many quotes were live versus embedded fallbacks. Without credentials or an available Infracost CLI, cloud sync still works offline and stores clearly reported seed rates. `minici migrate` does not make pricing network requests: cross-vendor CI targets use MiniCI's CI-provider catalog, while cloud VM runner labels use cached cloud quotes when available and embedded rates otherwise. A cached regional quote is selected using `AWS_REGION`/`AWS_DEFAULT_REGION`, `GOOGLE_CLOUD_REGION`/`CLOUDSDK_COMPUTE_REGION`, or `AZURE_REGION`/`AZURE_LOCATION`; defaults are `us-east-1`, `us-central1`, and `eastus`.
+
+`minici self-update` refreshes local overrides from the binary's embedded catalog and cached cloud quotes, checks local catalog drift, and copies the currently running binary to its install path. It does not download the newest GitHub release or call Infracost. The release workflow is tag-triggered or manually dispatched; there is no scheduled nightly release or live-pricing refresh.
+
 ---
 
 ## Local CLI Quickstart (Zero-Clone Audit)
@@ -268,7 +272,7 @@ Reproduce any row below in seconds with `minici breakdown --repo <owner/repo>`:
 | `cloud-price` | Query On-Demand and Spot VM pricing across AWS EC2, GCP, and Azure across 26 regions |
 | `mcp` | Launch the 8-tool stdio MCP server for Claude Code, Antigravity, Cursor, Windsurf, and VS Code |
 | `init-hooks` | Scaffold `.github/workflows/minici-cost.yml`, `.mcp.json`, `.agents/hooks.json`, `.claude/settings.json`, `.vscode/mcp.json`, `.git/hooks/pre-commit`, and multi-agent `SKILL.md` bundles |
-| `self-update` | Verify zero SKU catalog drift and update the local `minici` binary |
+| `self-update` | Refresh local pricing data, check catalog drift, and reinstall the current binary (no download) |
 | `launch-pack` | Export structured repository FinOps summary profiles |
 
 </details>

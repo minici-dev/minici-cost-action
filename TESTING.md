@@ -7,7 +7,7 @@ This guide explains how to rerun MiniCI's automated tests locally, what runs in 
 From the repository root, with Rust and Cargo installed:
 
 ```bash
-cargo test --manifest-path crates/minici/Cargo.toml
+cargo test --locked --manifest-path crates/minici/Cargo.toml
 ```
 
 Cargo builds the CLI and runs both the Rust unit tests and the CLI integration tests. You do not need to install `minici`, provide API keys, or clone the OpenClaw sample repository.
@@ -17,40 +17,79 @@ Any checkout can run the same suite with:
 ```bash
 git clone https://github.com/minici-dev/minici-cost-action.git
 cd minici-cost-action
-cargo test --manifest-path crates/minici/Cargo.toml
+cargo test --locked --manifest-path crates/minici/Cargo.toml
 ```
 
 To run only the CLI integration tests:
 
 ```bash
-cargo test --manifest-path crates/minici/Cargo.toml --test customer_cli
+cargo test --locked --manifest-path crates/minici/Cargo.toml --test customer_cli
 ```
 
 To rerun the broad offline CLI regression matrix only:
 
 ```bash
-cargo test --manifest-path crates/minici/Cargo.toml --test customer_cli deterministic_cli_regression_matrix_covers_offline_commands_and_flags
+cargo test --locked --manifest-path crates/minici/Cargo.toml --test customer_cli deterministic_cli_regression_matrix_covers_offline_commands_and_flags
 ```
 
 To rerun the compact-output test only:
 
 ```bash
-cargo test --manifest-path crates/minici/Cargo.toml --test customer_cli customer_compact_breakdown_and_diff_stay_below_two_kibibytes
+cargo test --locked --manifest-path crates/minici/Cargo.toml --test customer_cli customer_compact_breakdown_and_diff_stay_below_two_kibibytes
+```
+
+For the cloud pricing failure, regional cache, and Infracost CLI catalog-sync functional paths:
+
+```bash
+cargo test --locked --manifest-path crates/minici/Cargo.toml --test customer_cli cloud_price_live_graphql_failure_falls_back_without_leaking_credentials
+cargo test --locked --manifest-path crates/minici/Cargo.toml --test customer_cli cloud_price_uses_regional_hot_cache_for_each_cloud_without_network
+cargo test --locked --manifest-path crates/minici/Cargo.toml --test customer_cli cloud_catalog_sync_uses_infracost_cli_without_api_key_and_provider_region_aliases
+cargo test --locked --manifest-path crates/minici/Cargo.toml infracost_v2_scan_falls_back_to_legacy_breakdown_output
 ```
 
 To test live cloud pricing without network access or real credentials:
 
 ```bash
-cargo test --manifest-path crates/minici/Cargo.toml --test customer_cli cloud_price_live_
-cargo test --manifest-path crates/minici/Cargo.toml providers::tests::infracost_credentials_parser_reads_quoted_api_key
+cargo test --locked --manifest-path crates/minici/Cargo.toml --test customer_cli cloud_price_live_
+cargo test --locked --manifest-path crates/minici/Cargo.toml --test customer_cli cloud_catalog_
+cargo test --locked --manifest-path crates/minici/Cargo.toml --test customer_cli live_cloud_price_cache_changes_migration_estimate_without_infracost
+cargo test --locked --manifest-path crates/minici/Cargo.toml providers::tests::infracost_credentials_parser_reads_quoted_api_key
 ```
 
-The cloud-price tests cover both API-key environment variables, Linux and macOS credentials-file discovery, consent required for local credentials, the no-credential fallback, and a mocked GraphQL response. The mock checks the returned on-demand and Spot rates and confirms the synthetic API key is sent via curl stdin, not command-line arguments or the child process environment. No real API key or external request is used. These shell-based API mocks run on Unix (macOS/Linux).
+For the same test layers required by CI, run the unfiltered Cargo suite. It picks up every current and future unit/integration test target:
+
+```bash
+cargo test --locked --manifest-path crates/minici/Cargo.toml
+cargo build --locked --release --manifest-path crates/minici/Cargo.toml
+python3 tools/sync_rust_sku_catalog.py --check --bin crates/minici/target/release/minici
+```
+
+The required CI test matrix runs the complete Cargo suite on Ubuntu and macOS. CI and the release gate also smoke-test an offline AWS quote and cloud-catalog JSON using a fresh temporary `HOME`, so a developer's saved cache or credentials cannot make the check pass accidentally.
+
+The cloud-pricing tests cover both API-key environment variables, Linux and macOS credentials-file discovery, consent required for local credentials, the no-credential fallback, GraphQL request failure fallback, and mocked AWS/GCP/Azure provider queries. They also verify hot-cache quotes for all three clouds, provider-specific region aliases during batch Infracost CLI sync without an API key, scanner fallback from v2 `scan` to legacy `breakdown`, cloud SKU catalog listing/filtering, offline sync, and that cached live pricing changes the `migrate` estimate even after `self-update`. The mocks check price values and output source labels and confirm synthetic API keys never appear in request arguments, child environments, or debug output. No real API key or external pricing request is used. Shell-based API and scanner mocks run on Unix (macOS/Linux).
+
+### Required test policy for behavior changes
+
+Any change that adds or changes user-visible behavior must add or update assertions at the relevant layers:
+
+1. **Unit tests** for deterministic rules, parsing, region normalization, cache decisions, or calculations.
+2. **CLI integration/functional tests** for observable command behavior, output/source labels, file/cache effects, fallback paths, and consent or credential boundaries.
+3. **Regression coverage** for the failure or edge case that motivated the change, not only a happy-path assertion.
+
+Do not use real credentials or network calls in automated tests; use synthetic credentials and local mock executables/responses. Run the locked unit and integration targets, then the release smoke checks below. Behavior changes without appropriate test assertions are not ready to merge or release.
+
+### Cloud pricing, catalog, and migration behavior
+
+- `cloud-price --live` and `catalog sync --cloud` are the explicit live-pricing paths; ordinary `breakdown`, `catalog list`, and `migrate` do not make Infracost requests.
+- `catalog sync --cloud` uses provider-specific configured regions, then writes either live quotes or clearly counted embedded fallbacks to `~/.minici/cloud_prices.json`.
+- `catalog list` shows the embedded CI catalog plus curated cloud VM SKUs. `--filter` applies to both sets. Cached cloud quotes feed those cloud rows.
+- `migrate` uses MiniCI's own CI-vendor pricing for hosted targets. Cloud VM labels use the matching regional cloud cache where available, or embedded rates offline; migration itself does not install or require Infracost.
+- `self-update` materializes the current embedded catalog and cached cloud quotes locally, checks catalog drift, and copies the running binary. It neither downloads a newer release nor requests live Infracost prices. The release workflow has tag-push and manual triggers, not a nightly schedule.
 
 The tagged Bitbucket guide's fixture can also be regression-tested offline:
 
 ```bash
-cargo test --manifest-path crates/minici/Cargo.toml --test customer_cli bitbucket_ci_doc_fixture_supports_offline_breakdown_and_shrink_preview
+cargo test --locked --manifest-path crates/minici/Cargo.toml --test customer_cli bitbucket_ci_doc_fixture_supports_offline_breakdown_and_shrink_preview
 ```
 
 This checks that the fixture is detected as Bitbucket CI, has one workflow and eight defined jobs, and supports a non-mutating `shrink` preview.
@@ -60,7 +99,7 @@ This checks that the fixture is detected as Bitbucket CI, has one workflow and e
 | Test | What it exercises | What a pass demonstrates | What it does not demonstrate |
 |---|---|---|---|
 | Rust unit tests | Engine calculations, provider parsing (including Infracost credentials YAML), cost models, optimizer rules, telemetry handling, and MCP protocol behavior | The covered functions return the expected results for deterministic fixtures and edge cases | Correctness for every third-party workflow or actual vendor invoices |
-| Customer CLI integration tests | The compiled CLI against temporary repositories; known costs, Infracost environment/file credentials, consent, live-price parsing via mock, setup fallback, and 112 deterministic command/flag cases | The tested CLI paths work with controlled inputs and preserve documented output shapes | Live provider API access, real Infracost account quotas, or actual market rates |
+| Customer CLI integration tests | The compiled CLI against temporary repositories; known costs, Infracost credentials/consent, mocked provider-specific GraphQL queries, cloud catalog/cache/sync/migration wiring, and 112 deterministic command/flag cases | The tested CLI paths work with controlled inputs, preserve documented output shapes, and fall back without Infracost | Live provider API access, real Infracost account quotas, or actual market rates |
 | Bitbucket doc fixture integration test | Offline `breakdown` and `shrink` preview on `tests/fixtures/ci/bitbucket-pipelines/bitbucket-pipelines.yml` | The documented fixture parses as one Bitbucket workflow/eight defined jobs, and preview does not edit it | A live Bitbucket Cloud pipeline run |
 | MCP offline integration test | `tools/list` and calls to all eight tools with local workflow and billing CSV fixtures | The stdio server advertises exactly eight MiniCI tools and each accepts its tested input and returns a non-error JSON result | Discovery or invocation inside a desktop client's UI |
 | Vendor sync tests | Supported billing CSV schemas and success/offline-fallback JSON responses | The tested CSV inputs parse and sync results preserve the documented output shape | Reconciliation against a vendor invoice unless real invoice data is supplied |
@@ -68,7 +107,7 @@ This checks that the fixture is detected as Bitbucket CI, has one workflow and e
 
 The customer CLI tests also exercise MCP initialize/tools-list/Content-Length handling and hook setup. These are regression checks: a later change that breaks an asserted behavior fails the local command or CI run.
 
-At this revision, the suite has 66 Rust unit tests and 10 CLI integration test functions. The broad regression test function runs the 112 CLI cases listed above.
+At this revision, the suite has 70 Rust unit tests and 19 CLI integration test functions. The broad regression test function runs the 112 CLI cases listed above.
 
 ### Infracost credentials, free plan, and cost boundaries
 
@@ -76,13 +115,39 @@ For live `cloud-price` data, MiniCI first checks `MINICI_CLOUD_PRICING_API_KEY`,
 
 To install/authenticate Infracost and obtain its free API key, follow the vendor's [`infracost setup` instructions](https://www.infracost.io/docs/). MiniCI does not install it or extract a key from an arbitrary repository file. The vendor's [pricing page](https://www.infracost.io/pricing/) currently lists 1,000 free runs/month for its CI/CD plan. The public docs do not specify whether MiniCI's direct GraphQL price requests count against those runs, and MiniCI does not query usage quotas or include any Infracost subscription charge in the VM-rate estimate. Validate plan usage with Infracost; do not treat the VM hourly rate as an Infracost service fee or a CI invoice.
 
+#### Optional credentialed smoke test for AWS, GCP, and Azure
+
+This manual test makes live pricing requests and requires an Infracost credential. Never paste an API key into a command, commit it, or reuse a key exposed in chat or a repository file; revoke exposed keys and create a fresh one. Configure the fresh key using Infracost's supported setup flow. If MiniCI will use the saved local Infracost credentials or CLI, grant its explicit consent once:
+
+```bash
+minici permissions consent grant cloud-iac
+```
+
+Request one VM quote from each supported cloud provider:
+
+```bash
+minici cloud-price c7g.xlarge --region us-east-1 --live --format json
+minici cloud-price n2-standard-4 --region asia-northeast1 --live --format json
+minici cloud-price Standard_D4s_v5 --region westeurope --live --format json
+```
+
+For each result, confirm the provider, requested instance and region, positive hourly rates, and a live `source` (`live_cloud_graphql` or `live_cloud_iac`). If the source is `embedded_seed` or `hot_cache`, that request did not verify a live quote. These checks cover representative AWS EC2, GCP Compute Engine, and Azure VM SKUs; they are not a full inventory of every SKU/region, a Terraform resource-cost breakdown, or a CI invoice reconciliation. The automated mock tests below do not require credentials and do not contact Infracost.
+
+To see which credential source, consent path, request, parsing step, or fallback is being used, add `--verbose` (aliases: `--debug`, `-v`). Diagnostics go to stderr, keep JSON stdout machine-readable, and never print the API key:
+
+```bash
+minici cloud-price c7g.xlarge --region us-east-1 --live --verbose --format json
+```
+
+MiniCI's direct GraphQL request has a 4-second total timeout. The optional Infracost CLI version check is limited to 5 seconds and each scan attempt to 20 seconds; MiniCI closes the scanner's stdin so the scanner cannot block waiting for its own interactive prompt. A MiniCI `cloud-iac` consent prompt may still appear before the CLI is started.
+
 ### Test file map
 
 | File | Purpose |
 |---|---|
 | `crates/minici/src/providers.rs` | Infracost API-key discovery/parsing, API request, cloud-price resolution, and mock scanner unit tests |
 | `crates/minici/src/permissions.rs` | Consent ledger behavior and provider-consent checks |
-| `crates/minici/tests/customer_cli.rs` | Offline CLI integration tests, synthetic API keys, fake curl, credential-path/consent checks, fallback output, and Bitbucket fixture smoke test |
+| `crates/minici/tests/customer_cli.rs` | Offline CLI integration tests, synthetic API keys, fake curl, credential-path/consent checks, provider-specific cloud query/cache/catalog/sync/migration checks, fallback output, and Bitbucket fixture smoke test |
 | `tests/fixtures/ci/bitbucket-pipelines/bitbucket-pipelines.yml` | Sample input referenced by `docs/ci/bitbucket-pipelines.md` |
 | `docs/ci/bitbucket-pipelines.md` | User-facing offline Bitbucket example; its fixture's analysis and non-mutating optimizer preview are tested, not a live vendor pipeline |
 

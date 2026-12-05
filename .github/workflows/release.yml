@@ -21,15 +21,50 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Run Rust Unit & CLI Contract Lock Suite
-        run: cargo test --manifest-path crates/minici/Cargo.toml
+      - name: Run all locked unit, integration, functional, and regression tests
+        run: |
+          cargo test --locked \
+            --manifest-path crates/minici/Cargo.toml
       - name: Verify release version and canonical SKU catalog
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          MINICI_BIN: >-
+            ${{ github.workspace }}/crates/minici/target/release/minici
         run: |
-          cargo build --release --manifest-path crates/minici/Cargo.toml
-          test "$(crates/minici/target/release/minici --version)" = "minici ${RELEASE_TAG#v}"
-          python3 tools/sync_rust_sku_catalog.py --check --bin crates/minici/target/release/minici
+          cargo build --locked --release \
+            --manifest-path crates/minici/Cargo.toml
+          test "$("$MINICI_BIN" --version)" = "minici ${RELEASE_TAG#v}"
+          mkdir -p "$RUNNER_TEMP/minici-smoke-home"
+          HOME="$RUNNER_TEMP/minici-smoke-home" \
+            "$MINICI_BIN" cloud-price c7g.xlarge \
+            --region us-east-1 --format json \
+            > "$RUNNER_TEMP/cloud-price.json"
+          python3 - "$RUNNER_TEMP/cloud-price.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as quote_file:
+              quote = json.load(quote_file)
+          assert quote["cloud"] == "aws" and quote["region"] == "us-east-1"
+          assert quote["source"] == "embedded_seed"
+          assert quote["on_demand_hourly_usd"] > 0
+          PY
+          HOME="$RUNNER_TEMP/minici-smoke-home" \
+            "$MINICI_BIN" catalog list --filter c7g.xlarge \
+            > "$RUNNER_TEMP/cloud-catalog.json"
+          python3 - "$RUNNER_TEMP/cloud-catalog.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as catalog_file:
+              rows = json.load(catalog_file)
+          assert any(
+              row["sku_label"] == "c7g.xlarge"
+              and row["provider"] == "self-hosted-aws"
+              for row in rows
+          )
+          PY
+          python3 tools/sync_rust_sku_catalog.py --check --bin "$MINICI_BIN"
 
   build-matrix:
     name: Build ${{ matrix.artifact }}
