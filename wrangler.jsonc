@@ -6,6 +6,16 @@
   "name": "minici-cost-action",
   "main": "worker.js",
   "compatibility_date": "2025-01-01",
+  // Public identifiers only; secrets are uploaded with `wrangler secret put`.
+  "vars": {
+    "MINICI_PUBLIC_URL": "https://minici.dev",
+    "EDGE_PROVISION_URL": "https://edge.minici.dev",
+    "SLACK_CLIENT_ID": "12829976054816.12786322963591",
+    "LINEAR_CLIENT_ID": "6d96299a08f245952d0f5c5bdb794b56",
+    "GITHUB_APP_CLIENT_ID": "Iv23lilCp9wuUdCoBY9i",
+    "GITHUB_APP_ID": "6119521",
+    "GITHUB_APP_SLUG": "minici-finops"
+  },
   // One official host: https://minici.dev serves web/ (static assets) and the API routes.
   // www is redirected to the apex in worker.js, so the Worker must run first for every request.
   "routes": [
