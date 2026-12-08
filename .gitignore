@@ -17,3 +17,5 @@ test_artifacts/*
 test_artifacts/casts/*
 !test_artifacts/casts/opt_*.cast
 /infracost-api-key-*.txt
+/cloudfalre-api-token.txt
+/tunnel-token.txt
