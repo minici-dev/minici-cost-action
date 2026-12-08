@@ -10,7 +10,8 @@ Checked on 2026-12-08:
 - Port `8787` is a different local listener. The Tunnel must route to Edge on `127.0.0.1:8788`, never `8787`.
 - `edge.minici.dev` does not currently resolve, and no Cloudflare Tunnel config or origin certificate is present.
 - The live Worker returns `404` for all three `/oauth/<provider>/start` paths, so the OAuth implementation in this repository is not deployed to the live Worker yet.
-- Wrangler is not installed or available in this checkout, so production Worker bindings could not be inspected or configured.
+- Wrangler is not installed in the checkout or on `PATH`. A temporary Wrangler session can authenticate to the account, but the configured Worker's secret inventory is empty; the required OAuth/provisioning secrets are not set as Worker Secrets.
+- No Tunnel token/config was found in the locations or environment available to this session; `cloudflared tunnel list` fails because there is no origin certificate.
 
 Consequently, the code and mocked tests are ready, but Phase 4 is **not live or complete**. The steps below require the Cloudflare account owner and provider-app credentials.
 
