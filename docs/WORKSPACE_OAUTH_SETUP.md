@@ -4,14 +4,15 @@ This Worker implements OAuth/install callbacks for Slack, Linear, and GitHub. It
 
 ## Readiness snapshot
 
-Checked on 2026-12-08:
+Checked on 2026-12-08 after the Tunnel was configured:
 
 - The local MiniCI Edge health check succeeds at `http://127.0.0.1:8788/health`.
 - Port `8787` is a different local listener. The Tunnel must route to Edge on `127.0.0.1:8788`, never `8787`.
-- `edge.minici.dev` does not currently resolve, and no Cloudflare Tunnel config or origin certificate is present.
+- `cloudflared` is running and `https://edge.minici.dev/health` returns `200` with `ready: true`. `X25519MLKEM768` negotiated successfully with TLS 1.3 on both `edge.minici.dev` and `minici.dev`.
+- Both hosts still accept TLS 1.2, so the zone's minimum TLS version is not yet 1.3.
 - The live Worker returns `404` for all three `/oauth/<provider>/start` paths, so the OAuth implementation in this repository is not deployed to the live Worker yet.
-- Wrangler is not installed in the checkout or on `PATH`. A temporary Wrangler session can authenticate to the account, but the configured Worker's secret inventory is empty; the required OAuth/provisioning secrets are not set as Worker Secrets.
-- No Tunnel token/config was found in the locations or environment available to this session; `cloudflared tunnel list` fails because there is no origin certificate.
+- At the last authenticated Wrangler check, the configured Worker's secret inventory was empty. Wrangler is not installed in the checkout or on `PATH`; an authenticated temporary Wrangler CLI was used for that inventory check.
+- No Tunnel token/config was found in the locations or environment available to this session. The Tunnel is running, but its persistent configuration still needs documenting/confirming.
 
 Consequently, the code and mocked tests are ready, but Phase 4 is **not live or complete**. The steps below require the Cloudflare account owner and provider-app credentials.
 
