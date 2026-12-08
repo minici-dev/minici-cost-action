@@ -214,6 +214,395 @@ async function verifySlackSignature(request, rawBody, signingSecret, allowUnsign
   return diff === 0;
 }
 
+function randomHex(byteLength = 32) {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function oauthCookieName(provider) {
+  return `__Host-minici-oauth-${provider}`;
+}
+
+function readCookie(request, name) {
+  const prefix = `${name}=`;
+  for (const part of (request.headers.get("cookie") || "").split(";")) {
+    const cookie = part.trim();
+    if (cookie.startsWith(prefix)) return cookie.slice(prefix.length);
+  }
+  return "";
+}
+
+function oauthCookie(provider, state, maxAge) {
+  return `${oauthCookieName(provider)}=${state}; Path=/; Max-Age=${maxAge}; Secure; HttpOnly; SameSite=Lax`;
+}
+
+function constantTimeEqual(left, right) {
+  if (typeof left !== "string" || typeof right !== "string" || left.length !== right.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return diff === 0;
+}
+
+function oauthPublicUrl(env) {
+  const value = env.MINICI_PUBLIC_URL || "https://minici.dev";
+  const url = new URL(value);
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error("OAuth public URL must be an HTTPS origin");
+  }
+  return url.origin;
+}
+
+function edgePublicUrl(env) {
+  const value = env.EDGE_PROVISION_URL || "https://edge.minici.dev";
+  const url = new URL(value);
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error("Edge URL must be an HTTPS origin");
+  }
+  return url.origin;
+}
+
+function oauthRedirectUri(provider, env) {
+  return `${oauthPublicUrl(env)}/oauth/${provider}/callback`;
+}
+
+function oauthFailure(message, status = 400, provider = null) {
+  const headers = new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff"
+  });
+  if (provider) headers.append("set-cookie", oauthCookie(provider, "", 0));
+  return new Response(
+    `<!doctype html><html lang="en"><meta charset="utf-8"><title>MiniCI connection</title><body><main><h1>Connection not completed</h1><p>${message}</p><p>You can close this page and try again.</p></main></body></html>`,
+    { status, headers }
+  );
+}
+
+function oauthSuccess(provider, workspace) {
+  const safeWorkspace = String(workspace || "your workspace")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+  const nextStep =
+    provider === "slack"
+      ? "Mention @MiniCI in a channel and ask for a CI cost report."
+      : provider === "linear"
+        ? "Add a repository such as owner/repo to a Linear issue to request a CI cost report."
+        : "Install MiniCI on a repository, then use its issue or pull-request comment command.";
+  const headers = new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff"
+  });
+  headers.append("set-cookie", oauthCookie(provider, "", 0));
+  return new Response(
+    `<!doctype html><html lang="en"><meta charset="utf-8"><title>MiniCI connected</title><body><main><h1>@minici is connected to ${safeWorkspace}.</h1><p>${nextStep}</p></main></body></html>`,
+    { status: 200, headers }
+  );
+}
+
+async function provisionOAuthCredentials(provider, payload, env) {
+  if (
+    !env.PROVISION_SECRET ||
+    new TextEncoder().encode(env.PROVISION_SECRET).byteLength < 32
+  ) {
+    throw new Error("Provisioning secret must be at least 32 bytes");
+  }
+  const endpoint = new URL(edgePublicUrl(env));
+  endpoint.pathname = `/internal/provision/${provider}`;
+  endpoint.search = "";
+  endpoint.hash = "";
+
+  const body = JSON.stringify(payload);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const nonce = randomHex(24);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.PROVISION_SECRET),
+    { name: "HMAC", hash: "SHA-384" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${timestamp}:${nonce}:${body}`)
+  );
+  const signatureHex = Array.from(new Uint8Array(signature), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
+  const response = await fetch(endpoint.toString(), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-provision-timestamp": timestamp,
+      "x-provision-nonce": nonce,
+      "x-provision-signature": `sha384=${signatureHex}`
+    },
+    body
+  });
+  if (!response.ok) throw new Error("Edge provisioning failed");
+}
+
+async function exchangeOAuthCode(provider, code, env) {
+  const redirectUri = oauthRedirectUri(provider, env);
+  if (provider === "slack") {
+    const response = await fetch("https://slack.com/api/oauth.v2.access", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: env.SLACK_CLIENT_ID,
+        client_secret: env.SLACK_CLIENT_SECRET,
+        code,
+        redirect_uri: redirectUri
+      })
+    });
+    const result = await response.json();
+    if (!response.ok || result.ok !== true) throw new Error("Slack authorization failed");
+    const teamId = result.team && result.team.id;
+    const botToken = result.access_token;
+    if (
+      typeof teamId !== "string" ||
+      !/^[A-Z0-9]{2,32}$/.test(teamId) ||
+      typeof botToken !== "string" ||
+      !/^xoxb-[A-Za-z0-9-]+$/.test(botToken)
+    ) {
+      throw new Error("Slack returned invalid installation credentials");
+    }
+    return { payload: { team_id: teamId, bot_token: botToken }, workspace: result.team.name };
+  }
+
+  if (provider === "linear") {
+    const response = await fetch("https://api.linear.app/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: env.LINEAR_CLIENT_ID,
+        client_secret: env.LINEAR_CLIENT_SECRET,
+        code,
+        redirect_uri: redirectUri,
+        grant_type: "authorization_code"
+      })
+    });
+    const result = await response.json();
+    if (!response.ok || typeof result.access_token !== "string") {
+      throw new Error("Linear authorization failed");
+    }
+    let workspaceId = result.organizationId;
+    let workspaceName = result.organizationName;
+    if (typeof workspaceId !== "string" || !workspaceId) {
+      const viewerResponse = await fetch("https://api.linear.app/graphql", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${result.access_token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          query: "query MiniCIWorkspace { viewer { organization { id name } } }"
+        })
+      });
+      const viewer = await viewerResponse.json();
+      const organization = viewer.data && viewer.data.viewer && viewer.data.viewer.organization;
+      if (!viewerResponse.ok || !organization || typeof organization.id !== "string") {
+        throw new Error("Linear workspace lookup failed");
+      }
+      workspaceId = organization.id;
+      workspaceName = organization.name;
+    }
+    const webhookSecret = randomHex(32);
+    const edgeUrl = new URL(edgePublicUrl(env));
+    edgeUrl.pathname = "/webhooks/linear";
+    edgeUrl.search = "";
+    edgeUrl.hash = "";
+    const webhookResponse = await fetch("https://api.linear.app/graphql", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${result.access_token}`,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        query:
+          "mutation MiniCIWebhook($input: WebhookCreateInput!) { webhookCreate(input: $input) { success webhook { id } } }",
+        variables: {
+          input: {
+            url: edgeUrl.toString(),
+            resourceTypes: ["Issue"],
+            secret: webhookSecret
+          }
+        }
+      })
+    });
+    const webhookResult = await webhookResponse.json();
+    const webhook = webhookResult.data && webhookResult.data.webhookCreate;
+    if (
+      !webhookResponse.ok ||
+      !webhook ||
+      webhook.success !== true ||
+      !webhook.webhook ||
+      typeof webhook.webhook.id !== "string"
+    ) {
+      throw new Error("Linear webhook setup failed");
+    }
+    return {
+      payload: {
+        workspace_id: workspaceId,
+        access_token: result.access_token,
+        webhook_secret: webhookSecret
+      },
+      workspace: workspaceName || workspaceId,
+      webhookId: webhook.webhook.id
+    };
+  }
+
+  throw new Error("Unsupported OAuth provider");
+}
+
+async function deleteLinearWebhook(accessToken, webhookId) {
+  const response = await fetch("https://api.linear.app/graphql", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "content-type": "application/json"
+    },
+    body: JSON.stringify({
+      query: "mutation MiniCIDeleteWebhook($id: String!) { webhookDelete(id: $id) { success } }",
+      variables: { id: webhookId }
+    })
+  });
+  const result = await response.json();
+  if (
+    !response.ok ||
+    !result.data ||
+    !result.data.webhookDelete ||
+    result.data.webhookDelete.success !== true
+  ) {
+    throw new Error("Linear webhook rollback failed");
+  }
+}
+
+async function handleOAuthStart(provider, request, env) {
+  const state = randomHex(32);
+  const redirectUri = oauthRedirectUri(provider, env);
+  let authorizeUrl;
+  if (provider === "slack") {
+    if (!env.SLACK_CLIENT_ID || !env.SLACK_CLIENT_SECRET) {
+      return oauthFailure("Slack connection is not configured.", 503);
+    }
+    authorizeUrl = new URL("https://slack.com/oauth/v2/authorize");
+    authorizeUrl.search = new URLSearchParams({
+      client_id: env.SLACK_CLIENT_ID,
+      scope:
+        "app_mentions:read,channels:read,chat:write,commands,groups:read,incoming-webhook",
+      redirect_uri: redirectUri,
+      state
+    });
+  } else if (provider === "linear") {
+    if (!env.LINEAR_CLIENT_ID || !env.LINEAR_CLIENT_SECRET) {
+      return oauthFailure("Linear connection is not configured.", 503);
+    }
+    authorizeUrl = new URL("https://linear.app/oauth/authorize");
+    authorizeUrl.search = new URLSearchParams({
+      client_id: env.LINEAR_CLIENT_ID,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope: "read,write",
+      state
+    });
+  } else if (provider === "github") {
+    if (!env.GITHUB_APP_SLUG || !env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY) {
+      return oauthFailure("GitHub App installation is not configured.", 503);
+    }
+    authorizeUrl = new URL(
+      `https://github.com/apps/${encodeURIComponent(env.GITHUB_APP_SLUG)}/installations/new`
+    );
+    authorizeUrl.searchParams.set("state", state);
+  } else {
+    return new Response("Not found", { status: 404 });
+  }
+
+  const headers = new Headers({
+    location: authorizeUrl.toString(),
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "set-cookie": oauthCookie(provider, state, 300)
+  });
+  return new Response(null, { status: 302, headers });
+}
+
+async function handleOAuthCallback(provider, request, env) {
+  const url = new URL(request.url);
+  const state = url.searchParams.get("state") || "";
+  const cookieState = readCookie(request, oauthCookieName(provider));
+  if (!state || !cookieState || !constantTimeEqual(state, cookieState)) {
+    return oauthFailure("The sign-in state is missing or expired.", 400, provider);
+  }
+  if (url.searchParams.has("error")) {
+    return oauthFailure("The provider did not authorize MiniCI.", 400, provider);
+  }
+
+  try {
+    if (provider === "github") {
+      const installationId = url.searchParams.get("installation_id") || "";
+      if (!/^[0-9]{1,20}$/.test(installationId)) {
+        return oauthFailure("GitHub did not return a valid App installation.", 400, provider);
+      }
+      await provisionOAuthCredentials(
+        "github",
+        {
+          installation_id: installationId,
+          app_id: env.GITHUB_APP_ID,
+          private_key: env.GITHUB_APP_PRIVATE_KEY
+        },
+        env
+      );
+      return oauthSuccess("github", "your GitHub account");
+    }
+
+    const code = url.searchParams.get("code") || "";
+    if (!code || code.length > 4096) {
+      return oauthFailure("The provider did not return a valid authorization code.", 400, provider);
+    }
+    const exchanged = await exchangeOAuthCode(provider, code, env);
+    try {
+      await provisionOAuthCredentials(provider, exchanged.payload, env);
+    } catch (error) {
+      if (provider === "linear" && exchanged.webhookId) {
+        try {
+          await deleteLinearWebhook(exchanged.payload.access_token, exchanged.webhookId);
+        } catch {
+          console.error("Linear webhook rollback failed after Edge provisioning failure");
+        }
+      }
+      throw error;
+    }
+    return oauthSuccess(provider, exchanged.workspace);
+  } catch {
+    return oauthFailure("MiniCI could not finish this connection. Please try again.", 502, provider);
+  }
+}
+
 function estimateStaticStepMinutes(yml) {
   const low = String(yml || "").toLowerCase();
   let est = 1.5;
@@ -1486,6 +1875,18 @@ export default {
         status: 301,
         headers: { location: `https://minici.dev${url.pathname}${url.search}` }
       });
+    }
+
+    const oauthStartMatch = url.pathname.match(/^\/oauth\/(slack|linear|github)\/start$/);
+    if (oauthStartMatch) {
+      if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+      return handleOAuthStart(oauthStartMatch[1], request, env || {});
+    }
+
+    const oauthCallbackMatch = url.pathname.match(/^\/oauth\/(slack|linear|github)\/callback$/);
+    if (oauthCallbackMatch) {
+      if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+      return handleOAuthCallback(oauthCallbackMatch[1], request, env || {});
     }
 
     if (

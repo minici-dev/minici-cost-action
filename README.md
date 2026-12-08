@@ -394,6 +394,8 @@ Hostnames in use under `minici.dev`:
 - `www.minici.dev`: 301-redirects to `https://minici.dev` (in `worker.js`).
 - The L1 report cache (`/v1/report/...`) uses `https://minici.dev/v1/report/...` only as a Cache API key. It is never fetched, so it needs no separate subdomain. There is no `api.` or `cache.` subdomain.
 
+Workspace OAuth and the required Worker/Edge provider configuration are documented in [Workspace OAuth Setup](docs/WORKSPACE_OAUTH_SETUP.md).
+
 ## Troubleshooting
 
 | Symptom | Cause & 1-Line Fix |
