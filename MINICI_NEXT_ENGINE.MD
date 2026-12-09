@@ -98,8 +98,10 @@ Begin with **PHASE 1** now and show me the exact state of my running processes, 
 - [x] Phase 1 audit: tag `phase-1-audit`
 - [x] Phase 2 Rust core: tag `phase-2-rust-core`
 - [x] Phase 3 Edge PQC: tag `phase-3-edge-pqc` (in `minici-edge`); Edge verified healthy on `127.0.0.1:8788` (`8787` is the headroom proxy, not Edge)
-- [ ] Phase 4 Cloudflare: Worker secrets uploaded (`PROVISION_SECRET`, `SLACK_CLIENT_SECRET`, `LINEAR_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`), `vars` set in `wrangler.jsonc`, deployed; `/oauth/{slack,linear,github}/start` return `302`; `https://edge.minici.dev/health` returns `ok`; TLS 1.2 rejected on `minici.dev`. Still open: tunnel persistent config, provider-side test install, Edge-side verification of the provisioned tenant.
-- [ ] Phase 1 step 1 (Switch `minici` responder `astral-sh/uv` smoke test in a fresh room): not yet run
+- [x] Phase 4 Cloudflare (verified 2026-12-09): Worker secrets re-uploaded after rotation (`PROVISION_SECRET`, `SLACK_CLIENT_SECRET`, `LINEAR_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY`), `vars` set in `wrangler.jsonc`, `wrangler deploy` succeeded; `GET /oauth/{slack,linear,github}/start` return `302` (`curl -I` returns `405` because the Worker rejects `HEAD`); `https://edge.minici.dev/health` returns `{"status":"ok","ready":true}`; TLS 1.3 negotiated (`TLS_AES_256_GCM_SHA384`) on `minici.dev` and `edge.minici.dev`; TLS 1.2 rejected on `minici.dev`.
+  - Not verified: `X25519MLKEM768` hybrid key exchange (the local LibreSSL client cannot confirm it).
+  - Still open: tunnel persistent config, provider-side test install, Edge-side verification of the provisioned tenant.
+- [ ] Phase 1 step 1 (Switch `minici` responder `astral-sh/uv` smoke test in a fresh room): run 2026-12-09, FAILED. `SwitchAdapter.report()` timed out on `tenant_T0SMOKE01_C0SMOKE15` (room left unarchived). `minici` ran Switch tools, but its model emitted tool calls as text (`<function=...>`), and the agent has no granted services or MCP servers, so it never ran `minici` or `post_message`. `switch-console.log` shows the model change to `ollama/qwen3-coder:30b` applied at revision 7. Fix the responder config in Switch, then rerun. `switch.py` is not at fault.
 - [ ] Phase 5 end-to-end verification: not started
 
 Local checks: `node tests/test_worker_oauth.mjs`, `node tests/test_worker_omnichannel.mjs`, and `git diff --check` pass.
