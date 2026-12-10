@@ -21,6 +21,7 @@
 <p align="center">
   <a href="#what-your-team-sees-on-every-pull-request">PR Preview</a> &middot;
   <a href="#15-second-github-action-quickstart">Action Quickstart</a> &middot;
+  <a href="#1-click-slack-bot-install">1-Click Slack Install</a> &middot;
   <a href="#local-cli-quickstart-zero-clone-audit">CLI Quickstart</a> &middot;
   <a href="#ai-agent-skill--plugin-all-agents">AI Agent Skill</a> &middot;
   <a href="#permissions--zero-egress-security">Permissions &amp; Security</a> &middot;
@@ -28,6 +29,22 @@
   <a href="#troubleshooting">Troubleshooting</a> &middot;
   <a href="#frequently-asked-questions-faq">FAQ</a>
 </p>
+
+---
+
+## 1-Click Slack Bot Install
+
+Connect `@minici` to your team's Slack workspace in one click: **[Add to Slack (https://minici.dev/oauth/slack/start)](https://minici.dev/oauth/slack/start)**
+
+Once added, invite `@minici` to any channel or thread:
+```slack
+/invite @minici
+@minici breakdown owner/repo --live
+@minici diff owner/repo --compare-to main
+@minici shrink
+```
+MiniCI responds with clean Slack `mrkdwn` formatted cost receipts and optimization recommendations in sub-seconds.
+
 
 ---
 
