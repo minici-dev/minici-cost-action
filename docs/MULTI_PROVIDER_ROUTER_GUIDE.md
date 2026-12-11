@@ -4,7 +4,35 @@ This document provides product architects, DevOps engineers, and executors with 
 
 ---
 
-## 1. Executive & Customer Perspective
+## 1. System Architecture & Communication Flow
+
+```mermaid
+flowchart TD
+    A["Slack Webhook Event (@minici breakdown repo)"] --> B["MiniCI Edge Daemon (:8788)"]
+    B --> C["X-Slack-Retry & event_id Deduplication"]
+    C --> D["ProviderRouter"]
+    D --> E{"Provider Selection"}
+    E -->|"Default: ollama"| F["Switch Worker: minici (OpenCode + Local Ollama :11434)"]
+    E -->|"antigravity"| G["Switch Worker: agy-minici (Gemini 2.5 Pro)"]
+    E -->|"claude"| H["Switch Worker: minici-finops (Claude Sonnet 3.7)"]
+    E -->|"codex"| I["Switch Worker: minici-codex (OpenAI GPT-4o / o3)"]
+    
+    F -->|Timeout / Network Disruption| J["Deterministic CLI Fallback (~/.local/bin/minici --format slack)"]
+    G -->|Timeout / Network Disruption| J
+    H -->|Timeout / Network Disruption| J
+    I -->|Timeout / Network Disruption| J
+    
+    F --> K["Sanitizer (scrub IPs/paths, preserve context-switching)"]
+    G --> K
+    H --> K
+    I --> K
+    J --> K
+    K --> L["Slack Response (Clean 12-line mrkdwn card)"]
+```
+
+---
+
+## 2. Executive & Customer Perspective
 
 ### Customer Experience (Slack / Linear / Chat)
 From the end-user's perspective, MiniCI is a responsive FinOps assistant in Slack channels:
@@ -28,13 +56,13 @@ MiniCI immediately delivers a clean, compact mrkdwn breakdown card:
 When an event arrives:
 1. **Ingress Deduplication:** Suppresses duplicate `X-Slack-Retry-Num` and idempotently locks the `event_id`.
 2. **Provider Resolution:** `ProviderRouter` checks for tenant-specific overrides or defaults to `MINICI_DEFAULT_PROVIDER` (`ollama`, `antigravity`, `claude`, `codex`, or `byok`).
-3. **Switch Core Delegation:** Dispatches the task to the designated Switch worker agent in an isolated room.
+3. **Switch Core Delegation:** Dispatches the task to the designated Switch worker agent in an isolated room (`tenant_{team_id}_{channel_id}`).
 4. **Deterministic CLI Fallback:** If the LLM provider is cold, times out (>25s), or encounters a network disruption, `ProviderRouter` automatically executes the local binary (`~/.local/bin/minici breakdown --repo <repo> --format slack --quiet`).
 5. **Output Sanitizer:** Strips all internal tokens, loopback addresses (`127.0.0.1`, `localhost`), and internal paths while strictly preserving engineering terms like `context-switching`.
 
 ---
 
-## 2. Multi-Provider Resolution Matrix
+## 3. Multi-Provider Resolution Matrix
 
 The router recognizes natural aliases and routes them to the appropriate Switch worker agent:
 
@@ -48,7 +76,24 @@ The router recognizes natural aliases and routes them to the appropriate Switch 
 
 ---
 
-## 3. Configuration
+## 4. Multi-Tenant & Customer Mapping
+
+Every customer workspace and channel is completely isolated:
+
+- **Isolated Switch Room Naming:** `tenant_{team_id}_{channel_id}` (e.g. `tenant_T0CQDUQ1LQ0_C0CPP92RUCC`).
+- **Encrypted Datastore:** `EdgeStore` (backed by SQLite WAL with AES-256-GCM encryption at `~/.minici-edge/edge.sqlite3`) stores:
+  - Slack bot tokens per tenant (`store.get_secret(team_id, "slack", "bot_token")`)
+  - GitHub App tokens per tenant
+  - **Per-Tenant Provider Routing Overrides:**
+    ```python
+    # Configure Tenant A to use Antigravity while others use local $0 Ollama
+    store.put_secret("T_ENTERPRISE", "provider", "name", "antigravity")
+    store.put_secret("T_ENTERPRISE", "provider", "model", "gemini-2.5-pro")
+    ```
+
+---
+
+## 5. Configuration
 
 ### Global Environment Variables (`.env`)
 ```bash
@@ -76,16 +121,9 @@ SWITCH_CLAUDE_AGENT_NAME="minici-finops"
 SWITCH_RESPONSE_TIMEOUT="25.0"
 ```
 
-### Per-Tenant Overrides (Multi-Tenant Edge Store)
-To configure a specific tenant or workspace to use Antigravity or Claude while others use local Ollama:
-```python
-store.put_secret(tenant_id, "provider", "name", "antigravity")
-store.put_secret(tenant_id, "provider", "model", "gemini-2.5-pro")
-```
-
 ---
 
-## 4. Diagnostics & Testing Commands
+## 6. Diagnostics & Operational Commands
 
 ### A. Run Architecture Health Doctor
 Inspect the entire system status, local Ollama models, Switch Core agents, and provider matrix:
