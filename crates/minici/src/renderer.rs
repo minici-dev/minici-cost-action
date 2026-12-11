@@ -1696,6 +1696,24 @@ pub fn render_slack_mrkdwn_breakdown(r: &BreakdownReport) -> String {
             cost
         ));
     }
+    if let Some(jev_insight) = crate::jev::evaluate_jev_bottleneck_reasoning(
+        &r.target_path,
+        r.gross_monthly_compute_cost_usd,
+        r.monthly_dev_wait_cost_usd,
+        r.cost_components.jobs_missing_cache,
+        r.cost_components.monthly_unrealized_cache_savings_usd,
+        r.cost_components.arm64_migration_monthly_savings_usd,
+        r.cost_components.monthly_superseded_run_waste_usd,
+        r.cost_components.jobs_missing_timeout_minutes_count,
+        r.cost_components.monthly_combined_flake_tax_usd,
+    ) {
+        lines.push(format!(
+            "• *JEV Prioritization:* `{}` ({:.0}% conf) • {}",
+            jev_insight.primary_bottleneck,
+            jev_insight.confidence * 100.0,
+            jev_insight.concrete_yaml_advice
+        ));
+    }
     lines.push("• *Next Action:* `minici shrink --path .`".to_string());
     lines.join("\n")
 }

@@ -166,6 +166,12 @@ pub struct SystemOneClient {
 
 impl SystemOneClient {
     pub fn from_env() -> Option<Self> {
+        if let Ok(enabled) = env::var("MINICI_JEV_ENABLED") {
+            let low = enabled.trim().to_ascii_lowercase();
+            if low == "0" || low == "false" || low == "no" || low == "off" {
+                return None;
+            }
+        }
         let explicit_endpoint = env::var("MINICI_JEV_URL")
             .ok()
             .filter(|url| !url.trim().is_empty())
@@ -177,7 +183,12 @@ impl SystemOneClient {
             (env::var("MINICI_INTERNAL_REASONER").ok().as_deref() == Some("llm_plus_jev"))
                 .then(|| "http://127.0.0.1:11435/v1/systemone".to_string())
         })?;
-        Some(Self { endpoint })
+        let norm_endpoint = if endpoint.starts_with("file://") || endpoint.ends_with("/v1/systemone") {
+            endpoint
+        } else {
+            format!("{}/v1/systemone", endpoint.trim_end_matches('/'))
+        };
+        Some(Self { endpoint: norm_endpoint })
     }
 
     pub fn endpoint(&self) -> &str {
@@ -190,26 +201,35 @@ impl SystemOneClient {
         choices: &[&str],
         allow_noul: bool,
     ) -> Option<(String, f64)> {
-        if self.endpoint.starts_with("file://") {
+        if let Some(file_path) = self.endpoint.strip_prefix("file://") {
+            if let Ok(raw) = fs::read_to_string(file_path) {
+                if let Some(idx) = raw.find(&format!("\"{}\":", prompt)) {
+                    let rest = &raw[idx..];
+                    if let Some(close) = rest.find('}') {
+                        let sub = &rest[..=close];
+                        return parse_systemone_choice_response(sub, choices, allow_noul);
+                    }
+                }
+            }
             return None;
         }
         let choice_json: Vec<String> = choices
             .iter()
             .map(|choice| format!("\"{}\"", json_escape(choice)))
             .collect();
-        let payload = format!(
-            "{{\"prompt\":\"{}\",\"choice\":[{}],\"noul\":{},\"score\":true}}",
+        // 1. Primary Ollaya / Laya /v1/systemone payload
+        let ollaya_payload = format!(
+            "{{\"model\":\"laya:en\",\"state\":{{\"context\":\"{}\"}},\"questions\":{{\"decision\":{{\"type\":\"choice\",\"criteria\":[{}]}}}}}}",
             json_escape(prompt),
-            choice_json.join(","),
-            allow_noul
+            choice_json.join(",")
         );
         let mut command = Command::new("curl");
         command.args([
             "-fsSL",
             "--connect-timeout",
-            "0.25",
+            "0.35",
             "--max-time",
-            "0.5",
+            "1.5",
             "-X",
             "POST",
             "-H",
@@ -224,15 +244,50 @@ impl SystemOneClient {
         }
         let output = command
             .arg("-d")
-            .arg(payload)
+            .arg(&ollaya_payload)
+            .arg(&self.endpoint)
+            .output()
+            .ok();
+
+        if let Some(out) = output {
+            if out.status.success() {
+                let body = String::from_utf8_lossy(&out.stdout);
+                if let Some(res) = parse_systemone_choice_response(&body, choices, allow_noul) {
+                    return Some(res);
+                }
+            }
+        }
+
+        // 2. Legacy / alternative flat payload fallback
+        let flat_payload = format!(
+            "{{\"prompt\":\"{}\",\"choice\":[{}],\"noul\":{},\"score\":true}}",
+            json_escape(prompt),
+            choice_json.join(","),
+            allow_noul
+        );
+        let mut command_legacy = Command::new("curl");
+        command_legacy.args([
+            "-fsSL",
+            "--connect-timeout",
+            "0.25",
+            "--max-time",
+            "0.8",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+        ]);
+        let output_legacy = command_legacy
+            .arg("-d")
+            .arg(flat_payload)
             .arg(&self.endpoint)
             .output()
             .ok()?;
-        if !output.status.success() {
+        if !output_legacy.status.success() {
             return None;
         }
         parse_systemone_choice_response(
-            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output_legacy.stdout),
             choices,
             allow_noul,
         )
@@ -251,6 +306,84 @@ fn parse_systemone_choice_response(
         return None;
     }
     Some((picked, score))
+}
+
+pub const CANONICAL_BOTTLENECK_CHOICES: &[&str] = &[
+    "developer_wait_and_flake_drag",
+    "missing_dependency_caching",
+    "unoptimized_runner_architecture",
+    "hung_job_timeout_exposure",
+    "superseded_pr_run_waste",
+    "matrix_fanout_redundancy",
+];
+
+#[derive(Debug, Clone)]
+pub struct JevBottleneckInsight {
+    pub primary_bottleneck: String,
+    pub confidence: f64,
+    pub root_cause: String,
+    pub concrete_yaml_advice: String,
+    pub source: &'static str,
+}
+
+pub fn evaluate_jev_bottleneck_reasoning(
+    target_path: &str,
+    gross_compute_usd: f64,
+    dev_wait_usd: f64,
+    jobs_missing_cache: usize,
+    cache_savings_usd: f64,
+    arm64_savings_usd: f64,
+    superseded_waste_usd: f64,
+    jobs_missing_timeout: usize,
+    flake_tax_usd: f64,
+) -> Option<JevBottleneckInsight> {
+    let client = SystemOneClient::from_env()?;
+    let context = format!(
+        "Repository: {}\nGross compute: ${:.2}/mo\nDev wait: ${:.2}/mo\nCache missing: {} jobs (~${:.2}/mo)\nARM64 savings: ~${:.2}/mo\nSuperseded waste: ~${:.2}/mo\nMissing timeouts: {} jobs\nFlake tax: ~${:.2}/mo",
+        target_path,
+        gross_compute_usd,
+        dev_wait_usd,
+        jobs_missing_cache,
+        cache_savings_usd,
+        arm64_savings_usd,
+        superseded_waste_usd,
+        jobs_missing_timeout,
+        flake_tax_usd,
+    );
+    let (bottleneck, conf) = client.query_choice(&context, CANONICAL_BOTTLENECK_CHOICES, false)?;
+    let (root_cause, advice) = match bottleneck.as_str() {
+        "developer_wait_and_flake_drag" => (
+            format!("Critical-path developer wait (${:.2}/mo) exceeds compute bills (${:.2}/mo) via context-switch drag", dev_wait_usd, gross_compute_usd),
+            "Split test suites & fail-fast matrix execution to cut critical path wait".to_string(),
+        ),
+        "missing_dependency_caching" => (
+            format!("{} job(s) download fresh package tarballs each run, wasting ~${:.2}/mo", jobs_missing_cache, cache_savings_usd),
+            "Add `actions/setup-*` cache layer to eliminate redundant dependency installs".to_string(),
+        ),
+        "unoptimized_runner_architecture" => (
+            format!("x86-64 runners cost ~37% more than equivalent ARM64 2-core instances (save ~${:.2}/mo)", arm64_savings_usd),
+            "Migrate Linux CI jobs to ARM64 runners (`runs-on: [self-hosted, arm64]` / `github-arm64`)".to_string(),
+        ),
+        "hung_job_timeout_exposure" => (
+            format!("{} job(s) lack `timeout-minutes`, risking runaway compute billing", jobs_missing_timeout),
+            "Inject `timeout-minutes: 15` on matrix jobs to cap worst-case hung step bills".to_string(),
+        ),
+        "superseded_pr_run_waste" => (
+            format!("Outdated PR pushes burn ~${:.2}/mo in superseded concurrent builds", superseded_waste_usd),
+            "Add `concurrency: { group: ${{ github.workflow }}-${{ github.ref }}, cancel-in-progress: true }`".to_string(),
+        ),
+        _ => (
+            "Matrix fanout evaluates redundant combinations on routine PRs".to_string(),
+            "Prune non-critical OS/runtime matrix variants on routine pull requests".to_string(),
+        ),
+    };
+    Some(JevBottleneckInsight {
+        primary_bottleneck: bottleneck,
+        confidence: conf,
+        root_cause,
+        concrete_yaml_advice: advice,
+        source: "jev_systemone",
+    })
 }
 
 pub fn query_systemone_single_choice(

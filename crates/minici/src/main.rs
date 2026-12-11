@@ -2621,7 +2621,9 @@ fn main() {
     }
 
     // Allow running `minici --format json` or `minici --repo ...` without typing `breakdown`
-    let (sub, rest): (&str, &[String]) = if args[0].starts_with('-') {
+    let (sub, rest): (&str, &[String]) = if args[0] == "--ask" || args.iter().any(|a| a == "--ask") {
+        ("ask", &args[..])
+    } else if args[0].starts_with('-') {
         ("breakdown", &args[..])
     } else {
         (args[0].as_str(), &args[1..])
@@ -3950,6 +3952,13 @@ fn main() {
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
+                    "ask" if i == 0 => {}
+                    "--ask" => {
+                        if i + 1 < rest.len() && !rest[i + 1].starts_with('-') {
+                            q_words.push(rest[i + 1].clone());
+                            i += 1;
+                        }
+                    }
                     "--path" | "--repo" => {
                         if i + 1 < rest.len() {
                             path = PathBuf::from(&rest[i + 1]);

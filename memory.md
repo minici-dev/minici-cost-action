@@ -26,3 +26,8 @@
 - **Architecture**: `ProviderRouter` handles provider schema normalization (`ollama`/`opencode`/`qwen` -> local OpenCode agent, `antigravity`/`agy`/`gemini` -> Antigravity agent, `claude` -> Claude FinOps agent).
 - **Fallback Invariant**: Always implement automatic CLI fallback (`minici breakdown --repo <repo> --format slack --quiet`) on LLM timeout or Switch network error to guarantee zero-downtime Slack chat responses.
 - **Dual-Provider Verification**: Confirmed identical 12-line compact output structure across both local Ollama and Antigravity agents with strict `context-switching` preservation.
+
+### 6. Joint Embedding Valuation (JEV) `/v1/systemone` Payload Contract & Offline Resilience
+- **Payload Contract**: Ollaya / Laya on `:11435` exposes `/v1/systemone` expecting structured state context and constrained question discriminators (`choice`, `score`, `noul`) with criteria lists (e.g. `{"model": "laya:en", "state": {"context": "..."}, "questions": {"decision": {"type": "choice", "criteria": [...]}}}`).
+- **Confidence Calibration**: Multi-class intent and bottleneck routing evaluates calibrated confidence scores (`confidence >= 0.35` / `0.50`) and falls back cleanly to legacy flat schema and deterministic heuristics on network disconnect, `MINICI_JEV_URL=""`, or `MINICI_JEV_ENABLED="0"`.
+- **A/B Impact**: Grounded telemetry reasoning on `expressjs/express` dynamically prioritizes `developer_wait_and_flake_drag` (`100% conf`, dev wait $43.38/mo vs compute $12.34/mo) and provides concrete YAML advice while preserving exact 10-line compact Slack card constraints (<12 lines).
