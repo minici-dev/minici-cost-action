@@ -21,3 +21,8 @@
 - **Bug**: Switch Core on `:65228` rejects direct numerical IP access (`127.0.0.1`) requiring `localhost`.
 - **Root Cause**: Switch Host header validation.
 - **Fix & Guardrail**: Connect to Switch Core via `http://localhost:65228` while binding Edge daemon to `127.0.0.1:8788`, and sanitize both `127.0.0.1` and `localhost` from outbound responses.
+
+### 5. Multi-Provider Router & Deterministic CLI Fallback
+- **Architecture**: `ProviderRouter` handles provider schema normalization (`ollama`/`opencode`/`qwen` -> local OpenCode agent, `antigravity`/`agy`/`gemini` -> Antigravity agent, `claude` -> Claude FinOps agent).
+- **Fallback Invariant**: Always implement automatic CLI fallback (`minici breakdown --repo <repo> --format slack --quiet`) on LLM timeout or Switch network error to guarantee zero-downtime Slack chat responses.
+- **Dual-Provider Verification**: Confirmed identical 12-line compact output structure across both local Ollama and Antigravity agents with strict `context-switching` preservation.
