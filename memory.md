@@ -1,0 +1,23 @@
+# MiniCI Cost Action Memory & Lessons Learned
+
+## Lessons Learned
+
+### 1. `switch` Substring Redaction Trap
+- **Bug**: Global output redaction previously stripped substrings matching `switch`, turning technical phrases like `context-switching` into `context-[redacted]`.
+- **Root Cause**: Word-boundary regexes treated hyphens as word delimiters, matching `switch` inside compound phrases.
+- **Fix & Guardrail**: Guard redaction with strict negative lookbehind/lookahead `(?<![A-Za-z0-9_-])(?:switch|opencode|ollaya)(?![A-Za-z0-9_-])` and verify in test suites that `context-switching` passes through untampered.
+
+### 2. Duplicate Slack Bridge & Retry Replies
+- **Bug**: Slack Webhooks resending requests with `X-Slack-Retry-Num` caused multiple responses for a single `@minici` mention.
+- **Root Cause**: Slow upstream telemetry sync exceeding Slack's initial 3-second acknowledgement window.
+- **Fix & Guardrail**: Short-circuit `X-Slack-Retry-Num` requests immediately at ingress and maintain unique `event_id` deduplication in edge datastores.
+
+### 3. Wide ASCII Table Wrapping
+- **Bug**: Wide multi-column ASCII tables wrap unpredictably and break formatting in chat apps.
+- **Root Cause**: Omitting `--format slack` when delegating commands to Switch Core or CLI runners.
+- **Fix & Guardrail**: Enforce `--format slack` (compact 12-line mrkdwn card) across all chat webhook integrations.
+
+### 4. `127.0.0.1` vs `localhost` Switch Host Rules
+- **Bug**: Switch Core on `:65228` rejects direct numerical IP access (`127.0.0.1`) requiring `localhost`.
+- **Root Cause**: Switch Host header validation.
+- **Fix & Guardrail**: Connect to Switch Core via `http://localhost:65228` while binding Edge daemon to `127.0.0.1:8788`, and sanitize both `127.0.0.1` and `localhost` from outbound responses.
