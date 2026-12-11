@@ -1631,31 +1631,31 @@ pub(crate) fn slack_mrkdwn_text(raw: &str) -> String {
 
 pub fn render_slack_mrkdwn_breakdown(r: &BreakdownReport) -> String {
     if r.total_workflows == 0 {
-        return "*MiniCI CI/CD FinOps*\n*Diagnostic:* `no_workflows_detected` — no CI workflow files found.".to_string();
+        return "*MiniCI CI/CD FinOps*\n• *Diagnostic:* `no_workflows_detected` — no CI workflow files found.".to_string();
     }
     let repo = slack_mrkdwn_text(&short_workflow_label(&r.target_path));
     let mut lines = vec![
-        "*MiniCI CI/CD FinOps*".to_string(),
-        format!("*Repo:* {}", repo),
+        "*MiniCI CI/CD FinOps Breakdown*".to_string(),
+        format!("• *Repo:* {}", repo),
         format!(
-            "*Monthly compute:* ${:.2}/mo gross • ${:.2}/mo net",
+            "• *Monthly compute:* `${:.2}/mo` gross • `${:.2}/mo` net",
             r.gross_monthly_compute_cost_usd, r.net_billed_monthly_compute_cost_usd
         ),
         format!(
-            "*Workflows/jobs:* {} / {} expanded",
+            "• *Workflows/jobs:* {} / {} expanded",
             r.total_workflows, r.total_expanded_matrix_jobs
         ),
         format!(
-            "*Unit cost:* ${:.2}/merged PR • ${:.2}/developer/mo",
+            "• *Unit cost:* `${:.2}/merged PR` • `${:.2}/dev/mo`",
             r.cost_components.cost_per_merged_pr_usd,
             r.cost_components.cost_per_active_dev_monthly_usd
         ),
         format!(
-            "*Developer wait:* ${:.2}/mo • {:.1}m critical path",
+            "• *Developer wait:* `${:.2}/mo` • `{:.1}m` critical path",
             r.monthly_dev_wait_cost_usd, r.critical_path_wait_mins_per_run
         ),
         format!(
-            "*Reducible savings:* ${:.2}/mo",
+            "• *Reducible savings:* `${:.2}/mo`",
             r.cost_components.monthly_total_reducible_phase_savings_usd
         ),
     ];
@@ -1666,7 +1666,7 @@ pub fn render_slack_mrkdwn_breakdown(r: &BreakdownReport) -> String {
         lines.insert(
             3,
             format!(
-                "*Live runs:* 0 • *Static projection:* ${:.2}/mo at {:.0} PRs/wk ({:.0} runs/mo)",
+                "• *Live runs:* 0 • *Static projection:* `${:.2}/mo` at {:.0} PRs/wk ({:.0} runs/mo)",
                 projected_cost,
                 r.usage.prs_per_week,
                 (r.usage.prs_per_week * r.usage.pushes_per_pr * 4.33).round()
@@ -1674,7 +1674,7 @@ pub fn render_slack_mrkdwn_breakdown(r: &BreakdownReport) -> String {
         );
         lines.insert(
             4,
-            format!("*Static reducible savings:* ${:.2}/mo", projected_savings),
+            format!("• *Static reducible savings:* `${:.2}/mo`", projected_savings),
         );
     }
     if let Some(&idx) = ranked_job_indices(r).first() {
@@ -1691,12 +1691,12 @@ pub fn render_slack_mrkdwn_breakdown(r: &BreakdownReport) -> String {
             format!("${:.2}/mo", monthly)
         };
         lines.push(format!(
-            "*Top cost driver:* {} ({})",
+            "• *Top cost driver:* `{}` ({})",
             slack_mrkdwn_text(&label),
             cost
         ));
     }
-    lines.push("*Next:* `minici shrink --path .`".to_string());
+    lines.push("• *Next Action:* `minici shrink --path .`".to_string());
     lines.join("\n")
 }
 
@@ -1714,27 +1714,27 @@ pub fn render_slack_mrkdwn_diff(d: &DiffReport) -> String {
     let mut lines = vec![
         "*MiniCI CI/CD Cost Diff*".to_string(),
         format!(
-            "*Compute:* ${:.2}/mo → ${:.2}/mo",
+            "• *Compute:* `${:.2}/mo` → `${:.2}/mo`",
             d.base_monthly_compute_usd, d.head_monthly_compute_usd
         ),
         format!(
-            "*Monthly delta:* {}${:.2} ({pct_sign}{:.1}%)",
+            "• *Monthly delta:* `{}${:.2}` ({pct_sign}{:.1}%)",
             sign,
             d.delta_monthly_compute_usd.abs(),
             d.delta_monthly_compute_pct.abs()
         ),
         format!(
-            "*Expanded jobs:* {} → {} ({:+})",
+            "• *Expanded jobs:* {} → {} ({:+})",
             d.base_expanded_jobs, d.head_expanded_jobs, d.delta_expanded_jobs
         ),
         format!(
-            "*Billed minutes/run:* {:.1} → {:.1} ({:+.1})",
+            "• *Billed minutes/run:* {:.1}m → {:.1}m ({:+.1}m)",
             d.base_billed_mins_per_run,
             d.head_billed_mins_per_run,
             d.delta_billed_mins_per_run
         ),
         format!(
-            "*Developer wait:* ${:.2}/mo → ${:.2}/mo ({:+.2})",
+            "• *Developer wait:* `${:.2}/mo` → `${:.2}/mo` ({:+.2})",
             d.base_monthly_dev_wait_usd,
             d.head_monthly_dev_wait_usd,
             d.delta_monthly_dev_wait_usd
@@ -1742,17 +1742,17 @@ pub fn render_slack_mrkdwn_diff(d: &DiffReport) -> String {
     ];
     if let Some(change) = d.job_changes.first() {
         lines.push(format!(
-            "*Top change:* {}",
+            "• *Top change:* `{}`",
             slack_mrkdwn_text(change)
         ));
     }
-    lines.push("*Next:* review `minici shrink --path .` suggestions".to_string());
+    lines.push("• *Next Action:* review `minici shrink --path .` suggestions".to_string());
     lines.join("\n")
 }
 
 pub fn render_slack_mrkdwn_anomalies(r: &BreakdownReport) -> String {
     if r.total_workflows == 0 {
-        return "*MiniCI CI Spend Anomalies*\n*Diagnostic:* `no_workflows_detected` — no CI workflow files found.".to_string();
+        return "*MiniCI CI Spend Anomalies*\n• *Diagnostic:* `no_workflows_detected` — no CI workflow files found.".to_string();
     }
     let cc = &r.cost_components;
     let alert = if cc.spend_anomaly_alert_active {
@@ -1767,17 +1767,18 @@ pub fn render_slack_mrkdwn_anomalies(r: &BreakdownReport) -> String {
     };
     [
         "*MiniCI CI Spend Anomalies*".to_string(),
-        format!("*Spend velocity:* {:.2}x • alert {}", cc.burn_velocity_7d_vs_30d_ratio, alert),
-        format!("*Projected month-end compute:* ${:.2}", cc.projected_eom_compute_usd),
-        format!("*Quota exhaustion:* {}", day),
+        format!("• *Spend velocity:* `{:.2}x` • alert `{}`", cc.burn_velocity_7d_vs_30d_ratio, alert),
+        format!("• *Projected month-end compute:* `${:.2}`", cc.projected_eom_compute_usd),
+        format!("• *Quota exhaustion:* `{}`", day),
         format!(
-            "*Timeout guard:* {} job(s) missing timeout-minutes • ${:.2} worst-case",
+            "• *Timeout guard:* {} job(s) missing timeout-minutes • `${:.2}` worst-case",
             cc.jobs_missing_timeout_minutes_count, cc.hung_job_360m_worst_case_exposure_usd
         ),
         format!(
-            "*Reducible savings:* ${:.2}/mo",
+            "• *Reducible savings:* `${:.2}/mo`",
             cc.monthly_total_reducible_phase_savings_usd
         ),
+        "• *Next Action:* `minici shrink --path .`".to_string(),
     ]
     .join("\n")
 }
