@@ -2924,6 +2924,16 @@ fn main() {
                 ..Default::default()
             };
 
+            if !matches!(format.as_str(), "table" | "markdown" | "md" | "json" | "html" | "htm" | "csv" | "slack") {
+                eprintln!("MiniCI: unknown --format `{}`. Use table, markdown, json, html, csv or slack.", format);
+                std::process::exit(2);
+            }
+            let raw_path = path.to_string_lossy().into_owned();
+            if !path.exists() && !is_remote_repo_spec(&raw_path) {
+                eprintln!("MiniCI: path `{}` does not exist.", raw_path);
+                std::process::exit(2);
+            }
+
             if benchmark {
                 let raw_s = path.to_str().unwrap_or(".");
                 let (res_dir, cleanup, disp) = resolve_target_to_dir_ext(raw_s, force_refresh, true);
@@ -4016,7 +4026,7 @@ fn main() {
                     arg if !arg.starts_with('-') => {
                         target_mode = arg.to_string();
                     }
-                    _ => {}
+                    arg => eprintln!("MiniCI: unknown flag `{}` ignored; check the spelling (a typo such as --aply does not apply changes).", arg),
                 }
                 i += 1;
             }
@@ -4041,6 +4051,21 @@ fn main() {
                     }
                     path = resolved;
                 }
+                if !is_remote_repo_spec(&raw_target) {
+                    eprintln!("MiniCI: path `{}` does not exist.", raw_target);
+                    std::process::exit(2);
+                }
+            }
+            if sub == "migrate" && !optimizer::is_known_migrate_target(&target_mode) {
+                eprintln!(
+                    "MiniCI: unknown migrate target `{}`. Run `minici migrate --help` for valid targets.",
+                    target_mode
+                );
+                std::process::exit(2);
+            }
+            if !matches!(format.as_str(), "table" | "json" | "markdown" | "md" | "slack") {
+                eprintln!("MiniCI: unknown --format `{}`. Use table, json, markdown or slack.", format);
+                std::process::exit(2);
             }
             let plan = optimizer::run_surgical_optimizer_with_opts(
                 &path,

@@ -1338,10 +1338,15 @@ fn find_enclosing_step_start_and_indent(lines: &[&str], run_idx: usize) -> (usiz
     (run_idx, rind.saturating_sub(2))
 }
 
+/// True when a shrink would raise total monthly cost (compute plus artifact storage) by more than a cent.
+fn shrink_cost_rose(base_compute: f64, base_storage: f64, head_compute: f64, head_storage: f64) -> bool {
+    head_compute + head_storage > base_compute + base_storage + 0.01
+}
+
 /// Conservative YAML sanity check before any write: rejects tab indentation, unbalanced
 /// `[]`/`{}`, and quoted scalars that do not close on their line. Block scalar bodies are skipped.
-// shortcut: not a YAML parser; it can refuse valid-but-unusual YAML (e.g. a plain scalar with a
-// leading quote), which only keeps the original file. Upgrade to a real parser if this blocks real workflows.
+// shortcut: not a YAML parser; it can still refuse valid-but-unusual YAML (multi-line quoted scalars,
+// quotes after a bare `-`), which only keeps the original file. Upgrade to a real parser if this blocks real workflows.
 fn yaml_is_well_formed(src: &str) -> bool {
     let mut depth: i64 = 0;
     let mut block_indent: Option<usize> = None;
@@ -1370,7 +1375,12 @@ fn yaml_is_well_formed(src: &str) -> bool {
         while i < chars.len() {
             let c = chars[i];
             let next = chars.get(i + 1).copied();
-            let value_start = i == 0 || matches!(chars[i - 1], ' ' | '[' | '{' | ',');
+            // A quote only opens a scalar right after an indicator; inside a plain scalar it is literal.
+            let value_start = chars[..i]
+                .iter()
+                .rev()
+                .find(|p| **p != ' ')
+                .map_or(true, |p| matches!(p, ':' | '-' | '[' | '{' | ','));
             if in_d {
                 if c == '\\' {
                     i += 2;
@@ -2531,6 +2541,21 @@ pub struct PipelineIr {
     pub source_vendor: String,
     pub source_file: String,
     pub jobs: Vec<JobIr>,
+}
+
+/// Targets `minici migrate --to` understands. Anything else is refused rather than passed through.
+pub fn is_known_migrate_target(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "aws-ec2" | "aws-spot" | "spot" | "gcp-spot" | "azure-spot" | "self-hosted"
+            | "gitlab" | "gitlab-ci" | "azure" | "azure-devops" | "azure-pipelines"
+            | "gcp" | "cloudbuild" | "cloud-build" | "gcp-cloud-build"
+            | "codebuild" | "aws-codebuild" | "github" | "github-actions" | "circleci"
+            | "bitbucket" | "bitbucket-pipelines" | "buildkite" | "blacksmith"
+            | "high-speed" | "warpbuild" | "buildjet" | "depot" | "namespace"
+            | "runs-on" | "runson" | "macos-m2pro" | "macos-arm64" | "ubuntu-arm64"
+            | "github-arm64" | "arm64" | "ubuntu-24.04-arm" | "ubuntu-slim" | "slim"
+    )
 }
 
 pub fn is_ci_platform_target(canonical_target: &str) -> bool {
@@ -3853,7 +3878,8 @@ pub fn run_surgical_optimizer_with_opts(
                 }
                 if !file_edits.is_empty() && !yaml_is_well_formed(&patched) {
                     eprintln!(
-                        "minici: refused to write {}: output is not well-formed YAML; original kept",
+                        "minici: {} {}: output is not well-formed YAML; original kept",
+                        if apply_to_disk { "refused to write" } else { "would refuse to write" },
                         rel_name
                     );
                     extra_crate_writes.truncate(crate_mark);
@@ -3940,7 +3966,13 @@ pub fn run_surgical_optimizer_with_opts(
     );
     let gross_rose = head_report.gross_monthly_compute_cost_usd
         > base_report.gross_monthly_compute_cost_usd + 0.01;
-    // `shrink` is gated on gross cost only: it never changes runner or platform.
+    // `shrink` is gated on compute plus artifact storage: it never changes runner or platform.
+    let shrink_rose = shrink_cost_rose(
+        base_report.gross_monthly_compute_cost_usd,
+        base_report.monthly_artifact_storage_vendor_usd,
+        head_report.gross_monthly_compute_cost_usd,
+        head_report.monthly_artifact_storage_vendor_usd,
+    );
     if (operation == "migrate"
         && !is_cross_platform
         && !is_ci_platform_target(canonical_target)
@@ -3949,7 +3981,7 @@ pub fn run_surgical_optimizer_with_opts(
             || (native_free_pool_target
                 && head_report.net_billed_monthly_compute_cost_usd
                     > base_report.net_billed_monthly_compute_cost_usd + 0.01)))
-        || (operation == "shrink" && gross_rose)
+        || (operation == "shrink" && shrink_rose)
     {
         all_edits.clear();
         files_modified = 0;
@@ -4388,6 +4420,10 @@ jobs:
         assert!(yaml_is_well_formed("run: echo \"it's fine\"\n"));
         assert!(yaml_is_well_formed("run: |\n  echo don't \"quote\" [here\n"));
         assert!(yaml_is_well_formed("name: x # trailing comment with [bracket\n"));
+        // Real case from denoland/deno ci.generated.yml: a quote inside a plain scalar is literal.
+        assert!(yaml_is_well_formed("- name: Load 'vsock_loopback; kernel module\n  run: x\n"));
+        assert!(yaml_is_well_formed("run: echo 'a\n"));
+        assert!(!yaml_is_well_formed("- 'unclosed\n"));
         assert!(!yaml_is_well_formed("on: [push\n"));
         assert!(!yaml_is_well_formed("run: [bad]]\n"));
         assert!(!yaml_is_well_formed("run: \"unclosed\n"));
@@ -4420,6 +4456,39 @@ jobs:
         assert!(written.contains("timeout-minutes"));
         assert!(yaml_is_well_formed(&written));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_default_retention_counts_in_artifact_average() {
+        // One upload step pins 3 days; the other keeps the 90-day default. The average must sit well above 3.
+        let wf = "name: ci\non: [push]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n          retention-days: 3\n          name: a\n          path: a/\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n          name: b\n          path: b/\n";
+        let dir = t23_fixture("default_retention_avg", wf, &[]);
+
+        let report = crate::engine::analyze_path(&dir, None);
+
+        let days = report.cost_components.configured_retention_days;
+        assert!(days > 3, "unset upload step must count at the 90d default, got {days}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_known_migrate_targets() {
+        for t in ["github-arm64", "ARM64", " gitlab ", "aws-spot", "slim", "ubuntu-24.04-arm"] {
+            assert!(is_known_migrate_target(t), "{t} should be accepted");
+        }
+        for t in ["not-a-platform", "", "github-arm65", "arm"] {
+            assert!(!is_known_migrate_target(t), "{t} should be refused");
+        }
+    }
+
+    #[test]
+    fn test_shrink_cost_rose_counts_storage() {
+        // Compute falls but storage rises by more: total cost went up, so the gate must trip.
+        assert!(shrink_cost_rose(100.0, 10.0, 99.5, 11.0));
+        // Compute falls and storage falls: no trip.
+        assert!(!shrink_cost_rose(100.0, 10.0, 99.5, 9.0));
+        // Within one cent is not a rise.
+        assert!(!shrink_cost_rose(100.0, 10.0, 100.0, 10.005));
     }
 
     #[test]
