@@ -5747,6 +5747,7 @@ fn analyze_path_with_telemetry_internal(
     let mut jobs_uploading_artifacts = 0_usize;
     let mut weighted_ret_days_num = 0.0_f64;
     let mut weighted_ret_days_den = 0.0_f64;
+    let mut unset_upload_den = 0.0_f64;
     let mut macos_concurrent_jobs_per_run = 0_usize;
     let mut self_hosted_or_microvm_jobs_per_run = 0_usize;
     let mut true_self_hosted_jobs_per_run = 0_usize;
@@ -5757,11 +5758,14 @@ fn analyze_path_with_telemetry_internal(
         }
         if j.uploads_artifacts {
             jobs_uploading_artifacts += j.matrix_combination_count;
+            let w = (j.matrix_combination_count.max(1) as f64)
+                * j.effective_monthly_runs(monthly_runs).max(1.0);
             if let Some(d) = j.artifact_retention_days {
-                let w = (j.matrix_combination_count.max(1) as f64)
-                    * j.effective_monthly_runs(monthly_runs).max(1.0);
                 weighted_ret_days_num += (d as f64) * w;
                 weighted_ret_days_den += w;
+            } else {
+                // No explicit retention means the platform default; it is weighed in once known below.
+                unset_upload_den += w;
             }
         } else if let Some(d) = j.artifact_retention_days {
             if weighted_ret_days_den == 0.0 {
@@ -5811,12 +5815,6 @@ fn analyze_path_with_telemetry_internal(
             self_hosted_or_microvm_jobs_per_run += j.matrix_combination_count;
         }
     }
-    let yaml_configured_retention_days: Option<u32> = if weighted_ret_days_den > 0.0 {
-        Some(((weighted_ret_days_num / weighted_ret_days_den).round() as u32).max(1))
-    } else {
-        None
-    };
-
     // Use provider_plugin's exact free-tier pool math so Larger Runners do NOT inflate OS-weighted pool mins (Fixes Bug #6)
     let os_weighted_free_tier_mins_per_run = invoice_receipt.os_weighted_pool_mins_per_run;
     let monthly_os_weighted_free_tier_mins = invoice_receipt.monthly_os_weighted_pool_mins;
@@ -5902,13 +5900,19 @@ fn analyze_path_with_telemetry_internal(
     } else {
         90
     };
-    let configured_retention_days = yaml_configured_retention_days.unwrap_or({
-        if usage.artifact_retention_days != 30 {
-            usage.artifact_retention_days
-        } else {
-            default_retention_days
-        }
-    });
+    // Upload steps with no explicit retention keep the platform default, so they count in the average.
+    let unset_retention_days = if usage.artifact_retention_days != 30 {
+        usage.artifact_retention_days
+    } else {
+        default_retention_days
+    };
+    let total_ret_den = weighted_ret_days_den + unset_upload_den;
+    let configured_retention_days = if total_ret_den > 0.0 {
+        let num = weighted_ret_days_num + unset_upload_den * unset_retention_days as f64;
+        ((num / total_ret_den).round() as u32).max(1)
+    } else {
+        unset_retention_days
+    };
     let monthly_created_gb = if jobs.is_empty() || !any_artifacts {
         0.0
     } else {
@@ -8277,5 +8281,38 @@ mod tests {
         parse_gitlab_or_other_ci(&path, "bitbucket-pipelines.yml", "bitbucket-1x", &mut jobs);
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(jobs.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod retention_default_tests {
+    use super::analyze_path;
+    use std::fs;
+
+    fn fixture(tag: &str, wf: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("minici_retention_{}_{}", tag, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        fs::write(dir.join(".github/workflows/ci.yml"), wf).unwrap();
+        dir
+    }
+
+    #[test]
+    fn unset_upload_step_counts_at_platform_default() {
+        // One upload pins 3 days; the other keeps the 90-day default. The average must not collapse to 3.
+        let wf = "name: ci\non: [push]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n          retention-days: 3\n          name: a\n          path: a/\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n          name: b\n          path: b/\n";
+        let dir = fixture("mixed", wf);
+        let days = analyze_path(&dir, None).cost_components.configured_retention_days;
+        let _ = fs::remove_dir_all(&dir);
+        assert!(days > 3, "unset upload step must count at the 90d default, got {days}");
+    }
+
+    #[test]
+    fn explicit_only_retention_is_unchanged() {
+        let wf = "name: ci\non: [push]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n          retention-days: 7\n          name: a\n          path: a/\n";
+        let dir = fixture("explicit", wf);
+        let days = analyze_path(&dir, None).cost_components.configured_retention_days;
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(days, 7);
     }
 }
