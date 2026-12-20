@@ -13,4 +13,12 @@
 - Founder confirmation: not needed for the record. The agent resolved licence and version from the source above. Founder may still sign off.
 
 ## Ollama dependency
-See TASK-007 (not yet run).
+
+Result: NOT PROVEN. No evidence that ollaya calls Ollama.
+
+- Sampling: while one classifier request ran (`POST http://127.0.0.1:11435/v1/systemone`, HTTP 200, 1.2 s), `lsof -nP -a -p 68784 -iTCP` was sampled 60 times. No socket went to `127.0.0.1:11434`. Only the listener on 11435 and an internal loopback pair appeared.
+- Binary: the strings in `/usr/local/bin/ollaya` include `OLLAYA_HOST`, `OLLAYA_MODELS`, `OLLAYA_DEVICE` and similar settings, but no upstream setting for Ollama.
+- Stop test: NOT RUN. The Ollama process (PID 3170, 127.0.0.1:11434) is not one this work started, so it was not stopped.
+- Side finding: the sample request returned `choice=developer_wait_and_flake_drag` with confidence 0.7874. The CLI threshold is 0.80, so the CLI would reject that answer and fall back to the deterministic rules.
+
+Conclusion: not proven. To settle it fully, stop Ollama in a window you choose, then re-run the same request and confirm it still answers.
