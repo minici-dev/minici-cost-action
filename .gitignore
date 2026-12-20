@@ -21,3 +21,4 @@ test_artifacts/casts/*
 /tunnel-token.txt
 *.mp4
 *.env
+launch_packs/

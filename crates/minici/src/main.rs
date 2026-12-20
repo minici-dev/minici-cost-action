@@ -2468,11 +2468,12 @@ fn print_subcommand_help(sub: &str) {
              Scaffold .minici/hooks.json (PreToolUse/PostToolUse), .mcp.json, and .github/workflows/minici-cost.yml."
         ),
         "launch-pack" => println!(
-            "Usage: minici launch-pack [--feature <NAME>] [--out-file <FILE>]\n\n\
+            "Usage: minici launch-pack --out <DIR> [--feature <NAME>] [--out-file <FILE>]\n\n\
              Generate launch and partner-profile Markdown for a feature.\n\n\
              OPTIONS:\n\
+               --out <DIR>                    Required. Directory to write F3_RECEIPT_LAUNCH_PROFILES.md into\n\
                --feature <NAME>               Feature name to write the pack about\n\
-               --out-file <FILE>              Write Markdown to a file instead of stdout"
+               --out-file <FILE>              Write Markdown to this exact file path"
         ),
         "login" => println!(
             "Usage: minici login [KEY] [OPTIONS]\n\n\
@@ -4900,7 +4901,7 @@ fn main() {
 
         "launch-pack" => {
             let mut feature = "cost-receipt".to_string();
-            let mut out_file = PathBuf::from("launch_packs/F3_RECEIPT_LAUNCH_PROFILES.md");
+            let mut out_file: Option<PathBuf> = None;
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
@@ -4910,9 +4911,15 @@ fn main() {
                             i += 1;
                         }
                     }
+                    "--out" => {
+                        if i + 1 < rest.len() {
+                            out_file = Some(PathBuf::from(&rest[i + 1]).join("F3_RECEIPT_LAUNCH_PROFILES.md"));
+                            i += 1;
+                        }
+                    }
                     "--out-file" => {
                         if i + 1 < rest.len() {
-                            out_file = PathBuf::from(&rest[i + 1]);
+                            out_file = Some(PathBuf::from(&rest[i + 1]));
                             i += 1;
                         }
                     }
@@ -4920,6 +4927,11 @@ fn main() {
                 }
                 i += 1;
             }
+            // Never default into the working directory: an explicit target is required.
+            let Some(out_file) = out_file else {
+                eprintln!("launch-pack needs --out <dir>. Default target would be launch_packs/ (not written). Nothing written.");
+                std::process::exit(2);
+            };
             let sample = analyze_path(Path::new("."), None);
             let content =
                 generate_post_tool_use_launch_pack(&feature, sample.execution_time_us.max(180));
