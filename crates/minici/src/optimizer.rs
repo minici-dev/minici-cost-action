@@ -2460,6 +2460,21 @@ pub struct PipelineIr {
     pub jobs: Vec<JobIr>,
 }
 
+/// Targets `minici migrate --to` understands. Anything else is refused rather than passed through.
+pub fn is_known_migrate_target(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "aws-ec2" | "aws-spot" | "spot" | "gcp-spot" | "azure-spot" | "self-hosted"
+            | "gitlab" | "gitlab-ci" | "azure" | "azure-devops" | "azure-pipelines"
+            | "gcp" | "cloudbuild" | "cloud-build" | "gcp-cloud-build"
+            | "codebuild" | "aws-codebuild" | "github" | "github-actions" | "circleci"
+            | "bitbucket" | "bitbucket-pipelines" | "buildkite" | "blacksmith"
+            | "high-speed" | "warpbuild" | "buildjet" | "depot" | "namespace"
+            | "runs-on" | "runson" | "macos-m2pro" | "macos-arm64" | "ubuntu-arm64"
+            | "github-arm64" | "arm64" | "ubuntu-24.04-arm" | "ubuntu-slim" | "slim"
+    )
+}
+
 pub fn is_ci_platform_target(canonical_target: &str) -> bool {
     matches!(
         canonical_target,
@@ -4285,5 +4300,20 @@ jobs:
         assert!(!current_content.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod migrate_target_tests {
+    use super::is_known_migrate_target;
+
+    #[test]
+    fn known_migrate_targets_are_accepted_and_typos_refused() {
+        for t in ["github-arm64", "ARM64", " gitlab ", "aws-spot", "slim", "ubuntu-24.04-arm"] {
+            assert!(is_known_migrate_target(t), "{t} should be accepted");
+        }
+        for t in ["not-a-platform", "", "github-arm65", "arm"] {
+            assert!(!is_known_migrate_target(t), "{t} should be refused");
+        }
     }
 }

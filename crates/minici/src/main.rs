@@ -607,6 +607,27 @@ fn extract_json_str(raw: &str, key: &str) -> Option<String> {
 
 /// Resolves a local path, a remote Git URL (`https://github.com/owner/repo` or `owner/repo`),
 /// or a local Git branch/ref (`main`, `HEAD~1`, `origin/main`) into a persistent cached or local directory.
+/// Exits 2 when a local path argument does not exist. URLs and owner/repo specs pass through.
+fn exit_if_missing_local_path(raw: &str, flag: &str) {
+    if !Path::new(raw).exists() && !is_remote_repo_spec(raw) {
+        eprintln!("MiniCI: {flag} `{raw}` does not exist.");
+        std::process::exit(2);
+    }
+}
+
+/// A `--compare-to` / `--base-path` value is a git ref (e.g. `HEAD`) unless it reads like a path.
+fn looks_like_path(raw: &str) -> bool {
+    raw == "." || raw.starts_with('/') || raw.starts_with("./") || raw.starts_with("../") || raw.starts_with('~')
+}
+
+/// Exits 2 on a tier name the pricing model does not know, instead of silently using the default.
+fn exit_if_unknown_tier(tier: &str) {
+    if !matches!(tier, "auto" | "free" | "pro" | "team" | "enterprise" | "paid") {
+        eprintln!("MiniCI: unknown --tier `{tier}`. Use auto, free, pro, team, enterprise or paid.");
+        std::process::exit(2);
+    }
+}
+
 fn is_remote_repo_spec(raw_spec: &str) -> bool {
     let is_url = raw_spec.starts_with("https://")
         || raw_spec.starts_with("http://")
@@ -2772,6 +2793,7 @@ fn main() {
                 }
                 i += 1;
             }
+            exit_if_missing_local_path(&path.to_string_lossy(), "--path");
             let report = load_or_analyze_ext(&path, None, false, format == "json");
             let output = match format.as_str() {
                 "slack" => render_slack_mrkdwn_anomalies(&report),
@@ -2923,6 +2945,17 @@ fn main() {
                 dev_hourly_rate_usd: dev_hourly_rate,
                 ..Default::default()
             };
+
+            if !matches!(format.as_str(), "table" | "markdown" | "md" | "json" | "html" | "htm" | "csv" | "slack") {
+                eprintln!("MiniCI: unknown --format `{}`. Use table, markdown, json, html, csv or slack.", format);
+                std::process::exit(2);
+            }
+            exit_if_unknown_tier(&cfg.tier);
+            let raw_path = path.to_string_lossy().into_owned();
+            if !path.exists() && !is_remote_repo_spec(&raw_path) {
+                eprintln!("MiniCI: path `{}` does not exist.", raw_path);
+                std::process::exit(2);
+            }
 
             if benchmark {
                 let raw_s = path.to_str().unwrap_or(".");
@@ -3224,6 +3257,11 @@ fn main() {
                 i += 1;
             }
 
+            exit_if_missing_local_path(&path.to_string_lossy(), "--head-path");
+            if looks_like_path(&compare_to.to_string_lossy()) {
+                exit_if_missing_local_path(&compare_to.to_string_lossy(), "--base-path");
+            }
+            exit_if_unknown_tier(&tier);
             let usage_opt = if custom_usage {
                 Some(UsageConfig {
                     tier,
@@ -4016,7 +4054,7 @@ fn main() {
                     arg if !arg.starts_with('-') => {
                         target_mode = arg.to_string();
                     }
-                    _ => {}
+                    arg => eprintln!("MiniCI: unknown flag `{}` ignored; check the spelling (a typo such as --aply does not apply changes).", arg),
                 }
                 i += 1;
             }
@@ -4041,6 +4079,21 @@ fn main() {
                     }
                     path = resolved;
                 }
+                if !is_remote_repo_spec(&raw_target) {
+                    eprintln!("MiniCI: path `{}` does not exist.", raw_target);
+                    std::process::exit(2);
+                }
+            }
+            if sub == "migrate" && !optimizer::is_known_migrate_target(&target_mode) {
+                eprintln!(
+                    "MiniCI: unknown migrate target `{}`. Run `minici migrate --help` for valid targets.",
+                    target_mode
+                );
+                std::process::exit(2);
+            }
+            if !matches!(format.as_str(), "table" | "json" | "markdown" | "md" | "slack") {
+                eprintln!("MiniCI: unknown --format `{}`. Use table, json, markdown or slack.", format);
+                std::process::exit(2);
             }
             let plan = optimizer::run_surgical_optimizer_with_opts(
                 &path,
@@ -4104,6 +4157,10 @@ fn main() {
                     _ => {}
                 }
                 i += 1;
+            }
+            exit_if_missing_local_path(&path.to_string_lossy(), "--path");
+            if let Some(base) = compare_to.as_ref().filter(|b| looks_like_path(&b.to_string_lossy())) {
+                exit_if_missing_local_path(&base.to_string_lossy(), "--compare-to");
             }
             let raw_s = path.to_str().unwrap_or(".");
             let (res_dir, cleanup, _) = resolve_target_to_dir_ext(raw_s, false, true);
