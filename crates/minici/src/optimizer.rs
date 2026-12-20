@@ -2553,6 +2553,11 @@ pub fn is_known_migrate_target(raw: &str) -> bool {
     )
 }
 
+/// True when a shrink would raise total monthly cost (compute plus artifact storage) by more than a cent.
+fn shrink_cost_rose(base_compute: f64, base_storage: f64, head_compute: f64, head_storage: f64) -> bool {
+    head_compute + head_storage > base_compute + base_storage + 0.01
+}
+
 pub fn is_ci_platform_target(canonical_target: &str) -> bool {
     matches!(
         canonical_target,
@@ -3959,7 +3964,14 @@ pub fn run_surgical_optimizer_with_opts(
         canonical_target,
         "github-arm64" | "ubuntu-arm64" | "arm64" | "ubuntu-slim" | "slim"
     );
-    if operation == "migrate"
+    // `shrink` is gated on compute plus artifact storage: it never changes runner or platform.
+    let shrink_rose = shrink_cost_rose(
+        base_report.gross_monthly_compute_cost_usd,
+        base_report.monthly_artifact_storage_vendor_usd,
+        head_report.gross_monthly_compute_cost_usd,
+        head_report.monthly_artifact_storage_vendor_usd,
+    );
+    if (operation == "migrate"
         && !is_cross_platform
         && !is_ci_platform_target(canonical_target)
         && canonical_target != "buildkite"
@@ -3967,7 +3979,8 @@ pub fn run_surgical_optimizer_with_opts(
             > base_report.gross_monthly_compute_cost_usd + 0.01
             || (native_free_pool_target
                 && head_report.net_billed_monthly_compute_cost_usd
-                    > base_report.net_billed_monthly_compute_cost_usd + 0.01))
+                    > base_report.net_billed_monthly_compute_cost_usd + 0.01)))
+        || (operation == "shrink" && shrink_rose)
     {
         all_edits.clear();
         files_modified = 0;
@@ -4482,5 +4495,20 @@ mod migrate_target_tests {
         for t in ["not-a-platform", "", "github-arm65", "arm"] {
             assert!(!is_known_migrate_target(t), "{t} should be refused");
         }
+    }
+}
+
+#[cfg(test)]
+mod shrink_gate_tests {
+    use super::shrink_cost_rose;
+
+    #[test]
+    fn gate_counts_storage_not_only_compute() {
+        // Compute falls but storage rises by more: total cost went up, so the gate must trip.
+        assert!(shrink_cost_rose(100.0, 10.0, 99.5, 11.0));
+        // Compute and storage both fall: no trip.
+        assert!(!shrink_cost_rose(100.0, 10.0, 99.5, 9.0));
+        // A change within one cent is not a rise.
+        assert!(!shrink_cost_rose(100.0, 10.0, 100.0, 10.005));
     }
 }
