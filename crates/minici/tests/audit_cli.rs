@@ -184,3 +184,10 @@ fn cloud_price_provider_conflicting_with_type_prefix_exits_2() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("does not belong"));
 }
+
+#[test]
+fn sync_missing_billing_csv_exits_2() {
+    let out = minici(&["sync", "--billing-csv", "/definitely/not/here/billing.csv"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--billing-csv"));
+}

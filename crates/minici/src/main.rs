@@ -3858,6 +3858,9 @@ fn main() {
                 }
                 i += 1;
             }
+            if let Some(ref csv) = billing_csv {
+                exit_if_missing_local_path(&csv.to_string_lossy(), "--billing-csv");
+            }
             let target_spec = if path_explicit {
                 path.to_string_lossy().to_string()
             } else {
