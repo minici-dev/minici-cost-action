@@ -35,7 +35,7 @@ jobs:
       - name: Generate CycloneDX SBOM
         run: |
           cd crates/minici
-          cargo cyclonedx --format json --output-pattern json
+          cargo cyclonedx --format json
           ls -la minici.cdx.json
 
       - name: Upload SBOM Artifact
