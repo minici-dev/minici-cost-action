@@ -867,14 +867,13 @@ fn deterministic_cli_regression_matrix_covers_offline_commands_and_flags() {
             ]),
         ),
         (
-            "cloud sync policy without key".to_string(),
+            "cloud sync without key skips".to_string(),
             cli_args(&[
                 "cloud-sync",
                 "--path",
                 &repo_path,
                 "--compare-to",
                 &base_path,
-                "--enforce-policy",
                 "--format",
                 "json",
             ]),

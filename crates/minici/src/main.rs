@@ -5042,6 +5042,11 @@ fn main() {
             let (saved_k, saved_u) = load_saved_cloud_credentials();
             let api_url = api_url_override.unwrap_or(saved_u);
             let Some(cloud_key) = key_override.or(saved_k) else {
+                // Policy can't be checked without a key, so fail closed instead of passing silently.
+                if enforce_policy {
+                    eprintln!("MiniCI: --enforce-policy needs a key; set MINICI_KEY or run `minici login <KEY>`.");
+                    std::process::exit(2);
+                }
                 if !quiet {
                     eprintln!("ℹ️ No MINICI_KEY configured — skipping optional cloud ledger sync (`minici login <KEY>`).");
                 }

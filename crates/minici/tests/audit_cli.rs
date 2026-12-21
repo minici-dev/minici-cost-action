@@ -191,3 +191,19 @@ fn sync_missing_billing_csv_exits_2() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--billing-csv"));
 }
+
+#[test]
+fn cloud_sync_enforce_policy_without_key_exits_2() {
+    let home = std::env::temp_dir().join(format!("minici_audit_home_{}", std::process::id()));
+    let _ = fs::create_dir_all(&home);
+    let out = Command::new(env!("CARGO_BIN_EXE_minici"))
+        .args(["cloud-sync", "--enforce-policy", "--path", "."])
+        .env_remove("MINICI_KEY")
+        .env_remove("MINICI_CLOUD_KEY")
+        .env("HOME", &home)
+        .output()
+        .expect("run minici");
+    let _ = fs::remove_dir_all(&home);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--enforce-policy needs a key"));
+}
