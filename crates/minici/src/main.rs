@@ -7677,6 +7677,8 @@ jobs:
         assert!(gen_manifest.is_file(), "Generated rust-everywhere Cargo.toml must exist on disk");
         let build_status = Command::new("cargo")
             .args(["build", "--release", "--manifest-path", &gen_manifest.to_string_lossy(), "--quiet"])
+            // The binary is read from `target/` beside the manifest; an inherited CARGO_TARGET_DIR would move it.
+            .env_remove("CARGO_TARGET_DIR")
             .status()
             .expect("cargo build on generated rust-everywhere crate");
         assert!(build_status.success(), "Generated rust-everywhere crate must compile cleanly in release mode");
