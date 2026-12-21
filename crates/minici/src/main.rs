@@ -4222,6 +4222,14 @@ fn main() {
                     quote.source
                 );
             }
+            // The fallback rate is a per-vCPU guess; don't print it as a quote for a type we don't know.
+            if quote.source == "embedded_seed"
+                && catalog::lookup_infracost_cloud_spec(&quote.instance_type).is_none()
+                && catalog::lookup_seeded_cloud_spec(&quote.instance_type).is_none()
+            {
+                eprintln!("MiniCI: unknown {} instance `{}`; no catalog price. Check the type name.", quote.vendor, quote.instance_type);
+                std::process::exit(2);
+            }
             if format == "json" {
                 println!(
                     "{{\"cloud\":\"{}\",\"instance_type\":\"{}\",\"region\":\"{}\",\"on_demand_hourly_usd\":{:.4},\"spot_hourly_usd\":{:.4},\"rate_per_min_usd\":{:.5},\"source\":\"{}\"}}",

@@ -138,3 +138,18 @@ fn valid_tier_is_accepted() {
 fn serde_free_json_has_key(stdout: &[u8], key: &str) -> bool {
     String::from_utf8_lossy(stdout).contains(&format!("\"{key}\""))
 }
+
+#[test]
+fn cloud_price_unknown_instance_exits_2_without_quote() {
+    let out = minici(&["cloud-price", "zz9-plural-unknown.99xlarge", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown aws instance"));
+}
+
+#[test]
+fn cloud_price_known_instance_still_quotes() {
+    let out = minici(&["cloud-price", "c7g.xlarge", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"instance_type\""));
+}
