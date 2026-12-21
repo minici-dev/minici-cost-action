@@ -620,6 +620,13 @@ fn looks_like_path(raw: &str) -> bool {
     raw == "." || raw.starts_with('/') || raw.starts_with("./") || raw.starts_with("../") || raw.starts_with('~')
 }
 
+/// Warns on a flag the verb does not parse, so a typo is not silently dropped. Positionals pass.
+fn warn_unknown_flag(verb: &str, arg: &str) {
+    if arg.starts_with('-') {
+        eprintln!("MiniCI: unknown flag `{arg}` ignored for `{verb}`; check the spelling.");
+    }
+}
+
 /// Exits 2 on a tier name the pricing model does not know, instead of silently using the default.
 fn exit_if_unknown_tier(tier: &str) {
     if !matches!(tier, "auto" | "free" | "pro" | "team" | "enterprise" | "paid") {
@@ -2789,7 +2796,7 @@ fn main() {
                             i += 1;
                         }
                     }
-                    _ => {}
+                    other => warn_unknown_flag("anomalies", other),
                 }
                 i += 1;
             }
@@ -2933,7 +2940,7 @@ fn main() {
                         print_help();
                         return;
                     }
-                    _ => {}
+                    other => warn_unknown_flag("breakdown", other),
                 }
                 i += 1;
             }
@@ -3252,7 +3259,7 @@ fn main() {
                     "--ascii" | "--no-unicode" => {
                         env::set_var("MINICI_ASCII", "1");
                     }
-                    _ => {}
+                    other => warn_unknown_flag("diff", other),
                 }
                 i += 1;
             }
@@ -3432,7 +3439,7 @@ fn main() {
                     arg if !arg.starts_with('-') => {
                         platform = arg.to_string();
                     }
-                    _ => {}
+                    other => warn_unknown_flag("comment", other),
                 }
                 i += 1;
             }
@@ -3760,7 +3767,7 @@ fn main() {
                         }
                     }
                     "--offline" => probe_live = false,
-                    _ => {}
+                    other => warn_unknown_flag("permissions", other),
                 }
                 i += 1;
             }
@@ -3854,7 +3861,7 @@ fn main() {
                             i += 1;
                         }
                     }
-                    _ => {}
+                    other => warn_unknown_flag("sync", other),
                 }
                 i += 1;
             }
@@ -4157,7 +4164,7 @@ fn main() {
                     other if !other.starts_with('-') => {
                         q_words.push(other.to_string());
                     }
-                    _ => {}
+                    other => warn_unknown_flag("ask", other),
                 }
                 i += 1;
             }
@@ -4220,7 +4227,7 @@ fn main() {
                         }
                     }
                     arg if !arg.starts_with('-') => instance = arg.to_string(),
-                    _ => {}
+                    other => warn_unknown_flag("cloud-price", other),
                 }
                 i += 1;
             }
@@ -4349,7 +4356,7 @@ fn main() {
                             i += 1;
                         }
                     }
-                    _ => {}
+                    other => warn_unknown_flag("telemetry", other),
                 }
                 i += 1;
             }
@@ -4808,7 +4815,7 @@ fn main() {
                     arg if !arg.starts_with('-') && key_arg.is_none() => {
                         key_arg = Some(arg.to_string());
                     }
-                    _ => {}
+                    other => warn_unknown_flag("login", other),
                 }
                 i += 1;
             }
@@ -4902,7 +4909,7 @@ fn main() {
                     }
                     "--quiet" | "-q" => quiet = true,
                     arg if !arg.starts_with('-') => path = PathBuf::from(arg),
-                    _ => {}
+                    other => warn_unknown_flag("share", other),
                 }
                 i += 1;
             }
@@ -5034,7 +5041,7 @@ fn main() {
                         }
                     }
                     "--quiet" | "-q" => quiet = true,
-                    _ => {}
+                    other => warn_unknown_flag("cloud-sync", other),
                 }
                 i += 1;
             }
@@ -5152,7 +5159,7 @@ fn main() {
                             i += 1;
                         }
                     }
-                    _ => {}
+                    other => warn_unknown_flag("launch-pack", other),
                 }
                 i += 1;
             }

@@ -207,3 +207,25 @@ fn cloud_sync_enforce_policy_without_key_exits_2() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--enforce-policy needs a key"));
 }
+
+#[test]
+fn unknown_flag_warns_for_every_flag_parsing_verb() {
+    for verb in [
+        "anomalies", "breakdown", "comment", "permissions", "sync", "ask", "cloud-price", "telemetry",
+        "login", "share", "cloud-sync", "launch-pack", "diff",
+    ] {
+        let out = minici(&[verb, "--bogus-flag"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(&format!("unknown flag `--bogus-flag` ignored for `{verb}`")),
+            "{verb}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn documented_flag_does_not_warn() {
+    let out = minici(&["cloud-price", "--region", "us-east-1", "--format", "json"]);
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("unknown flag"));
+    assert_eq!(out.status.code(), Some(0));
+}
