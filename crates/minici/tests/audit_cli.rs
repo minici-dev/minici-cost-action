@@ -153,3 +153,34 @@ fn cloud_price_known_instance_still_quotes() {
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).contains("\"instance_type\""));
 }
+
+#[test]
+fn cloud_price_provider_and_type_flags_are_honored() {
+    let out = minici(&["cloud-price", "--provider", "gcp", "--type", "n2-standard-4", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\"cloud\":\"gcp\""), "{stdout}");
+    assert!(stdout.contains("\"instance_type\":\"n2-standard-4\""), "{stdout}");
+}
+
+#[test]
+fn cloud_price_provider_prefixes_the_type_it_was_given() {
+    // c7g.xlarge is an AWS type; under --provider gcp it must be priced as a gcp type, not aws.
+    let out = minici(&["cloud-price", "--provider", "gcp", "--type", "c7g.xlarge", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"cloud\":\"gcp\""));
+}
+
+#[test]
+fn cloud_price_unknown_provider_exits_2() {
+    let out = minici(&["cloud-price", "--provider", "oracle", "--type", "c7g.xlarge"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown --provider"));
+}
+
+#[test]
+fn cloud_price_provider_conflicting_with_type_prefix_exits_2() {
+    let out = minici(&["cloud-price", "--provider", "azure", "--type", "aws-c7g.xlarge"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("does not belong"));
+}
