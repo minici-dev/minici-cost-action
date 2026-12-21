@@ -4763,6 +4763,9 @@ fn main() {
                     "--logout" => logout = true,
                     "--status" => status_only = true,
                     "--quiet" | "-q" => quiet = true,
+                    // `minici login status` / `minici login logout` are subcommands, never a license key.
+                    "status" if key_arg.is_none() => status_only = true,
+                    "logout" if key_arg.is_none() => logout = true,
                     arg if !arg.starts_with('-') && key_arg.is_none() => {
                         key_arg = Some(arg.to_string());
                     }
