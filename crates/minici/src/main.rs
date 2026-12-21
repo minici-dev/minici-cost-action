@@ -4859,12 +4859,17 @@ fn main() {
                         }
                     }
                     "--quiet" | "-q" => quiet = true,
+                    arg if !arg.starts_with('-') => path = PathBuf::from(arg),
                     _ => {}
                 }
                 i += 1;
             }
             let (saved_k, saved_u) = load_saved_cloud_credentials();
             let api_url = api_url_override.unwrap_or(saved_u);
+            if !path.exists() && !is_remote_repo_spec(&path.to_string_lossy()) {
+                eprintln!("MiniCI: share path `{}` does not exist; nothing uploaded.", path.display());
+                std::process::exit(2);
+            }
             let Some(cloud_key) = key_override.or(saved_k) else {
                 let checkout_url = polar_checkout_url();
                 eprintln!(
