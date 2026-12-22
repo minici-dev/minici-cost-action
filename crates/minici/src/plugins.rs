@@ -312,7 +312,7 @@ pub fn run_plugin_command(args: &[String]) -> i32 {
         }
         _ => {
             eprintln!("error: unknown plugin action '{}'. Usage: minici plugin [list | install <name> | remove <name>]", sub);
-            1
+            2
         }
     }
 }

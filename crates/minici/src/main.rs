@@ -3470,7 +3470,24 @@ fn main() {
                     "--no-suggest-fixes" => suggest_fixes = false,
                     "--quiet" | "-q" => quiet = true,
                     arg if !arg.starts_with('-') => {
-                        platform = arg.to_string();
+                        let low = arg.to_ascii_lowercase();
+                        if matches!(
+                            low.as_str(),
+                            "github"
+                                | "github-actions"
+                                | "gitlab"
+                                | "gitlab-ci"
+                                | "slack"
+                                | "bitbucket"
+                                | "bitbucket-pipelines"
+                        ) {
+                            platform = low;
+                        } else {
+                            eprintln!(
+                                "error: unknown platform `{arg}` for `minici comment`. Supported platforms: github, gitlab, slack, bitbucket."
+                            );
+                            std::process::exit(2);
+                        }
                     }
                     other => warn_unknown_flag("comment", other),
                 }
@@ -3800,6 +3817,12 @@ fn main() {
                         }
                     }
                     "--offline" => probe_live = false,
+                    arg if !arg.starts_with('-') => {
+                        eprintln!(
+                            "error: unknown command `{arg}` for `minici permissions`. Usage: minici permissions [check|audit|consent] [OPTIONS]"
+                        );
+                        std::process::exit(2);
+                    }
                     other => warn_unknown_flag("permissions", other),
                 }
                 i += 1;
@@ -4402,6 +4425,12 @@ fn main() {
                             i += 1;
                         }
                     }
+                    arg if !arg.starts_with('-') => {
+                        eprintln!(
+                            "error: unknown command `{arg}` for `minici telemetry`. Usage: minici telemetry pull [OPTIONS]"
+                        );
+                        std::process::exit(2);
+                    }
                     other => warn_unknown_flag("telemetry", other),
                 }
                 i += 1;
@@ -4679,7 +4708,7 @@ fn main() {
                     "✅ Reset live pricing overrides ({}) back to official 2026 baseline rates.",
                     ov_path.display()
                 );
-            } else {
+            } else if action == "list" || action.starts_with('-') || rest.is_empty() {
                 let mut filter_opt: Option<String> = None;
                 let mut k = 0usize;
                 while k < rest.len() {
@@ -4690,6 +4719,11 @@ fn main() {
                     k += 1;
                 }
                 println!("{}", catalog::catalog_to_json_filtered(filter_opt.as_deref()));
+            } else {
+                eprintln!(
+                    "error: unknown command `{action}` for `minici catalog`. Usage: minici catalog [list|sync|set|reset] [OPTIONS]"
+                );
+                std::process::exit(2);
             }
         }
 
