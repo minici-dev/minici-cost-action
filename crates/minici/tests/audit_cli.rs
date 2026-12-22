@@ -229,3 +229,20 @@ fn documented_flag_does_not_warn() {
     assert!(!String::from_utf8_lossy(&out.stderr).contains("unknown flag"));
     assert_eq!(out.status.code(), Some(0));
 }
+
+#[test]
+fn plugin_install_does_not_report_success_without_a_binary() {
+    let home = std::env::temp_dir().join(format!("minici_plugin_install_{}", std::process::id()));
+    fs::create_dir_all(&home).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_minici"))
+        .args(["plugin", "install", "yaml-fixer"])
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .current_dir(&home)
+        .output()
+        .expect("run minici");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("does not download binaries"), "stderr: {err}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("registered successfully"));
+}
