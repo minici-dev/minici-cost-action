@@ -42,3 +42,20 @@ fn telemetry_pull_that_cannot_fetch_exits_1() {
     assert!(stderr.contains("telemetry pull --repo failed"), "stderr: {stderr}");
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn sync_live_fetch_that_cannot_fetch_exits_1() {
+    let home = temp_home("sync");
+    let out = Command::new(env!("CARGO_BIN_EXE_minici"))
+        .args(["sync", "--path"])
+        .arg(&home)
+        .args(["--gitlab", "gitlab-org/gitlab-runner", "--days", "7", "--max-runs", "5"])
+        .env("HOME", &home)
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("https_proxy", "http://127.0.0.1:9")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run minici");
+    assert_eq!(out.status.code(), Some(1), "stdout: {}", String::from_utf8_lossy(&out.stdout));
+    let _ = fs::remove_dir_all(&home);
+}

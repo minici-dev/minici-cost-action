@@ -3916,6 +3916,7 @@ fn main() {
             if let Some(ref gl) = gitlab_proj {
                 let csv_dest = path.join(".minici").join("gitlab_telemetry.csv");
                 let result = telemetry::pull_gitlab_telemetry_csv(gl, &csv_dest);
+                let live_failed = result.is_err();
                 if result.is_ok() {
                     if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(gl)) {
                         let _ = snap.save_lockfile(&path);
@@ -3933,9 +3934,13 @@ fn main() {
                         result
                     )
                 );
+                if live_failed {
+                    std::process::exit(1);
+                }
             } else if let Some(ref bb) = bitbucket_slug {
                 let csv_dest = path.join(".minici").join("bitbucket_telemetry.csv");
                 let result = telemetry::pull_bitbucket_telemetry_csv(bb, &csv_dest);
+                let live_failed = result.is_err();
                 if result.is_ok() {
                     if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(bb)) {
                         let _ = snap.save_lockfile(&path);
@@ -3953,10 +3958,14 @@ fn main() {
                         result
                     )
                 );
+                if live_failed {
+                    std::process::exit(1);
+                }
             } else if let Some(ref cc) = circleci_slug {
                 let csv_dest = path.join(".minici").join("circleci_telemetry.csv");
                 let win_str = window_days.to_string();
                 let result = telemetry::pull_circleci_telemetry_csv(cc, &win_str, &csv_dest);
+                let live_failed = result.is_err();
                 if result.is_ok() {
                     if let Ok(snap) = telemetry::parse_universal_billing_csv(&csv_dest, Some(cc)) {
                         let _ = snap.save_lockfile(&path);
@@ -3974,6 +3983,9 @@ fn main() {
                         result
                     )
                 );
+                if live_failed {
+                    std::process::exit(1);
+                }
             } else if let Some(ref csv_file) = billing_csv {
                 let csv_slug = repo_slug
                     .clone()
@@ -4029,6 +4041,7 @@ fn main() {
                         } else {
                             println!("✓ minici sync: offline fallback active for `{}` ({})", slug, e);
                         }
+                        std::process::exit(1);
                     }
                 }
             }
