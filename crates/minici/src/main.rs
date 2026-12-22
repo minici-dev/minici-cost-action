@@ -2667,7 +2667,7 @@ fn print_subcommand_help(sub: &str) -> bool {
              Structural CI log scanner, root-cause extractor and telemetry aggregator."
         ),
         "bisector" => println!(
-            "Usage: minici bisector <run | comment | doctor> [OPTIONS]\n\n\
+            "Usage: minici bisector <bisect | demo | merge-tree-check | comment | mcp | init-hooks | self-update> [OPTIONS]\n\n\
              O(log2 N) merge-tree binary search to isolate regression culprit commits."
         ),
         "hermit" => println!(

@@ -36,3 +36,12 @@ fn hermit_forwards_to_the_plugin_binary_not_unknown_command() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("unknown command `hermit`"), "hermit is not wired: {stderr}");
 }
+
+#[test]
+fn bisector_help_lists_only_verbs_the_binary_accepts() {
+    // minici forwards `bisector <verb>` to minici-bisector, so the help must name those verbs, not `run` or `doctor`.
+    let out = run(&["bisector", "--help"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("bisect | demo | merge-tree-check | comment | mcp | init-hooks | self-update"), "{stdout}");
+    assert!(!stdout.contains("<run | comment | doctor>"), "{stdout}");
+}
