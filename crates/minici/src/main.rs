@@ -2405,8 +2405,28 @@ fn parse_non_negative_finite_f64(raw: &str, flag_name: &str, default_val: f64) -
     }
 }
 
-fn print_subcommand_help(sub: &str) {
+/// A typo'd verb must fail the CI step, not print help and succeed.
+fn exit_unknown_command(sub: &str) -> ! {
+    eprintln!("error: unknown command `{sub}`. Run `minici --help` for the list of commands.");
+    print_help();
+    std::process::exit(2);
+}
+
+/// Returns false for a verb with no help text, so the caller can fail instead of printing general help.
+fn print_subcommand_help(sub: &str) -> bool {
     match sub {
+        "breakdown" => println!(
+            "Usage: minici breakdown [OPTIONS]\n\n\
+             Per-workflow CI cost breakdown from the run history (the default verb).\n\n\
+             OPTIONS:\n\
+               --path, --repo <PATH>          Target repository root [default: .]\n\
+               --format <table|json>          Output format [default: table]\n\
+               --out-file <FILE>              Write the report to a file\n\
+               --tier <auto|free|pro|team|enterprise|paid>  Pricing tier [default: auto]\n\
+               --window-days <N>              History window in days [default: 30]\n\
+               --billing-csv <FILE>           Reconcile against a billing CSV\n\
+               --quiet, -q                    Suppress progress output"
+        ),
         "diff" => println!(
             "Usage: minici diff [OPTIONS]\n\n\
              Compare base vs PR workflows/branches/repos to isolate Pull Request CI cost & time deltas.\n\n\
@@ -2650,8 +2670,9 @@ fn print_subcommand_help(sub: &str) {
             "Usage: minici bisector <run | comment | doctor> [OPTIONS]\n\n\
              O(log2 N) merge-tree binary search to isolate regression culprit commits."
         ),
-        _ => print_help(),
+        _ => return false,
     }
+    true
 }
 
 fn render_vendor_sync_result(
@@ -2773,7 +2794,9 @@ fn main() {
     };
 
     if rest.iter().any(|a| a == "--help" || a == "-h") {
-        print_subcommand_help(sub);
+        if !print_subcommand_help(sub) {
+            exit_unknown_command(sub);
+        }
         return;
     }
 
@@ -5211,12 +5234,7 @@ fn main() {
             std::process::exit(plugins::dispatch_plugin("minici-bisector", "bisector", rest));
         }
 
-        _ => {
-            // A typo'd verb must fail the CI step, not print help and succeed.
-            eprintln!("error: unknown command `{sub}`. Run `minici --help` for the list of commands.");
-            print_help();
-            std::process::exit(2);
-        }
+        _ => exit_unknown_command(sub),
     }
 }
 
