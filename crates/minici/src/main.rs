@@ -5212,7 +5212,10 @@ fn main() {
         }
 
         _ => {
+            // A typo'd verb must fail the CI step, not print help and succeed.
+            eprintln!("error: unknown command `{sub}`. Run `minici --help` for the list of commands.");
             print_help();
+            std::process::exit(2);
         }
     }
 }
