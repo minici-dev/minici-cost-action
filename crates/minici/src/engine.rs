@@ -7083,11 +7083,10 @@ fn analyze_path_with_telemetry_internal(
         } else {
             0.65
         };
-        let red_clean = if configured_retention_days <= 14 {
-            0.15
-        } else {
-            0.40
-        };
+        let red_clean = cleanup_reduction_fraction(
+            configured_retention_days,
+            std::env::var("MINICI_CLEANUP_MODEL").as_deref() == Ok("linear"),
+        );
 
         let phases = [
             ("clone_checkout", p_clone, red_clone, 4.0_f64),
@@ -8219,9 +8218,43 @@ pub fn compute_diff(base: &BreakdownReport, head: &BreakdownReport) -> DiffRepor
     }
 }
 
+/// Share of deploy/cleanup spend a retention change removes.
+/// Default is the historical cliff (15% at <=14 days, 40% above). `linear` ramps 15%->40% over 14->30 days;
+/// the 30-day end is an assumption, not measured. Opt-in only, so the default golden baseline is unchanged.
+fn cleanup_reduction_fraction(days: u32, linear: bool) -> f64 {
+    if linear {
+        let t = ((days as f64 - 14.0) / 16.0).clamp(0.0, 1.0);
+        0.15 + 0.25 * t
+    } else if days <= 14 {
+        0.15
+    } else {
+        0.40
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_fraction_default_keeps_the_cliff() {
+        assert_eq!(cleanup_reduction_fraction(14, false), 0.15);
+        assert_eq!(cleanup_reduction_fraction(15, false), 0.40);
+    }
+
+    #[test]
+    fn cleanup_fraction_linear_is_continuous_and_monotone() {
+        assert_eq!(cleanup_reduction_fraction(14, true), 0.15);
+        assert_eq!(cleanup_reduction_fraction(30, true), 0.40);
+        assert_eq!(cleanup_reduction_fraction(90, true), 0.40);
+        let mut prev = 0.0;
+        for d in 1..=60 {
+            let f = cleanup_reduction_fraction(d, true);
+            assert!(f >= prev, "not monotone at {d}");
+            prev = f;
+        }
+        assert!((cleanup_reduction_fraction(15, true) - cleanup_reduction_fraction(14, true)).abs() < 0.02);
+    }
 
     #[test]
     fn zero_run_live_telemetry_keeps_actual_zero_and_adds_static_projection() {
