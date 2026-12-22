@@ -2769,6 +2769,12 @@ fn load_or_analyze_ext(path: &Path, cfg: Option<UsageConfig>, force_refresh: boo
     load_or_analyze_in_repo(path, None, cfg, force_refresh, quiet)
 }
 
+/// A telemetry pull that could not fetch must fail the step; a silent success hides missing data in CI.
+fn telemetry_pull_failed(flag: &str, error: &str) -> ! {
+    eprintln!("error: minici telemetry pull {flag} failed: {error}");
+    std::process::exit(1);
+}
+
 fn main() {
     let raw_args: Vec<String> = env::args().skip(1).collect();
     let mut args: Vec<String> = Vec::with_capacity(raw_args.len());
@@ -4409,23 +4415,23 @@ fn main() {
                         snap.repo_slug, snap.window_days, snap.api_calls_used, snap.etag_304_hits,
                         save_dir.display()
                     ),
-                    Err(e) => println!("✓ minici telemetry pull --repo offline fallback: {}", e),
+                    Err(e) => telemetry_pull_failed("--repo", &e),
                 }
             } else if let Some(gl) = gitlab_proj {
                 match telemetry::pull_gitlab_telemetry_csv(&gl, &out_csv) {
                     Ok(n) => println!("✅ Pulled {} GitLab CI job records -> {}", n, out_csv.display()),
-                    Err(e) => println!("✓ minici telemetry pull --gitlab offline fallback: {}", e),
+                    Err(e) => telemetry_pull_failed("--gitlab", &e),
                 }
             } else if let Some(bb) = bitbucket_slug {
                 match telemetry::pull_bitbucket_telemetry_csv(&bb, &out_csv) {
                     Ok(n) => println!("✅ Pulled {} Bitbucket Pipelines step records -> {}", n, out_csv.display()),
-                    Err(e) => println!("✓ minici telemetry pull --bitbucket offline fallback: {}", e),
+                    Err(e) => telemetry_pull_failed("--bitbucket", &e),
                 }
             } else if let Some(cc) = circleci_slug {
                 let win_str = window_days.to_string();
                 match telemetry::pull_circleci_telemetry_csv(&cc, &win_str, &out_csv) {
                     Ok(n) => println!("✅ Pulled {} CircleCI v2 workflow insights -> {}", n, out_csv.display()),
-                    Err(e) => println!("✓ minici telemetry pull --circleci offline fallback: {}", e),
+                    Err(e) => telemetry_pull_failed("--circleci", &e),
                 }
             } else {
                 println!("Usage: minici telemetry pull --repo <owner/repo> | --gitlab <group/project> | --bitbucket <workspace/repo> | --circleci <org/repo> [--days 7..365] [--out <file.csv>]");
@@ -4880,11 +4886,11 @@ fn main() {
 
             let auth_hdr = format!("Authorization: Bearer {}", k.trim());
             let me_url = format!("{}/v1/cloud/me", api_url);
-            if let Ok(out) = Command::new("curl")
+            let verified = match Command::new("curl")
                 .args(["-fsSL", "--connect-timeout", "4", "-m", "10", "-H", &auth_hdr, &me_url])
                 .output()
             {
-                if out.status.success() {
+                Ok(out) if out.status.success() => {
                     let raw = String::from_utf8_lossy(&out.stdout);
                     let plan = extract_json_str(&raw, "plan").unwrap_or_else(|| "starter".to_string());
                     let ret = extract_json_u32(&raw, "retention_days").unwrap_or(30);
@@ -4895,9 +4901,16 @@ fn main() {
                             plan, max_r, ret, api_url
                         );
                     }
-                } else if !quiet {
-                    eprintln!("⚠️ Could not verify key online against {} (saved locally for next cloud sync).", me_url);
+                    true
                 }
+                _ => false,
+            };
+            if !verified {
+                // Not a quiet-mode detail: a key that did not verify must not look like a successful login.
+                eprintln!(
+                    "error: could not verify the key against {me_url}. It is saved locally, so cloud sync will retry it. Run `minici login --logout` to remove it."
+                );
+                std::process::exit(1);
             }
         }
 
