@@ -5,7 +5,7 @@ const VERBS: &[&str] = &[
     "anomalies", "why", "breakdown", "diff", "comment", "permissions", "sync", "shrink", "migrate",
     "accelerate", "ask", "cloud-price", "telemetry", "catalog", "self-update", "upgrade", "init-hooks",
     "mcp", "login", "share", "cloud-sync", "launch-pack", "doctor", "plugin", "guard", "tia", "flaky",
-    "triage", "bisector",
+    "triage", "bisector", "hermit",
 ];
 
 fn run(args: &[&str]) -> std::process::Output {
@@ -27,4 +27,12 @@ fn unknown_verb_with_help_exits_2() {
     let out = run(&["nosuch", "--help"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("unknown command `nosuch`"));
+}
+
+#[test]
+fn hermit_forwards_to_the_plugin_binary_not_unknown_command() {
+    // With no plugin installed the expected result is "requires plugin", not "unknown command".
+    let out = run(&["hermit"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("unknown command `hermit`"), "hermit is not wired: {stderr}");
 }

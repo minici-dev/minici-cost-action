@@ -68,7 +68,7 @@ pub const KNOWN_PLUGINS: &[PluginMetadata] = &[
         tier: "Internal",
         description: "Deterministic sandbox & multi-arch eBPF syscall interposer",
         min_version: "0.3.0",
-        primary_verb: "hermit (internal)",
+        primary_verb: "hermit",
     },
 ];
 

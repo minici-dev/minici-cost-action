@@ -2670,6 +2670,10 @@ fn print_subcommand_help(sub: &str) -> bool {
             "Usage: minici bisector <run | comment | doctor> [OPTIONS]\n\n\
              O(log2 N) merge-tree binary search to isolate regression culprit commits."
         ),
+        "hermit" => println!(
+            "Usage: minici hermit <run | emit-preload | leak-audit | clean-stale> [OPTIONS]\n\n\
+             Deterministic execution envelope, static leak/deadlock audit and stale-flag cleaner (minici-hermit)."
+        ),
         _ => return false,
     }
     true
@@ -5232,6 +5236,10 @@ fn main() {
 
         "bisector" => {
             std::process::exit(plugins::dispatch_plugin("minici-bisector", "bisector", rest));
+        }
+
+        "hermit" => {
+            std::process::exit(plugins::dispatch_plugin("minici-hermit", "hermit", rest));
         }
 
         _ => exit_unknown_command(sub),
