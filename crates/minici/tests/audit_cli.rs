@@ -246,3 +246,10 @@ fn plugin_install_does_not_report_success_without_a_binary() {
     assert!(err.contains("does not download binaries"), "stderr: {err}");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("registered successfully"));
 }
+
+#[test]
+fn unknown_verb_exits_2_instead_of_succeeding() {
+    let out = minici(&["nosuchverb"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown command `nosuchverb`"));
+}
