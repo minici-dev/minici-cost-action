@@ -293,15 +293,13 @@ pub fn run_plugin_command(args: &[String]) -> i32 {
                 println!("✅ Plugin `{}` is already installed at {:?}", meta.name, path);
                 return 0;
             }
-            // Symlink or copy to ~/.minici/plugins/bin
-            if let Ok(home) = env::var("HOME") {
-                let bin_dir = PathBuf::from(home).join(".minici/plugins/bin");
-                let _ = fs::create_dir_all(&bin_dir);
-                println!("💡 Placed plugin descriptor in {:?}", bin_dir);
-                println!("✨ Plugin `{}` registered successfully.", meta.name);
-                return 0;
-            }
-            0
+            // Nothing is downloaded here, so never report success; say how to get the binary.
+            eprintln!(
+                "error: `{}` is not installed, and `minici plugin install` does not download binaries.\n\
+                 Build {} from https://github.com/Aamir-raza-1/{} and copy it to ~/.minici/plugins/bin/.",
+                meta.name, meta.binary_name, meta.binary_name
+            );
+            1
         }
         "remove" | "uninstall" => {
             if args.len() < 2 {
