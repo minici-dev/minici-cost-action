@@ -1877,15 +1877,29 @@ export default {
       });
     }
 
+    if (url.pathname === "/install.sh" || url.pathname === "/scripts/install.sh") {
+      return Response.redirect(
+        "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/scripts/install.sh",
+        302
+      );
+    }
+
+    if (url.pathname === "/install.ps1" || url.pathname === "/scripts/install.ps1") {
+      return Response.redirect(
+        "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/scripts/install.ps1",
+        302
+      );
+    }
+
     const oauthStartMatch = url.pathname.match(/^\/oauth\/(slack|linear|github)\/start$/);
     if (oauthStartMatch) {
-      if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+      if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
       return handleOAuthStart(oauthStartMatch[1], request, env || {});
     }
 
     const oauthCallbackMatch = url.pathname.match(/^\/oauth\/(slack|linear|github)\/callback$/);
     if (oauthCallbackMatch) {
-      if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+      if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
       return handleOAuthCallback(oauthCallbackMatch[1], request, env || {});
     }
 
@@ -2606,18 +2620,21 @@ export default {
     }
 
     // 1. Smart Polar.sh Checkout Redirects (`/v1/checkout/starter` -> $1, `/pro` -> $10, `/custom` -> Team Flex)
-    if (url.pathname.startsWith("/v1/checkout/") && (request.method === "GET" || request.method === "HEAD")) {
-      const planSlug = url.pathname.slice("/v1/checkout/".length).trim().toLowerCase();
+    if (
+      (url.pathname.startsWith("/v1/checkout/") || url.pathname.startsWith("/checkout/")) &&
+      (request.method === "GET" || request.method === "HEAD")
+    ) {
+      const planSlug = url.pathname.split("/").pop().toLowerCase();
       let dest = "https://buy.polar.sh/polar_cl_SCcWdjeIJvtwoa3JKBo5ouVXBL0yBv40bzuZr36iPMm";
-      if (planSlug === "starter") {
+      if (planSlug === "starter" || planSlug === "1") {
         dest =
           (env && env.POLAR_CHECKOUT_STARTER_URL) ||
           "https://buy.polar.sh/polar_cl_62EwSj9qdDF362doVY7Hk68HQcxXrDhhvmZmB0JjvnI";
-      } else if (planSlug === "pro") {
+      } else if (planSlug === "pro" || planSlug === "10") {
         dest =
           (env && env.POLAR_CHECKOUT_PRO_URL) ||
           "https://buy.polar.sh/polar_cl_Gbe4JUlRoTN7a6PqQ3lddj8tYbKtGE3PuYk5624TvwA";
-      } else if (planSlug === "custom" || planSlug === "flex") {
+      } else if (planSlug === "custom" || planSlug === "flex" || planSlug === "team") {
         dest =
           (env && env.POLAR_CHECKOUT_CUSTOM_URL) ||
           "https://buy.polar.sh/polar_cl_inz7KQPwUMDhcHLflZYSIkKiDkUqDJmpq7X7Z0CaDpN";
