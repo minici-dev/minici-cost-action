@@ -1891,17 +1891,6 @@ export default {
       );
     }
 
-    if (url.pathname === "/setup-github-app" || url.pathname === "/setup-github-app/") {
-      return env.ASSETS.fetch(new Request(new URL("/setup-github-app.html", request.url), request));
-    }
-
-    if (
-      url.pathname === "/blog/minici-ask-interactive-ci-finops-reasoning-engine" ||
-      url.pathname === "/blog/minici-ask-interactive-ci-finops-reasoning-engine/"
-    ) {
-      return env.ASSETS.fetch(new Request(new URL("/blog/minici-ask-interactive-ci-finops-reasoning-engine.html", request.url), request));
-    }
-
     const oauthStartMatch = url.pathname.match(/^\/oauth\/(slack|linear|github)\/start$/);
     if (oauthStartMatch) {
       if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
