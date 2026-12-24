@@ -556,8 +556,8 @@
       </a>
       <nav class="links">
         <a href="#architecture" class="nav-link-optional">Architecture</a>
-        <a href="#proofs" class="nav-link-optional">Golden Proofs</a>
-        <a href="#patterns" class="nav-link-optional">Patterns</a>
+        <a href="#proofs" class="nav-link-optional">Benchmarks</a>
+        <a href="#patterns" class="nav-link-optional">AST Rules</a>
         <a href="#calculator" class="nav-link-optional">Calculator</a>
         <a href="#pricing">Pricing</a>
         <a href="/blog/">Blog</a>
@@ -767,8 +767,8 @@
           </div>
           <div class="arch-step">
             <span class="arch-step-num">Stage 04 • AST Pattern Linter</span>
-            <h3>11 Delivery Patterns &amp; 13 Anti-Patterns</h3>
-            <p>Audits concurrency cancellation (P-005), path filters (P-003), and timeout ceilings (AP-008) with comment-preserving roundtrip YAML fixes.</p>
+            <h3>100+ AST Rules &amp; Optimization</h3>
+            <p>Audits concurrency cancellation, path filters, and timeout ceilings with comment-preserving roundtrip YAML auto-fixes.</p>
           </div>
           <div class="arch-step">
             <span class="arch-step-num">Stage 05 • AI FinOps Reasoner</span>
@@ -1043,16 +1043,16 @@
       </div>
     </section>
 
-    <!-- 2.3 GOLDEN BASELINE SHOWCASE: World-Scale 27-Repository Verifications -->
+    <!-- 2.3 BENCHMARK SHOWCASE: Any GitHub Repo + 27 World-Scale Verification Invariants -->
     <section class="section" id="proofs">
       <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:12px;margin-bottom:8px;">
-        <h2>World-Scale Golden Proofs: 27 Invariant Repositories</h2>
+        <h2>Audits Any GitHub Repository • Validated on World-Scale Codebases</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <span class="pill" style="color:var(--emerald);">0.00% Golden Invariant Gate</span>
-          <span class="pill" style="color:var(--sky);">100+ Evaluated Repos</span>
+          <span class="pill" style="color:var(--emerald);">Works on Any GitHub Repo (0-Clone)</span>
+          <span class="pill" style="color:var(--sky);">27 Locked Regression Benchmarks (0.00% Drift)</span>
         </div>
       </div>
-      <p class="sub">These 27 world-scale repositories serve as our locked golden regression gate proving 0.00% KPI deviation across releases. MiniCI audits <strong>any public or private repository on GitHub</strong> in &lt; 50 ms with zero cloning required.</p>
+      <p class="sub">MiniCI audits <strong>any public or private repository on GitHub</strong> in &lt; 50 ms with zero cloning required. To ensure 100% deterministic precision, every release is verified against a locked regression gate of 27 world-scale open source repositories with 0.00% KPI drift.</p>
 
       <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 18px;margin:16px 0 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
         <div style="display:flex;align-items:center;gap:10px;">
@@ -1284,7 +1284,7 @@
 
         <div style="text-align:center;margin-top:20px;">
           <button class="expand-toggle-btn" id="btnToggleGoldenDir" onclick="toggleGoldenDirectory()">
-            <span>📁 Expand Full 27-Repository Golden Baseline Directory &amp; KPI Proofs</span>
+            <span>📁 View 27-Repository Benchmark Directory &amp; KPI Proofs</span>
             <span class="arrow-icon">▾</span>
           </button>
         </div>
@@ -1329,16 +1329,16 @@
       </div>
     </section>
 
-    <!-- 2.4 DELIVERY PATTERNS & AST ANTI-PATTERNS -->
+    <!-- 2.4 AUTOMATED PIPELINE HYGIENE & AST OPTIMIZATION RULES -->
     <section class="section" id="patterns">
-      <h2>11 Delivery Patterns &amp; 13 AST Anti-Patterns</h2>
-      <p class="sub">11 Delivery Patterns (P-001–P-011) and 13 AST Anti-Patterns (AP-001–AP-013) form the Canonical Foundation Baseline, backed by 100+ automated surgical AST rules in compiled Rust with 1-click comment-preserving fixes.</p>
+      <h2>Automated Pipeline Hygiene &amp; 100+ AST Optimization Rules</h2>
+      <p class="sub">Enforce high-velocity delivery standards and eliminate hidden CI billing traps. MiniCI analyzes your workflow syntax trees in &lt; 2 ms and applies 1-click comment-preserving fixes.</p>
 
       <div class="pattern-split">
-        <!-- 11 DELIVERY PATTERNS -->
+        <!-- BEST PRACTICE DELIVERY PATTERNS -->
         <div class="pattern-col">
           <h3>
-            <span style="color:var(--emerald);">11 Proven Delivery Patterns</span>
+            <span style="color:var(--emerald);">Best-Practice Delivery Standards (11 Patterns)</span>
             <span class="badge-status">P-001 &rarr; P-011</span>
           </h3>
 
@@ -1379,10 +1379,10 @@
           </div>
         </div>
 
-        <!-- 13 ANTI-PATTERNS -->
+        <!-- ANTI-PATTERNS & COST TRAPS -->
         <div class="pattern-col">
           <h3>
-            <span style="color:#f85149;">13 Costly Anti-Patterns</span>
+            <span style="color:#f85149;">CI/CD Cost Leaks &amp; Anti-Patterns (13 Patterns)</span>
             <span class="badge-status" style="color:#f85149;background:rgba(239,68,68,0.15);border-color:rgba(239,68,68,0.3);">AP-001 &rarr; AP-013</span>
           </h3>
 
@@ -1426,7 +1426,7 @@
 
       <div style="text-align:center;margin-top:20px;">
         <button class="expand-toggle-btn" id="btnTogglePatterns" onclick="toggleAllPatterns()">
-          <span>📋 View All 11 Delivery Patterns &amp; 13 AST Anti-Patterns (P-001–P-011 &amp; AP-001–AP-013)</span>
+          <span>📋 View Complete Catalog of 100+ Rules, Patterns &amp; Anti-Patterns</span>
           <span class="arrow-icon">▾</span>
         </button>
       </div>
@@ -2037,10 +2037,13 @@ minici shrink --rust-tools --write</pre>
       </div>
     </section>
 
-    <!-- 6. ROADMAP & ENTERPRISE CAPABILITIES -->
+    <!-- 6. CORE PLATFORM ENGINES -->
     <section class="section" id="roadmap">
-      <h2>Labs / Roadmap: 7 Engines for the AI CI/CD Era</h2>
-      <p class="sub">From sub-millisecond PR cost diffs to end-to-end CI/CD integrity, test selection, deterministic hermetic runs, and local zero-egress LLM triage.</p>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:12px;margin-bottom:8px;">
+        <h2>The Complete CI/CD Intelligence Platform: 7 Core Engines</h2>
+        <span class="pill" style="font-size:0.75rem;">Labs / Roadmap</span>
+      </div>
+      <p class="sub">From sub-millisecond PR cost diffs to automated test impact analysis, AI anti-tampering guards, and zero-egress local failure triage.</p>
 
       <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:18px;margin-top:24px;">
         <div style="background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;">
@@ -2305,7 +2308,7 @@ minici shrink --rust-tools --write</pre>
       const isOpen = wrap.style.display !== 'none';
       wrap.style.display = isOpen ? 'none' : 'block';
       btn.classList.toggle('active', !isOpen);
-      btn.querySelector('span:first-child').textContent = isOpen ? '📊 View 27-Repository Golden Baseline Directory & KPI Proofs' : 'Hide 27-Repository Golden Directory';
+      btn.querySelector('span:first-child').textContent = isOpen ? '📁 View 27-Repository Benchmark Directory & KPI Proofs' : 'Hide 27-Repository Benchmark Directory';
     }
 
     function toggleAllPatterns() {
@@ -2315,7 +2318,7 @@ minici shrink --rust-tools --write</pre>
       const isOpen = wrap.style.display !== 'none';
       wrap.style.display = isOpen ? 'none' : 'block';
       btn.classList.toggle('active', !isOpen);
-      btn.querySelector('span:first-child').textContent = isOpen ? '📋 View All 11 Delivery Patterns & 13 AST Anti-Patterns (P-001–P-011 & AP-001–AP-013)' : 'Hide Extended Patterns Catalog';
+      btn.querySelector('span:first-child').textContent = isOpen ? '📋 View Complete Catalog of 100+ Rules, Patterns & Anti-Patterns' : 'Hide Extended Rules Catalog';
     }
 
     function toggleCalcTable() {
