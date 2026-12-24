@@ -1647,8 +1647,169 @@ async function ensureCloudTablesIfD1(env) {
         spend_anomaly_active INTEGER NOT NULL DEFAULT 0,
         recorded_at INTEGER NOT NULL
       )`
+    ),
+    env.MINICI_D1.prepare(
+      `CREATE TABLE IF NOT EXISTS edge_error_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp INTEGER NOT NULL,
+        path TEXT NOT NULL DEFAULT '',
+        method TEXT NOT NULL DEFAULT 'GET',
+        status INTEGER NOT NULL DEFAULT 500,
+        error_message TEXT NOT NULL DEFAULT '',
+        error_stack TEXT NOT NULL DEFAULT '',
+        client_ip_hash TEXT NOT NULL DEFAULT '',
+        user_agent TEXT NOT NULL DEFAULT ''
+      )`
+    ),
+    env.MINICI_D1.prepare(
+      `CREATE TABLE IF NOT EXISTS traffic_analytics (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp INTEGER NOT NULL,
+        path TEXT NOT NULL DEFAULT '',
+        method TEXT NOT NULL DEFAULT 'GET',
+        country TEXT NOT NULL DEFAULT '',
+        referrer TEXT NOT NULL DEFAULT '',
+        client_ip_hash TEXT NOT NULL DEFAULT '',
+        user_agent TEXT NOT NULL DEFAULT ''
+      )`
+    ),
+    env.MINICI_D1.prepare(
+      `CREATE TABLE IF NOT EXISTS admin_alerts_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp INTEGER NOT NULL,
+        alert_type TEXT NOT NULL DEFAULT 'ERROR',
+        title TEXT NOT NULL DEFAULT '',
+        details TEXT NOT NULL DEFAULT '',
+        recipient TEXT NOT NULL DEFAULT 'raza.aamir01@gmail.com',
+        delivered INTEGER NOT NULL DEFAULT 0
+      )`
     )
   ]).catch(() => {});
+}
+
+async function logEdgeError(request, err, status, env) {
+  if (!env || !env.MINICI_D1) return;
+  try {
+    await ensureCloudTablesIfD1(env);
+    const url = new URL(request.url);
+    const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "";
+    const ipHash = ip ? (await sha256Hex(ip)).slice(0, 12) : "unknown";
+    const ua = (request.headers.get("user-agent") || "").slice(0, 200);
+    const errMsg = String((err && err.message) || err || "Unknown error").slice(0, 500);
+    const errStack = String((err && err.stack) || "").slice(0, 2000);
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    await env.MINICI_D1.prepare(
+      `INSERT INTO edge_error_logs (timestamp, path, method, status, error_message, error_stack, client_ip_hash, user_agent)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
+    )
+      .bind(nowSec, url.pathname, request.method, status || 500, errMsg, errStack, ipHash, ua)
+      .run();
+
+    await dispatchAdminNotification(
+      "ERROR",
+      `[MiniCI Error Alert] ${status || 500} on ${request.method} ${url.pathname}`,
+      `Error Message: ${errMsg}\nPath: ${url.pathname}\nMethod: ${request.method}\nIP Hash: ${ipHash}\nStack:\n${errStack}`,
+      env
+    );
+  } catch (logErr) {
+    console.error("Failed to log edge error:", logErr);
+  }
+}
+
+async function logVisitorTraffic(request, env) {
+  if (!env || !env.MINICI_D1) return;
+  try {
+    const url = new URL(request.url);
+    const p = url.pathname.toLowerCase();
+    if (
+      p.endsWith(".css") || p.endsWith(".js") || p.endsWith(".png") ||
+      p.endsWith(".jpg") || p.endsWith(".jpeg") || p.endsWith(".svg") ||
+      p.endsWith(".ico") || p.endsWith(".map") || p.endsWith(".woff") ||
+      p.endsWith(".woff2") || p === "/health" || p === "/api/health" ||
+      p.startsWith("/v1/badge/")
+    ) {
+      return;
+    }
+    const ua = (request.headers.get("user-agent") || "").toLowerCase();
+    if (ua.includes("bot") || ua.includes("crawler") || ua.includes("spider") || ua.includes("uptime")) {
+      return;
+    }
+    await ensureCloudTablesIfD1(env);
+    const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "";
+    const ipHash = ip ? (await sha256Hex(ip)).slice(0, 12) : "anon";
+    const country = request.headers.get("cf-ipcountry") || "XX";
+    const ref = (request.headers.get("referer") || "").slice(0, 250);
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    await env.MINICI_D1.prepare(
+      `INSERT INTO traffic_analytics (timestamp, path, method, country, referrer, client_ip_hash, user_agent)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
+    )
+      .bind(nowSec, url.pathname, request.method, country, ref, ipHash, ua.slice(0, 200))
+      .run();
+  } catch {}
+}
+
+async function dispatchAdminNotification(alertType, title, details, env) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  let delivered = 0;
+
+  const resendKey = env && env.RESEND_API_KEY;
+  const adminEmail = (env && env.ADMIN_ALERT_EMAIL) || "raza.aamir01@gmail.com";
+  if (resendKey) {
+    try {
+      const emailRes = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${resendKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from: "MiniCI Alerts <alerts@minici.dev>",
+          to: [adminEmail],
+          subject: title,
+          text: details,
+          html: `<div style="font-family:sans-serif;max-width:600px;padding:20px;border:1px solid #27272a;border-radius:8px;background:#09090b;color:#f4f4f5;">
+            <div style="font-size:12px;color:#10b981;font-weight:700;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">MiniCI Autonomous Alert System</div>
+            <h2 style="color:#ffffff;margin-top:0;font-size:18px;">${title}</h2>
+            <pre style="background:#18181b;padding:14px;border-radius:6px;overflow-x:auto;font-size:13px;color:#a1a1aa;border:1px solid #27272a;white-space:pre-wrap;">${details}</pre>
+            <p style="font-size:12px;color:#71717a;margin-bottom:0;">Dispatched automatically to ${adminEmail}</p>
+          </div>`
+        })
+      });
+      if (emailRes.ok) delivered = 1;
+    } catch (e) {
+      console.error("Resend dispatch error:", e);
+    }
+  }
+
+  const slackUrl = env && (env.SLACK_WEBHOOK_URL || env.ADMIN_SLACK_WEBHOOK_URL);
+  if (slackUrl) {
+    try {
+      const slackRes = await fetch(slackUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: `*${title}*\n\`\`\`${details}\`\`\``
+        })
+      });
+      if (slackRes.ok) delivered = 1;
+    } catch (e) {
+      console.error("Slack alert dispatch error:", e);
+    }
+  }
+
+  if (env && env.MINICI_D1) {
+    try {
+      await env.MINICI_D1.prepare(
+        `INSERT INTO admin_alerts_log (timestamp, alert_type, title, details, recipient, delivered)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+      )
+        .bind(nowSec, alertType, title, details, adminEmail, delivered)
+        .run();
+    } catch {}
+  }
 }
 
 async function persistEntitlement(ent, env) {
@@ -1867,7 +2028,39 @@ export default {
   },
 
   async fetch(request, env, ctx) {
-    const url = new URL(request.url);
+    try {
+      if (request.method === "GET") {
+        if (ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(logVisitorTraffic(request, env));
+        } else {
+          logVisitorTraffic(request, env).catch(() => {});
+        }
+      }
+      return await handleWorkerRequest(request, env, ctx);
+    } catch (err) {
+      console.error("Worker unhandled exception:", err);
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(logEdgeError(request, err, 500, env));
+      } else {
+        await logEdgeError(request, err, 500, env);
+      }
+      return new Response(
+        JSON.stringify({
+          error: "internal_server_error",
+          message: err && err.message ? err.message : "An unexpected edge error occurred",
+          timestamp: Math.floor(Date.now() / 1000)
+        }),
+        {
+          status: 500,
+          headers: { "content-type": "application/json; charset=utf-8", ...CORS_HEADERS }
+        }
+      );
+    }
+  }
+};
+
+async function handleWorkerRequest(request, env, ctx) {
+  const url = new URL(request.url);
 
     // minici.dev is the one canonical host; www is a 301 alias for it
     if (url.hostname === "www.minici.dev") {
@@ -2708,6 +2901,12 @@ export default {
           updated_at: nowSec
         };
         await persistEntitlement(ent, env);
+        await dispatchAdminNotification(
+          "PURCHASE",
+          `[MiniCI Sale] New ${ent.plan.toUpperCase()} Entitlement (${ent.customer_email || "anonymous"})`,
+          `Plan: ${ent.plan.toUpperCase()}\nStatus: ${ent.status}\nCustomer: ${ent.customer_email || "N/A"}\nMax Repos: ${ent.max_repos}\nLicense Hint: ${ent.key_hint}...\nPolar Subscription ID: ${ent.polar_subscription_id || "N/A"}`,
+          env
+        );
         return new Response(
           JSON.stringify({ ok: true, event: evType, plan: ent.plan, status: ent.status }),
           { headers: { "content-type": "application/json; charset=utf-8" } }
@@ -3255,6 +3454,83 @@ export default {
       }
     }
 
+    // 6. Admin Telemetry & Real-Time Alert Endpoints (Protected by PROVISION_SECRET)
+    if (url.pathname === "/v1/admin/telemetry-summary" && request.method === "GET") {
+      const authHeader = request.headers.get("authorization") || "";
+      const keyParam = url.searchParams.get("key") || "";
+      const isAuth = Boolean(
+        env && env.PROVISION_SECRET &&
+        (authHeader === `Bearer ${env.PROVISION_SECRET}` || keyParam === env.PROVISION_SECRET)
+      );
+      if (!isAuth) {
+        return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "content-type": "application/json" } });
+      }
+      if (!env || !env.MINICI_D1) {
+        return new Response(JSON.stringify({ error: "d1_not_configured" }), { status: 503, headers: { "content-type": "application/json" } });
+      }
+      await ensureCloudTablesIfD1(env);
+      const past24h = Math.floor(Date.now() / 1000) - 86400;
+
+      const [errSummary, errList, trafficSummary, topPages, recentAlerts, entSummary] = await Promise.all([
+        env.MINICI_D1.prepare("SELECT COUNT(*) as count FROM edge_error_logs WHERE timestamp > ?1").bind(past24h).first().catch(() => ({ count: 0 })),
+        env.MINICI_D1.prepare("SELECT id, timestamp, path, method, status, error_message FROM edge_error_logs ORDER BY timestamp DESC LIMIT 20").all().catch(() => ({ results: [] })),
+        env.MINICI_D1.prepare("SELECT COUNT(*) as total_hits, COUNT(DISTINCT client_ip_hash) as unique_visitors FROM traffic_analytics WHERE timestamp > ?1").bind(past24h).first().catch(() => ({ total_hits: 0, unique_visitors: 0 })),
+        env.MINICI_D1.prepare("SELECT path, COUNT(*) as hits FROM traffic_analytics WHERE timestamp > ?1 GROUP BY path ORDER BY hits DESC LIMIT 10").bind(past24h).all().catch(() => ({ results: [] })),
+        env.MINICI_D1.prepare("SELECT id, timestamp, alert_type, title, details, delivered FROM admin_alerts_log ORDER BY timestamp DESC LIMIT 20").all().catch(() => ({ results: [] })),
+        env.MINICI_D1.prepare("SELECT plan, status, COUNT(*) as count FROM cloud_entitlements GROUP BY plan, status").all().catch(() => ({ results: [] }))
+      ]);
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          timestamp: Math.floor(Date.now() / 1000),
+          period: "24h",
+          errors: {
+            last_24h_count: (errSummary && errSummary.count) || 0,
+            recent: (errList && errList.results) || []
+          },
+          traffic: {
+            last_24h_hits: (trafficSummary && trafficSummary.total_hits) || 0,
+            last_24h_unique_visitors: (trafficSummary && trafficSummary.unique_visitors) || 0,
+            top_pages: (topPages && topPages.results) || []
+          },
+          alerts: (recentAlerts && recentAlerts.results) || [],
+          entitlements: (entSummary && entSummary.results) || []
+        }, null, 2),
+        { headers: { "content-type": "application/json; charset=utf-8" } }
+      );
+    }
+
+    if (url.pathname === "/v1/admin/trigger-test-error") {
+      const authHeader = request.headers.get("authorization") || "";
+      const keyParam = url.searchParams.get("key") || "";
+      const isAuth = Boolean(
+        env && env.PROVISION_SECRET &&
+        (authHeader === `Bearer ${env.PROVISION_SECRET}` || keyParam === env.PROVISION_SECRET)
+      );
+      if (!isAuth) {
+        return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "content-type": "application/json" } });
+      }
+      throw new Error(`MiniCI Edge Error Verification Triggered at ${new Date().toISOString()}`);
+    }
+
+    if (url.pathname === "/v1/admin/test-alert" && (request.method === "POST" || request.method === "GET")) {
+      const authHeader = request.headers.get("authorization") || "";
+      const keyParam = url.searchParams.get("key") || "";
+      const isAuth = Boolean(
+        env && env.PROVISION_SECRET &&
+        (authHeader === `Bearer ${env.PROVISION_SECRET}` || keyParam === env.PROVISION_SECRET)
+      );
+      if (!isAuth) {
+        return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "content-type": "application/json" } });
+      }
+      const title = url.searchParams.get("title") || "[MiniCI Verification] Real-Time Alert Channel Operational";
+      const details = url.searchParams.get("details") || `Triggered manual test alert from admin channel.\nTimestamp: ${new Date().toISOString()}`;
+      await dispatchAdminNotification("TEST", title, details, env);
+      return new Response(JSON.stringify({ ok: true, dispatched: title }), {
+        headers: { "content-type": "application/json; charset=utf-8" }
+      });
+    }
+
     return env.ASSETS.fetch(request);
-  }
-};
+}
