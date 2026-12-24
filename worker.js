@@ -1670,7 +1670,10 @@ async function ensureCloudTablesIfD1(env) {
         country TEXT NOT NULL DEFAULT '',
         referrer TEXT NOT NULL DEFAULT '',
         client_ip_hash TEXT NOT NULL DEFAULT '',
-        user_agent TEXT NOT NULL DEFAULT ''
+        user_agent TEXT NOT NULL DEFAULT '',
+        city TEXT DEFAULT '',
+        org TEXT DEFAULT '',
+        client_identity TEXT DEFAULT ''
       )`
     ),
     env.MINICI_D1.prepare(
@@ -1731,22 +1734,38 @@ async function logVisitorTraffic(request, env) {
     ) {
       return;
     }
-    const ua = (request.headers.get("user-agent") || "").toLowerCase();
+    const rawUa = (request.headers.get("user-agent") || "").slice(0, 200);
+    const ua = rawUa.toLowerCase();
     if (ua.includes("bot") || ua.includes("crawler") || ua.includes("spider") || ua.includes("uptime")) {
       return;
     }
     await ensureCloudTablesIfD1(env);
     const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "";
     const ipHash = ip ? (await sha256Hex(ip)).slice(0, 12) : "anon";
-    const country = request.headers.get("cf-ipcountry") || "XX";
+    const country = request.headers.get("cf-ipcountry") || (request.cf && request.cf.country) || "XX";
+    const city = request.headers.get("cf-ipcity") || (request.cf && request.cf.city) || "";
+    const org = (request.cf && (request.cf.asOrganization || request.cf.asn))
+      ? `${request.cf.asOrganization || ""} (AS${request.cf.asn || ""})`.trim()
+      : "";
     const ref = (request.headers.get("referer") || "").slice(0, 250);
+
+    // Identify Developer Client Environment
+    let clientIdentity = "Developer Web Browser";
+    if (ua.includes("cursor")) clientIdentity = "Cursor IDE";
+    else if (ua.includes("claude") || ua.includes("anthropic")) clientIdentity = "Claude Code / AI Agent";
+    else if (ua.includes("antigravity")) clientIdentity = "Antigravity IDE";
+    else if (ua.includes("github") || ua.includes("actions")) clientIdentity = "GitHub Actions CI";
+    else if (ua.includes("minici")) clientIdentity = "MiniCI CLI";
+    else if (ua.includes("curl") || ua.includes("wget")) clientIdentity = "Terminal (curl/wget)";
+    else if (ua.includes("vscode")) clientIdentity = "VS Code";
+
     const nowSec = Math.floor(Date.now() / 1000);
 
     await env.MINICI_D1.prepare(
-      `INSERT INTO traffic_analytics (timestamp, path, method, country, referrer, client_ip_hash, user_agent)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`
+      `INSERT INTO traffic_analytics (timestamp, path, method, country, city, org, referrer, client_ip_hash, user_agent, client_identity)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`
     )
-      .bind(nowSec, url.pathname, request.method, country, ref, ipHash, ua.slice(0, 200))
+      .bind(nowSec, url.pathname, request.method, country, city, org, ref, ipHash, rawUa, clientIdentity)
       .run();
   } catch {}
 }

@@ -5,7 +5,8 @@ Direct Delivery to raza.aamir01@gmail.com via authenticated Gmail CLI.
 Queries Cloudflare D1 (minici-telemetry) for:
   1. Edge Errors & Unhandled 500s (Sentry-like tracking)
   2. Polar.sh Checkouts & Entitlements ($1 Starter, $10 Pro, $30 Team)
-  3. Real Developer Traffic & Visitor Engagement
+  3. Real Developer Traffic, Geo-Location & Client Identity (Who is active & Where from)
+  4. 1-Click Clickable Direct Management Hyperlinks (Cloudflare & Polar.sh)
 """
 
 import argparse
@@ -17,6 +18,8 @@ import sys
 
 RECIPIENT = "raza.aamir01@gmail.com"
 D1_DB = "minici-telemetry"
+CLOUDFLARE_ACCOUNT_ID = "2900b0b6b1472784f80453b496311011"
+CLOUDFLARE_D1_UUID = "bfffc09b-ea2c-4bf0-aba5-b5cad038a238"
 
 
 def run_d1_query(sql: str):
@@ -33,7 +36,7 @@ def run_d1_query(sql: str):
             stderr=subprocess.PIPE,
             text=True,
             timeout=30,
-            cwd="/Users/araza/personal/minici-cost-action"
+            cwd=os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
         )
         if proc.returncode != 0:
             print(f"[WARN] D1 query failed: {proc.stderr}", file=sys.stderr)
@@ -60,18 +63,21 @@ def collect_telemetry(hours: int = 24):
         f"SELECT id, timestamp, path, method, status, error_message FROM edge_error_logs WHERE timestamp > {cutoff_sec} ORDER BY timestamp DESC LIMIT 10"
     )
 
-    # 2. Traffic Analytics
+    # 2. Traffic Analytics (Aggregated)
     traffic_rows = run_d1_query(
         f"SELECT COUNT(*) as total_hits, COUNT(DISTINCT client_ip_hash) as unique_visitors FROM traffic_analytics WHERE timestamp > {cutoff_sec}"
     )
     total_hits = traffic_rows[0].get("total_hits", 0) if traffic_rows else 0
     unique_visitors = traffic_rows[0].get("unique_visitors", 0) if traffic_rows else 0
 
-    top_pages = run_d1_query(
-        f"SELECT path, COUNT(*) as hits FROM traffic_analytics WHERE timestamp > {cutoff_sec} GROUP BY path ORDER BY hits DESC LIMIT 8"
+    # 3. Who is active & Where they are active from
+    active_sessions = run_d1_query(
+        f"SELECT path, country, city, org, client_identity, COUNT(*) as hits "
+        f"FROM traffic_analytics WHERE timestamp > {cutoff_sec} "
+        f"GROUP BY path, country, city, org, client_identity ORDER BY hits DESC LIMIT 10"
     )
 
-    # 3. Entitlements & Polar Subscriptions
+    # 4. Entitlements & Polar Subscriptions
     entitlements = run_d1_query(
         "SELECT plan, status, COUNT(*) as count FROM cloud_entitlements GROUP BY plan, status"
     )
@@ -80,7 +86,7 @@ def collect_telemetry(hours: int = 24):
         f"SELECT key_hint, plan, status, customer_email, created_at FROM cloud_entitlements WHERE created_at > {cutoff_sec} ORDER BY created_at DESC LIMIT 5"
     )
 
-    # 4. Recent Alerts
+    # 5. Recent Alerts
     recent_alerts = run_d1_query(
         f"SELECT id, timestamp, alert_type, title, details FROM admin_alerts_log WHERE timestamp > {cutoff_sec} ORDER BY timestamp DESC LIMIT 5"
     )
@@ -91,7 +97,7 @@ def collect_telemetry(hours: int = 24):
         "recent_errors": recent_errors,
         "total_hits": total_hits,
         "unique_visitors": unique_visitors,
-        "top_pages": top_pages,
+        "active_sessions": active_sessions,
         "entitlements": entitlements,
         "recent_sales": recent_sales,
         "recent_alerts": recent_alerts
@@ -102,13 +108,30 @@ def format_digest_markdown(data: dict) -> str:
     now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     hours = data["hours"]
 
-    status_icon = "🟢 Healthy" if data["error_count"] == 0 else "🔴 Errors Detected"
+    status_icon = "🟢 Healthy" if data["error_count"] == 0 else "🔴 Issues Logged"
+
+    cf_worker_url = f"https://dash.cloudflare.com/{CLOUDFLARE_ACCOUNT_ID}/workers/services/view/minici-cost-action/production"
+    cf_d1_url = f"https://dash.cloudflare.com/{CLOUDFLARE_ACCOUNT_ID}/d1/databases/{CLOUDFLARE_D1_UUID}"
+    polar_subs_url = "https://polar.sh/minici/subscriptions"
+    polar_orders_url = "https://polar.sh/minici/orders"
+    github_app_url = "https://github.com/apps/minici-ci-finops-bot"
+    github_market_url = "https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt"
 
     md = f"""# 🛡️ MiniCI Executive Telemetry & Alert Digest
 
 **Report Date:** `{now_str}`  
 **Period:** Past {hours} Hours  
-**Platform Health:** **{status_icon}**
+**Edge Health:** **{status_icon}**
+
+---
+
+### ⚡ Direct 1-Click Management Dashboards
+- 🌐 **Cloudflare Production Worker:** [Open Worker Analytics & Logs &rarr;]({cf_worker_url})
+- 🗄️ **Cloudflare D1 Database (`minici-telemetry`):** [Inspect Live D1 Tables &rarr;]({cf_d1_url})
+- 💳 **Polar.sh Subscriptions:** [Manage Paid Customers &rarr;]({polar_subs_url})
+- 🧾 **Polar.sh Transaction Receipts:** [Review Checkout Orders &rarr;]({polar_orders_url})
+- 🤖 **GitHub App Workspace:** [Review Org App Installs &rarr;]({github_app_url})
+- 📦 **GitHub Actions Marketplace:** [View Marketplace Listing &rarr;]({github_market_url})
 
 ---
 
@@ -116,36 +139,49 @@ def format_digest_markdown(data: dict) -> str:
 - **Unique Visitors:** `{data['unique_visitors']}` developer sessions
 - **Total Route Requests:** `{data['total_hits']}` hits
 - **Edge Errors (500s):** `{data['error_count']}` issues
-- **Active Paid Plans:** `{sum(r.get('count', 0) for r in data['entitlements'])}` active accounts
+- **Active Paid Entitlements:** `{sum(r.get('count', 0) for r in data['entitlements'])}` accounts
 
 ---
 
-### 💰 Polar.sh Commercial & Quota Growth
-| Plan Tier | Status | Active Count |
-| :--- | :--- | :--- |
+### 🌐 Who Is Active & Where From (Geo-Location & Identity)
+| Target Route | Location (City, Country) | Client Environment | Network / ISP | Hits |
+| :--- | :--- | :--- | :--- | :--- |
+"""
+    if data["active_sessions"]:
+        for s in data["active_sessions"]:
+            route = s.get("path", "/")
+            city = s.get("city") or "Online"
+            country = s.get("country") or "XX"
+            loc = f"{city}, {country}" if city != "Online" else country
+            client = s.get("client_identity") or "Web Browser"
+            org = s.get("org") or "Direct Transit"
+            hits = s.get("hits", 1)
+            md += f"| `{route}` | **{loc}** | `{client}` | {org} | **{hits}** |\n"
+    else:
+        md += "| _No active sessions recorded in this period_ | - | - | - | 0 |\n"
+
+    md += f"""
+---
+
+### 💰 Polar.sh Commercial Growth ($1 / $10 / $30 Quota Locks)
+| Plan Tier | Status | Active Count | Quota Limit |
+| :--- | :--- | :--- | :--- |
 """
     if data["entitlements"]:
         for r in data["entitlements"]:
             plan_name = r.get("plan", "starter").capitalize()
             status = r.get("status", "active")
             cnt = r.get("count", 0)
-            md += f"| **{plan_name}** | `{status}` | **{cnt}** |\n"
+            quota = "3 Repos ($1/mo)" if plan_name == "Starter" else ("15 Repos ($10/mo)" if plan_name == "Pro" else "Unlimited ($30/mo)")
+            md += f"| **{plan_name}** | `{status}` | **{cnt}** | `{quota}` |\n"
     else:
-        md += "| *No subscriptions recorded yet* | - | 0 |\n"
+        md += "| *No subscriptions recorded yet* | - | 0 | - |\n"
 
     if data["recent_sales"]:
-        md += "\n**Recent Transactions / Syncs:**\n"
+        md += "\n**Recent Commercial Syncs:**\n"
         for s in data["recent_sales"]:
             t_str = datetime.datetime.fromtimestamp(s.get("created_at", 0), tz=datetime.timezone.utc).strftime("%H:%M UTC")
-            md += f"- `{t_str}`: **{s.get('plan','').upper()}** — `{s.get('customer_email') or 'anonymous'}` (Key: `{s.get('key_hint')}...`)\n"
-
-    md += "\n---\n\n### 🌐 Top Traffic & Engagement Paths\n"
-    if data["top_pages"]:
-        md += "| Path | Page Hits |\n| :--- | :--- |\n"
-        for p in data["top_pages"]:
-            md += f"| `{p.get('path', '/')}` | **{p.get('hits', 0)}** |\n"
-    else:
-        md += "_No visitor traffic recorded in this period._\n"
+            md += f"- `{t_str}`: **{s.get('plan','').upper()}** — `{s.get('customer_email') or 'anonymous'}` (Key: `{s.get('key_hint')}...`) &bull; [View Customer in Polar &rarr;]({polar_subs_url})\n"
 
     md += "\n---\n\n### 🚨 Error & Exception Tracking (Edge Sentry)\n"
     if data["recent_errors"]:
@@ -157,7 +193,7 @@ def format_digest_markdown(data: dict) -> str:
 
     md += f"""
 ---
-_This automated briefing was compiled from Cloudflare D1 and delivered automatically to `{RECIPIENT}`._
+_Delivered automatically to `{RECIPIENT}` &bull; Manage Cloudflare at [dash.cloudflare.com]({cf_worker_url}) &bull; Manage Polar at [polar.sh]({polar_subs_url})._
 """
     return md
 
@@ -204,7 +240,7 @@ def main():
         print(report_md)
 
     if args.send:
-        subject = f"[MiniCI Daily Telemetry] 📊 {datetime.datetime.now(datetime.timezone.utc).strftime('%b %d, %Y')} Executive Health & Sales Briefing"
+        subject = f"[MiniCI Daily Telemetry] 📊 {datetime.datetime.now(datetime.timezone.utc).strftime('%b %d, %Y')} Executive Health, Geo & Sales Briefing"
         success = send_email_digest(subject, report_md)
         if not success:
             sys.exit(1)

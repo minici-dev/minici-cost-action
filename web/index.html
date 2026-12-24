@@ -491,8 +491,14 @@
       transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
     }
     .oauth-pill:hover {
-      border-color: rgba(255, 255, 255, 0.28); background: var(--card-alt);
-      color: #fff; transform: translateY(-1px);
+      border-color: var(--border-bright); background: var(--card-alt);
+      color: var(--text); transform: translateY(-1px);
+    }
+    :root[data-theme="dark"] .oauth-pill:hover {
+      color: #fff; border-color: rgba(255, 255, 255, 0.28);
+    }
+    :root[data-theme="light"] .oauth-pill:hover {
+      color: var(--text); border-color: var(--border-bright); background: #f1f5f9;
     }
     .oauth-pill svg { flex-shrink: 0; }
 
