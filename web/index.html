@@ -795,7 +795,7 @@
               <strong style="color:var(--emerald);display:block;margin-bottom:6px;">⚡ Execution Latency &amp; Throughput</strong>
               <div style="color:var(--muted);">&bull; Local AST Parse: <code style="color:var(--text);">&lt; 2.0 ms</code> (zero-allocation streaming lexer)</div>
               <div style="color:var(--muted);">&bull; 0-Clone Remote Audit: <code style="color:var(--text);">&lt; 50 ms</code> via GitHub trees API</div>
-              <div style="color:var(--muted);">&bull; 27-Repo Validation Gate: <code style="color:var(--text);">&lt; 3.0 s</code> parallel verification suite</div>
+              <div style="color:var(--muted);">&bull; Regression Validation Gate: <code style="color:var(--text);">&lt; 3.0 s</code> parallel verification suite</div>
             </div>
             <div>
               <strong style="color:var(--sky);display:block;margin-bottom:6px;">🛡️ Memory &amp; Sandboxing Model</strong>
@@ -807,7 +807,7 @@
               <strong style="color:#a7f3d0;display:block;margin-bottom:6px;">📝 AST Comment Preservation Invariants</strong>
               <div style="color:var(--muted);">&bull; Preserves exact user comments, formatting, indentation, and anchors</div>
               <div style="color:var(--muted);">&bull; 1-click surgical YAML patches never rewrite untouched lines</div>
-              <div style="color:var(--muted);">&bull; Validated against 27 world-scale repositories with 0.00% KPI drift</div>
+              <div style="color:var(--muted);">&bull; Validated across world-scale production codebases with 0.00% calculation drift</div>
             </div>
           </div>
         </div>
@@ -1049,10 +1049,10 @@
         <h2>Audits Any GitHub Repository • Validated on World-Scale Codebases</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <span class="pill" style="color:var(--emerald);">Works on Any GitHub Repo (0-Clone)</span>
-          <span class="pill" style="color:var(--sky);">27 Locked Regression Benchmarks (0.00% Drift)</span>
+          <span class="pill" style="color:var(--sky);">Deterministic Regression Gate (0.00% Drift)</span>
         </div>
       </div>
-      <p class="sub">MiniCI audits <strong>any public or private repository on GitHub</strong> in &lt; 50 ms with zero cloning required. To ensure 100% deterministic precision, every release is verified against a locked regression gate of 27 world-scale open source repositories with 0.00% KPI drift.</p>
+      <p class="sub">MiniCI audits <strong>any public or private repository on GitHub</strong> in &lt; 50 ms with zero cloning required. Every release is verified against a locked regression gate of world-scale open-source repositories (including PyTorch, Kubernetes, Deno, and Next.js) ensuring 100% deterministic precision and 0.00% calculation drift.</p>
 
       <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 18px;margin:16px 0 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
         <div style="display:flex;align-items:center;gap:10px;">
@@ -1284,7 +1284,7 @@
 
         <div style="text-align:center;margin-top:20px;">
           <button class="expand-toggle-btn" id="btnToggleGoldenDir" onclick="toggleGoldenDirectory()">
-            <span>📁 View 27-Repository Benchmark Directory &amp; KPI Proofs</span>
+            <span>📁 View World-Scale Benchmark Directory &amp; KPI Proofs</span>
             <span class="arrow-icon">▾</span>
           </button>
         </div>
@@ -1322,7 +1322,7 @@
             </tbody>
           </table>
           <div style="font-size:0.78rem;color:var(--muted);margin-top:10px;text-align:right;">
-            Showing 17 of 27 Golden Repositories &bull; Run <code>bash scripts/validate_minici_cost_10_repos.sh</code> to verify all 27 invariants in &lt; 3.0s.
+            Benchmarked against tier-1 production codebases &bull; Audit any repository in &lt; 50 ms: <code>minici breakdown --repo &lt;owner&gt;/&lt;repo&gt;</code>
           </div>
         </div>
 
@@ -1338,8 +1338,8 @@
         <!-- BEST PRACTICE DELIVERY PATTERNS -->
         <div class="pattern-col">
           <h3>
-            <span style="color:var(--emerald);">Best-Practice Delivery Standards (11 Patterns)</span>
-            <span class="badge-status">P-001 &rarr; P-011</span>
+            <span style="color:var(--emerald);">Best-Practice Delivery Standards</span>
+            <span class="badge-status">P-Series Standards</span>
           </h3>
 
           <div class="pattern-item">
@@ -1382,8 +1382,8 @@
         <!-- ANTI-PATTERNS & COST TRAPS -->
         <div class="pattern-col">
           <h3>
-            <span style="color:#f85149;">CI/CD Cost Leaks &amp; Anti-Patterns (13 Patterns)</span>
-            <span class="badge-status" style="color:#f85149;background:rgba(239,68,68,0.15);border-color:rgba(239,68,68,0.3);">AP-001 &rarr; AP-013</span>
+            <span style="color:#f85149;">CI/CD Cost Leaks &amp; Anti-Patterns</span>
+            <span class="badge-status" style="color:#f85149;background:rgba(239,68,68,0.15);border-color:rgba(239,68,68,0.3);">AP-Series Detections</span>
           </h3>
 
           <div class="pattern-item">
@@ -1435,7 +1435,7 @@
         <div class="pattern-split">
           <!-- REMAINING 7 DELIVERY PATTERNS -->
           <div class="pattern-col">
-            <h4 style="font-size:0.95rem;color:var(--emerald);margin-bottom:12px;border-bottom:1px solid var(--border);padding-bottom:8px;">Additional Delivery Patterns (P-002, P-004, P-006, P-008–P-011)</h4>
+            <h4 style="font-size:0.95rem;color:var(--emerald);margin-bottom:12px;border-bottom:1px solid var(--border);padding-bottom:8px;">Extended Delivery &amp; Pipeline Hygiene Standards</h4>
 
             <div class="pattern-item">
               <div class="pattern-header">
@@ -1503,7 +1503,7 @@
 
           <!-- REMAINING 9 ANTI-PATTERNS -->
           <div class="pattern-col">
-            <h4 style="font-size:0.95rem;color:#f85149;margin-bottom:12px;border-bottom:1px solid var(--border);padding-bottom:8px;">Additional Costly Anti-Patterns (AP-001, AP-003, AP-006–AP-011, AP-013)</h4>
+            <h4 style="font-size:0.95rem;color:#f85149;margin-bottom:12px;border-bottom:1px solid var(--border);padding-bottom:8px;">Extended Cost Leaks &amp; Automated Anti-Pattern Guards</h4>
 
             <div class="pattern-item">
               <div class="pattern-header">
