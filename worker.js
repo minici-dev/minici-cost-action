@@ -2642,6 +2642,15 @@ export default {
       return Response.redirect(dest, 302);
     }
 
+    // 1b. Customer Portal Redirect (`/v1/portal` or `/portal`)
+    if (
+      (url.pathname === "/v1/portal" || url.pathname === "/portal") &&
+      (request.method === "GET" || request.method === "HEAD")
+    ) {
+      const portalUrl = (env && env.POLAR_CUSTOMER_PORTAL_URL) || "https://polar.sh/minici/portal";
+      return Response.redirect(portalUrl, 302);
+    }
+
     // 2. Polar.sh Webhook (`POST /v1/webhook/polar`) — Automatic $1 / $10 / Custom License Entitlement Sync
     if (url.pathname === "/v1/webhook/polar" && request.method === "POST") {
       const rawBody = await request.text();
@@ -2979,7 +2988,7 @@ export default {
                 error: "repo_limit_reached",
                 plan: ent.plan,
                 max_repos: ent.max_repos,
-                message: `Your ${ent.plan} plan includes up to ${ent.max_repos} synced repositories. Upgrade at https://polar.sh/minici/portal.`
+                message: `Your ${ent.plan} plan includes up to ${ent.max_repos} synced repositories. Upgrade at https://minici.dev/v1/portal.`
               }),
               {
                 status: 403,
