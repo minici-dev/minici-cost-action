@@ -4,7 +4,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-DIFY_DIR="$HERE/dify"
+DIFY_DIR="${DIFY_DIR:-$HERE/dify}"   # set DIFY_DIR in .env.local to reuse an existing checkout
 DIFY_REF="${DIFY_REF:-1.21.1}"   # pinned Dify release tag; bump deliberately
 
 if [ ! -f "$HERE/.env.local" ]; then

@@ -80,7 +80,54 @@ Test: `https://chat.minici.dev/chat/<share-code>`. The share code is shown in Di
 
 `widget.html` contains a small button that loads the chat in an iframe only when clicked. Nothing loads on page open, so the landing page stays light. Paste it into the page where you want the button. It is not added automatically.
 
+## 7. Automation: starts at login and keeps itself in sync
+
+Install once; after that nothing needs a manual step.
+
+```sh
+cd chatbot
+cp .env.example .env.local        # fill in the admin credentials, DIFY_DIR, DIFY_APP_ID
+bin/store-tunnel-token.sh         # needs CF_API_TOKEN_FILE, CF_ACCOUNT_ID, CF_TUNNEL_ID; stores the token in the keychain
+autostart/install.sh              # registers the four launch agents
+```
+
+| Agent | Runs | Restart behaviour |
+|---|---|---|
+| `com.minici.chatbot.colima` | `colima start` at login | once |
+| `com.minici.chatbot.stack` | `bin/stack-up.sh`: waits for Docker, then `docker compose up -d` | at login, then every 10 min |
+| `com.minici.chatbot.tunnel` | `bin/tunnel-run.sh`: minici-chat tunnel, token from keychain | restarted if it exits (KeepAlive) |
+| `com.minici.chatbot.watch` | `sync_watch.py`: checks minici.dev every 30 min | at login, then every 30 min |
+
+Check status: `launchctl list | grep com.minici.chatbot`. Logs are in `chatbot/logs/`.
+
+### How the sync decides to rebuild
+
+`sync_watch.py` collects `llms.txt` and every blog post from the sitemap and the blog index, and hashes the text. It rebuilds only when the hash changes, which covers new posts, edited posts, and `llms.txt` changes. It skips the rebuild and keeps the current knowledge base if:
+- free disk is below `KB_MIN_FREE_GB` (default 3 GB),
+- the file count dropped by more than half (likely a broken site),
+- a page fetch fails (no partial rebuilds),
+- another sync is running (lock file).
+
+A rebuild builds the new knowledge base, waits for indexing, checks that search returns results, points the app at it, and only then deletes the old one.
+
+Run it by hand: `python3 sync_watch.py --dry-run` (report only), `python3 sync_watch.py` (rebuild if changed), `python3 sync_watch.py --force`.
+
+### Login and sleep behaviour
+
+- After a restart, everything starts once you log in. A launch agent cannot run before login unless you turn on automatic login.
+- Closing the lid on battery puts the Mac to sleep, and the tunnel is down until it wakes. The tunnel then reconnects by itself. The existing `com.araza.keepawake` agent keeps the Mac awake on power.
+
+### Remove
+
+`autostart/uninstall.sh` stops and removes the four agents. It does not stop Docker, delete the keychain token, or touch the knowledge base.
+
+Tests (offline, no network or Dify): `python3 -m unittest discover -s tests -t tests`
+
 ## Troubleshooting
+
+- **Dify returns 502 for a minute after the stack agent runs.** The agent runs `docker compose up -d`, which recreates the API containers. They take about a minute to become healthy.
+- **Watcher log says "Dify login failed".** Dify is down or the credentials in `.env.local` are wrong. The watcher keeps the current knowledge base and retries on the next run.
+- **Watcher log says "Skipping rebuild: ... GB free".** Free disk space, then wait for the next run or run `sync_watch.py --force`.
 
 - **Documents show "completed" but search returns nothing.** Check for `store is read-only due to: resource pressure` in `docker compose logs weaviate`. Free disk space, then re-run `kb_sync.py --apply`.
 - **Plugin install says "bad signature".** Install the plugin from the marketplace UI, not from a local package. Only temporarily set `FORCE_VERIFYING_SIGNATURE=false` in `chatbot/dify/docker/.env` if you accept that risk, and set it back to `true` after installing.
