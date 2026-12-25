@@ -2,8 +2,15 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://minici.dev/</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://minici.dev/blog/</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://minici.dev/blog/why-we-built-minici-7-engines-ai-cicd-lifecycle/</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://minici.dev/blog/how-to-connect-ai-ci-teammate-slack-linear-github/</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://minici.dev/blog/github-actions-cost-benchmark-10-largest-open-source-repos/</loc><lastmod>2026-12-14</lastmod></url>
-  <url><loc>https://minici.dev/blog/infracost-and-minici-full-stack-finops-pull-request-costs/</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://minici.dev/blog/github-actions-runners-benchmark-blacksmith-depot-namespace-warpbuild-buildjet-runson/</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://minici.dev/blog/cut-github-actions-compute-waste-with-surgical-shrink/</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://minici.dev/blog/accelerate-ci-toolchains-with-native-rust-tooling/</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://minici.dev/blog/safe-ci-architecture-migration-arm64/</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://minici.dev/blog/infracost-and-minici-full-stack-finops-pull-request-costs/</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-ask-interactive-ci-finops-reasoning-engine/</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://minici.dev/blog/preventing-ai-test-cheating-assertion-guard/</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://minici.dev/blog/zero-egress-ci-log-triage-local-ollama/</loc><lastmod>2026-12-14</lastmod></url>
 </urlset>

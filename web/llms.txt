@@ -1,0 +1,66 @@
+# MiniCI
+
+> MiniCI is a sub-millisecond, pure-Rust CI/CD FinOps tool. It estimates what each pull request adds to your CI bill and developer wait time, posts one sticky PR comment, and offers 1-click surgical YAML fixes. It runs locally or on your own runner, needs no API key, and uploads no code. Supports GitHub Actions, GitLab CI, CircleCI, Bitbucket Pipelines, AWS CodeBuild, Google Cloud Build and Azure Pipelines (227+ vendor SKUs). Jenkinsfile workflows can be imported and costed.
+
+MiniCI is for engineering teams whose AI coding agents have multiplied pull request volume and whose CI/CD bills and queue times are growing. It covers continuous integration and continuous delivery (CI/CD) cost optimization, pull request cost estimation, and DevOps cost reporting. Core operations are local and deterministic: the same input gives the same cost numbers. Optional AI reasoning (`minici ask`) runs locally or against a model you choose.
+
+## Keywords
+
+CI/CD, continuous integration, continuous delivery, CI/CD FinOps, pull request cost, PR CI bill, GitHub Actions cost, GitHub Actions optimization, GitHub, GitLab CI cost, Azure DevOps, Azure Pipelines cost, Google Cloud Build, AWS CodeBuild, CircleCI cost, Bitbucket Pipelines, Jenkins, ARM64 runners, CI runner cost, CI cost optimization, DevOps cost, developer wait time, FinOps, cloud cost, DevOps alerts, MCP server, AI coding agents, Blacksmith, Depot, Namespace, WarpBuild, BuildJet, RunsOn, Infracost (comparison searches)
+
+## Get started
+
+- [Website](https://minici.dev/): product overview, live examples and install options
+- [Install the CLI](https://minici.dev/install.sh): `curl -fsSL https://minici.dev/install.sh | sh` (Windows: [install.ps1](https://minici.dev/install.ps1))
+- [GitHub Marketplace Action](https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt): `minici-dev/minici-cost-action@v1` posts the PR cost comment
+- [Source code](https://github.com/minici-dev/minici-cost-action): public repository, Apache-2.0 licensed, Rust std-only (0 external crates)
+- [Pricing](https://minici.dev/#pricing): free Community tier plus paid team plans
+
+## CLI commands
+
+- `minici breakdown --repo <owner/repo>`: monthly CI compute cost, developer wait-time cost and a per-job invoice breakdown
+- `minici diff --compare-to main`: cost delta for the current branch versus a base ref
+- `minici shrink --write`: applies comment-preserving YAML fixes (concurrency cancellation, path filters, ARM64 runners, timeout ceilings)
+- `minici migrate --to github-arm64`: moves verified jobs to cheaper ARM64 runners across supported CI providers
+- `minici accelerate --rust-tools`: swaps in faster native tooling such as uv, ruff, oxlint and biome
+- `minici ask "<question>"`: conversational CI FinOps reasoning over your workflows
+- `minici init-hooks`: installs a local git pre-push guard that blocks cost spikes and test-assertion drops
+- `minici mcp`: runs an 8-tool MCP stdio server for AI agents
+
+## AI agent integration
+
+- [MCP setup and tools](https://minici.dev/blog/how-to-connect-ai-ci-teammate-slack-linear-github/): config for Claude Code, Cursor and Antigravity. The server exposes minici_breakdown, minici_diff, minici_shrink, minici_migrate, minici_ask, minici_anomalies, minici_permissions and minici_sync_live.
+- [Agent skill and plugins](https://github.com/minici-dev/minici-cost-action#ai-agent-skill--plugin-all-agents): Claude Code marketplace listing and Cursor plugin
+
+## Integrations
+
+- [GitHub App](https://minici.dev/setup-github-app.html): one-click install; posts sticky PR cost deltas and responds to `@minici` commands
+- [Slack bot](https://minici.dev/oauth/slack/start): Block Kit cost receipts, Friday digests and spend-anomaly alerts
+- [Linear](https://minici.dev/blog/how-to-connect-ai-ci-teammate-slack-linear-github/): links CI cost milestones to Linear cycles and issues
+
+## Blog articles
+
+- [Blog index](https://minici.dev/blog/): all articles and benchmarks
+- [Why we built MiniCI: 7 engines for the AI-era CI/CD lifecycle](https://minici.dev/blog/why-we-built-minici-7-engines-ai-cicd-lifecycle/): why AI coding agents break traditional CI/CD and how the engines fit across the delivery lifecycle
+- [How to connect MiniCI as an AI CI teammate: GitHub, Slack, Linear and MCP](https://minici.dev/blog/how-to-connect-ai-ci-teammate-slack-linear-github/): step-by-step setup for PR cost deltas, Slack digests, Linear links and MCP tools
+- [GitHub Actions cost benchmark: 10 large open-source repositories](https://minici.dev/blog/github-actions-cost-benchmark-10-largest-open-source-repos/): live CI/CD cost audit of large public repositories
+- [GitHub Actions runner benchmark](https://minici.dev/blog/github-actions-runners-benchmark-blacksmith-depot-namespace-warpbuild-buildjet-runson/): hardware-matched runner pricing comparison on real open-source repositories
+- [Cut GitHub Actions compute waste by 68% with surgical shrink](https://minici.dev/blog/cut-github-actions-compute-waste-with-surgical-shrink/): matrix deduplication, cancel-in-progress concurrency and rounding-waste removal
+- [Accelerate CI toolchains with native Rust tooling](https://minici.dev/blog/accelerate-ci-toolchains-with-native-rust-tooling/): replacing slow pip, eslint and prettier CI steps with uv, ruff, oxlint and biome
+- [Safe CI architecture migration to ARM64](https://minici.dev/blog/safe-ci-architecture-migration-arm64/): moving GitHub Actions, GitLab and AWS CodeBuild workloads to ARM64 runners
+- [Infracost and MiniCI: full-stack FinOps for pull requests](https://minici.dev/blog/infracost-and-minici-full-stack-finops-pull-request-costs/): infrastructure-as-code cost and CI/CD cost visible in one pull request
+- [Inside `minici ask`: sub-millisecond CI FinOps reasoning](https://minici.dev/blog/minici-ask-interactive-ci-finops-reasoning-engine/): how the conversational reasoning engine answers pipeline cost, hung runner and matrix questions
+- [Preventing AI test cheating with an assertion guard](https://minici.dev/blog/preventing-ai-test-cheating-assertion-guard/): detecting weakened assertions and deleted invariants in AI-generated pull requests
+- [Zero-egress CI log triage with local Ollama](https://minici.dev/blog/zero-egress-ci-log-triage-local-ollama/): compressing large CI build logs and diagnosing root causes with on-premise models
+
+## Security and privacy
+
+- [Security policy](https://github.com/minici-dev/minici-cost-action/blob/main/SECURITY.md)
+- The local CLI makes zero external network calls in AST mode and sends no workflow code to external services.
+- The GitHub Action needs no API key. It needs `pull-requests: write` only to post the sticky comment.
+
+## Optional
+
+- [Support](https://github.com/minici-dev/minici-cost-action/blob/main/SUPPORT.md)
+- [Changelog](https://github.com/minici-dev/minici-cost-action/blob/main/CHANGELOG.md)
+- [Sitemap](https://minici.dev/sitemap.xml)
