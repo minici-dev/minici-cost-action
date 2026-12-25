@@ -1699,7 +1699,7 @@ async function ensureCloudTablesIfD1(env) {
         alert_type TEXT NOT NULL DEFAULT 'ERROR',
         title TEXT NOT NULL DEFAULT '',
         details TEXT NOT NULL DEFAULT '',
-        recipient TEXT NOT NULL DEFAULT 'raza.aamir01@gmail.com',
+        recipient TEXT NOT NULL DEFAULT '',
         delivered INTEGER NOT NULL DEFAULT 0
       )`
     )
@@ -1791,8 +1791,9 @@ async function dispatchAdminNotification(alertType, title, details, env) {
   let delivered = 0;
 
   const resendKey = env && env.RESEND_API_KEY;
-  const adminEmail = (env && env.ADMIN_ALERT_EMAIL) || "raza.aamir01@gmail.com";
-  if (resendKey) {
+  // No hard-coded recipient: alerts are sent only when ADMIN_ALERT_EMAIL is configured.
+  const adminEmail = (env && env.ADMIN_ALERT_EMAIL) || "";
+  if (resendKey && adminEmail) {
     try {
       const emailRes = await fetch("https://api.resend.com/emails", {
         method: "POST",
