@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>minici permissions: Token Audit and Consent | MiniCI Engineering</title>
+  <meta name="description" content="What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text." />
+  <meta name="keywords" content="CI token least privilege, GitHub token read-only audit, minici permissions, CI credential consent" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-permissions-token-audit-and-consent/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici permissions: Token Audit and Consent" />
+  <meta property="og:description" content="What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-permissions-token-audit-and-consent/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici permissions: Token Audit and Consent", "description": "What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-permissions-token-audit-and-consent/", "keywords": "CI token least privilege, GitHub token read-only audit, minici permissions, CI credential consent"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">CLI Command • permissions • 2026-12-25 • 5 min read</span>
+<h1>minici permissions: What the Token Audit Proves and What It Doesn&#x27;t</h1>
+<p><strong>Quick answer:</strong> <code>minici permissions check</code> (also <code>audit</code>) reads the scopes GitHub reports for a token and flags write-capable ones. It sends only GET requests, and the audit itself writes no files. It cannot prove read-only by itself, so issue the token with read permissions and let the audit confirm it. Local credentials, such as a <code>gh</code> login, are used only after you grant consent.</p>
+<h2>Before you trust a tool with a token, read what it does with the token</h2>
+<p>Picture a security review asking one question about a new CI tool: what can it do with our GitHub token? A cost tool needs a token that reads workflow runs and billing data. It should not push code, and it should not use a credential you did not hand it.</p>
+<h2>What <code>permissions</code> does</h2>
+<p>The help text says the verb checks &quot;Check tokens least-privilege and read-only, report telemetry field coverage, and manage explicit user consent.&quot; Its subcommands are <code>check</code>, <code>audit</code>, <code>consent list</code>, <code>consent grant &lt;PROVIDER|all&gt;</code>, and <code>consent revoke &lt;PROVIDER|all&gt;</code>.</p>
+<p><code>check</code> and <code>audit</code> run the same audit. In live mode it sends GET requests to a fixed list of endpoints, such as the repository, its workflows, Actions runs and runners, and organization billing usage. It reads the response headers and the repository&#x27;s <code>permissions</code> object (the GitHub probes are around lines 957 to 1066 of <code>crates/minici/src/permissions.rs</code>).</p>
+<p>I checked the request side in the source. Every HTTP call in that file goes through two <code>curl</code> helpers, <code>probe_github_status</code> and <code>probe_http_status_with_header</code>. Neither sets a method or a body, so all of them are GETs. The hosts are <code>api.github.com</code>, <code>gitlab.com</code>, <code>circleci.com</code>, and <code>api.bitbucket.org</code>. The audit writes no files.</p>
+<h2>Run it</h2>
+<p>I did not run <code>check</code>, <code>audit</code>, or any <code>consent</code> subcommand, because they reach the network or write a consent file. The only output below is trimmed from <code>minici permissions --help</code>:</p>
+<pre><code>SUBCOMMANDS:
+check, audit                   Run least-privilege read-only token &amp; coverage audit
+consent grant &lt;PROVIDER|all&gt;   Authorize github, gitlab, circleci, bitbucket, slack, or cloud-iac
+--enforce                      Exit 1 if token has any write scopes (CI least-privilege status check)
+--offline                      Audit local static posture without live API probes</code></pre>
+<p>A reader with a token in the environment would run:</p>
+<pre><code>minici permissions check --repo owner/repo --format markdown
+minici permissions check --repo owner/repo --enforce
+minici permissions check --repo owner/repo --offline</code></pre>
+<p>The first call makes live requests. The second fails the step if a write-capable scope is detected. The third makes no HTTP probes.</p>
+<h2>How to read the output</h2>
+<ul><li><strong>Detected scopes</strong> come from the <code>X-OAuth-Scopes</code> and <code>X-Accepted-GitHub-Permissions</code> response headers, plus an <code>admin</code> or <code>push</code> flag in the repository&#x27;s <code>permissions</code> object. These are the facts the tool can see.</li><li><strong>Over-privileged write scopes</strong> lists what <code>classify_scopes_for_write_risk</code> flags: <code>repo</code>, <code>workflow</code>, <code>admin:org</code>, any scope containing <code>write</code>, <code>delete</code>, or <code>admin</code>, and a few named scopes such as <code>public_repo</code> and <code>api</code>. A read-only token shows none.</li><li><strong>Endpoint probes</strong> show a status per endpoint. They are reads, so they say what the token can read, not what it can write. The scope lines answer the write question.</li><li><strong>Coverage</strong> lists the telemetry attributes the token makes available, and the next tier up.</li></ul>
+<h2>When not to use it</h2>
+<ul><li><strong>It reports the token as issued.</strong> A forgotten write scope shows as a flag, and fixing it means revoking the token.</li><li><strong><code>--offline --enforce</code> does not check the token.</strong> Offline mode skips the probes, so the only scope source left is the <code>MINICI_ASSUMED_TOKEN_SCOPES</code> environment variable. Without it, the write-scope list is empty and <code>--enforce</code> exits 0. Use live mode in any gate you rely on.</li><li><strong>The <code>permissions</code> object is a hint.</strong> The code cannot separate the token&#x27;s rights from the user&#x27;s role on the repository. I did not verify how GitHub fills that object, so treat <code>push: true</code> as a prompt to check the token, not as proof.</li><li><strong>Comment posting needs write access.</strong> <code>minici comment --post</code> sends <code>PATCH</code> and <code>POST</code> to the GitHub comments API (<code>upsert_github_pr_comment</code> in <code>crates/minici/src/main.rs</code>, around line 1868). A read-only token cannot post the sticky comment, so that team needs a second, narrowly scoped token.</li><li><strong>Keep tokens off the command line.</strong> <code>--token</code> puts the value in shell history and process listings. Prefer <code>GITHUB_TOKEN</code>, <code>GH_TOKEN</code>, or <code>MINICI_GITHUB_TOKEN</code>, which the code also reads.</li></ul>
+<h2>Consent for ambient credentials</h2>
+<p>Without an explicit token, the audit looks for one on the machine: <code>gh auth token</code>, the <code>glab</code> config, the CircleCI CLI config, or <code>~/.minici/test-secrets.env</code>. The lookup runs first, and consent only decides whether the result is used. In <code>discover_provider_token_with_consent</code> (<code>crates/minici/src/permissions.rs</code>), <code>gh auth token</code> runs when live probes are on and no environment token is set. Consent is checked in this order:</p>
+<ol><li><code>--consent</code> or <code>--yes</code> on the command. <code>main()</code> in <code>crates/minici/src/main.rs</code> strips them from any verb and grants session consent.</li><li><code>MINICI_CONSENT</code>. <code>all</code> or a provider name grants it, and <code>1</code>, <code>true</code>, <code>yes</code>, and <code>always</code> also grant it. <code>0</code>, <code>false</code>, <code>no</code>, <code>deny</code>, or <code>none</code> refuses it.</li><li><code>~/.minici/consent.json</code>, which <code>consent grant</code> writes.</li><li>An interactive prompt, shown only when stdin and stderr are terminals and <code>MINICI_NON_INTERACTIVE</code> is not set.</li></ol>
+<p>A <code>--yes</code> left in a script, or <code>MINICI_CONSENT=all</code> in a CI variable, silently authorizes the local credentials. Use <code>consent list</code> to see what a machine has granted.</p>
+<h2>Questions people ask</h2>
+<h3>Does this prove my token is read-only?</h3>
+<p>It proves less than the name suggests. It shows the scopes GitHub reports and flags write-capable ones. Issue the token with read permissions only, then confirm <code>check --enforce</code> passes.</p>
+<h3>Will the audit ever change anything in my repository?</h3>
+<p>No. It makes GET requests and writes no files. Only <code>consent grant</code>, <code>consent revoke</code>, and an <code>always</code> answer at the consent prompt write, and only to <code>~/.minici/consent.json</code>.</p>
+<h3>Why does my <code>--enforce</code> gate pass when the token has write access?</h3>
+<p>Most likely the gate ran with <code>--offline</code>. Offline mode does not probe, so it sees no scopes. Run the gate in live mode, and check that <code>MINICI_ASSUMED_TOKEN_SCOPES</code> is not set in the job environment.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/minici-comment-sticky-pr-cost-comment/">minici comment: one sticky cost comment per pull request</a></li><li><a href="/blog/minici-sync-telemetry-and-billing-csv/">minici sync: telemetry and billing CSV imports</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

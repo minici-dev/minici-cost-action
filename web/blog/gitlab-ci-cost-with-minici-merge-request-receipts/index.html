@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GitLab CI Cost per Merge Request with MiniCI | MiniCI Engineering</title>
+  <meta name="description" content="Price each GitLab CI job from its runner tag, then see the change a merge request makes. Sample pipeline, real output, and the GitLab rates used." />
+  <meta name="keywords" content="GitLab CI cost calculator, GitLab CI minutes cost per job, GitLab merge request CI cost, MiniCI GitLab" />
+  <link rel="canonical" href="https://minici.dev/blog/gitlab-ci-cost-with-minici-merge-request-receipts/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="GitLab CI Cost per Merge Request with MiniCI" />
+  <meta property="og:description" content="Price each GitLab CI job from its runner tag, then see the change a merge request makes. Sample pipeline, real output, and the GitLab rates used." />
+  <meta property="og:url" content="https://minici.dev/blog/gitlab-ci-cost-with-minici-merge-request-receipts/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "GitLab CI Cost per Merge Request with MiniCI", "description": "Price each GitLab CI job from its runner tag, then see the change a merge request makes. Sample pipeline, real output, and the GitLab rates used.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/gitlab-ci-cost-with-minici-merge-request-receipts/", "keywords": "GitLab CI cost calculator, GitLab CI minutes cost per job, GitLab merge request CI cost, MiniCI GitLab"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">GitLab CI • Merge Request Receipts • 2026-12-25 • 7 min read</span>
+<h1>What a GitLab Merge Request Adds to Your CI Bill</h1>
+<p><strong>Quick answer:</strong> MiniCI prices each GitLab CI job from its runner tag, using the rates in <code>pricing/gitlab.json</code>, which match the public <code>site/pricing/gitlab.csv</code>. It multiplies the cost per run by 433 runs a month, the default for 25 merge requests a week with four pushes each. An untagged job is priced at the small Linux rate of $0.01 per minute. The <code>minici comment gitlab</code> verb renders a merge request note on your machine and posts it only when you pass <code>--post</code> and a token.</p>
+<h2>A merge request can add minutes nobody priced</h2>
+<p>A merge request adds a visual test job with <code>parallel: 3</code> on a large runner. The diff is eight lines of YAML. The reviewer checks the test logic, approves, and merges. Nobody saw the minutes. The bill shows up at the end of the month, when the change is weeks old.</p>
+<p>The pipeline below is a sample built for this post, not a customer&#x27;s. The base pipeline has five jobs, which expand to ten copies. The second commit adds the visual test job, so you can see what the diff reports.</p>
+<h2>How the price is built</h2>
+<p>Monthly cost is three numbers multiplied together: billed minutes per run, the rate per minute for the runner, and runs per month. Here is the arithmetic for the unit-tests job, which runs six parallel copies on a small Linux runner:</p>
+<ul><li>Billed minutes per run: 5.1, the sum across the six copies</li><li>Rate on <code>saas-linux-small-amd64</code>: $0.01 per minute</li><li>Cost per run: 5.1 × $0.01 = $0.051</li><li>Runs per month: 433</li><li>Monthly cost: $0.051 × 433 = $22.08</li></ul>
+<p>The breakdown table shows minutes to one decimal place. The cost columns use unrounded minutes, so multiplying a displayed row by hand can be off by a few cents.</p>
+<p>The rates come from <code>pricing/gitlab.json</code>, which matches the public <code>site/pricing/gitlab.csv</code>. The runner tag in the YAML, such as <code>saas-linux-small-amd64</code>, maps to one of these SKUs:</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">SKU in the CSV</th><th style="text-align:center">vCPU</th><th style="text-align:center">Rate per minute</th></tr></thead><tbody><tr><td style="text-align:left"><code>linux_x64_small</code></td><td style="text-align:center">2</td><td style="text-align:center">$0.01</td></tr><tr><td style="text-align:left"><code>linux_x64_medium</code></td><td style="text-align:center">4</td><td style="text-align:center">$0.02</td></tr><tr><td style="text-align:left"><code>linux_x64_large</code></td><td style="text-align:center">8</td><td style="text-align:center">$0.03</td></tr><tr><td style="text-align:left"><code>linux_x64_xlarge</code></td><td style="text-align:center">16</td><td style="text-align:center">$0.06</td></tr><tr><td style="text-align:left"><code>macos_medium_m1</code></td><td style="text-align:center">4</td><td style="text-align:center">$0.06</td></tr><tr><td style="text-align:left"><code>linux_gpu_standard</code></td><td style="text-align:center">4, with GPU</td><td style="text-align:center">$0.07</td></tr><tr><td style="text-align:left"><code>self_hosted</code></td><td style="text-align:center">any</td><td style="text-align:center">$0</td></tr></tbody></table></div>
+<p>The same file lists <code>plan_free</code> at 400 minutes a month, <code>plan_premium</code> at $29 per user per month with 10,000 minutes, and <code>compute_pack_1000</code> at $10 for 1,000 minutes.</p>
+<p>Two details matter for the estimate. An untagged job is priced at <code>saas-linux-small-amd64</code>, the small Linux default in <code>crates/minici/src/engine.rs</code>. And <code>self_hosted</code> is $0 per minute in the CSV, so the dollar figure for your own runners is the SaaS price, not your VM bill.</p>
+<p>The parser reads each job&#x27;s <code>tags</code>, its <code>parallel</code> count, <code>parallel: matrix</code> expansion, <code>timeout</code>, <code>cache</code>, and artifact <code>expire_in</code>. A <code>parallel: 6</code> job counts as six jobs, and so does a matrix of two Node versions times three suites.</p>
+<h2>Run it</h2>
+<p>Run these from the root of the repository. The first, third, and fifth commands only read. The second and fourth write a file, because of <code>--out-file</code>.</p>
+<pre><code>minici breakdown --path . --format table --all
+minici breakdown --path . --format markdown --quiet --out-file minici-cost.md
+minici diff --path . --compare-to origin/main --format table
+minici comment gitlab --path . --compare-to origin/main --out-file minici-mr-note.md
+minici shrink --path .</code></pre>
+<p>The breakdown table for the sample head branch, trimmed to the job rows and the total:</p>
+<pre><code> WORKFLOW / JOB                              MATRIX × RUNNER           BILLED MINS    RATE/MIN    COST/RUN   MONTHLY COST
+ .gitlab-ci.yml • build                      1x saas-linux-medium-...         0.8m   $0.0200/m      $0.017       $7.36/mo
+ .gitlab-ci.yml • unit-tests                 6x saas-linux-small-a...         5.1m   $0.0100/m      $0.051      $22.08/mo
+ .gitlab-ci.yml • e2e-tests                  1x saas-linux-large-a...         0.8m   $0.0300/m      $0.025      $11.04/mo
+ .gitlab-ci.yml • macos-smoke                1x saas-macos-medium-m1          0.8m   $0.0600/m      $0.051      $22.08/mo
+ .gitlab-ci.yml • container-image            1x saas-linux-small-a...         0.8m   $0.0100/m      $0.009       $3.68/mo
+ .gitlab-ci.yml • visual-tests               3x saas-linux-large-a...         2.5m   $0.0300/m      $0.076      $33.13/mo
+ OVERALL TOTAL (433 runs/mo • paid tier)     13 expanded job(s)              11.1m           -      $0.230      $99.37/mo</code></pre>
+<p>The diff against <code>origin/main</code> after the second commit, trimmed to the summary lines:</p>
+<pre><code>1. Matrix Jobs       : 10 jobs -&gt; 13 jobs (+3 jobs)
+2. Billed Mins / Run : 8.5m -&gt; 11.1m (+2.5m / run)
+3. Monthly CI Cost   : $66.25/mo -&gt; $99.37/mo (+$33.12/mo • +50.0%)
+4. Dev Wait Cost ($) : $318.98/mo -&gt; $318.98/mo (+$0.00/mo)
+5. Key Changes (1)   : Added job `visual-tests` (`.gitlab-ci.yml`): `3x saas-linux-large-amd64` (+$0.076/run)</code></pre>
+<p>The added job is one job with three parallel copies on a large runner. The table shows 2.5 billed minutes for the three copies together, at $0.076 per run. That per-run figure is rounded to three decimals, so 433 runs multiplied by it gives $32.91. The unrounded value gives the $33.13 in the job&#x27;s monthly row. The diff reports +$33.12 a month. Quote that figure, because it is the change between the two runs.</p>
+<p>The merge request note that <code>minici comment gitlab</code> renders carries the same numbers as a table. These are the rows a reviewer reads first:</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Metric</th><th style="text-align:left">Base branch</th><th style="text-align:left">MR branch (head)</th><th style="text-align:left">Delta</th></tr></thead><tbody><tr><td style="text-align:left">Expanded matrix jobs</td><td style="text-align:left">10 jobs</td><td style="text-align:left">13 jobs</td><td style="text-align:left">+3 jobs</td></tr><tr><td style="text-align:left">Billed minutes per run</td><td style="text-align:left">8.5 mins</td><td style="text-align:left">11.1 mins</td><td style="text-align:left">+2.5 mins / run</td></tr><tr><td style="text-align:left">Monthly CI compute cost</td><td style="text-align:left">$66.25/mo</td><td style="text-align:left">$99.37/mo</td><td style="text-align:left">+$33.12/mo (+50.0%)</td></tr><tr><td style="text-align:left">Monthly developer wait cost</td><td style="text-align:left">$318.98/mo</td><td style="text-align:left">$318.98/mo</td><td style="text-align:left">+$0.00/mo</td></tr></tbody></table></div>
+<p>The note also prints a free-tier quota percentage. It is a separate calculation against the 400 free minutes in the plan, so a busy pipeline can show a figure far above 100%. Quote the dollar figures to finance.</p>
+<h2>How to read the output</h2>
+<ul><li><strong>Expanded matrix jobs</strong> counts <code>parallel</code> and <code>parallel: matrix</code> copies, not YAML job names.</li><li><strong>Billed minutes per run</strong> is the sum of each job&#x27;s minutes across all copies.</li><li><strong>Monthly compute cost</strong> is cost per run times 433.</li><li><strong>Developer wait cost</strong> uses the critical path at $65 an hour with a 40% productivity loss. In this diff the wait line did not move, so the new job did not lengthen the critical path. It added compute cost only.</li></ul>
+<h2>Posting the note</h2>
+<p><code>minici comment gitlab --post</code> needs a token. It uses <code>GITLAB_TOKEN</code> in a <code>PRIVATE-TOKEN</code> header, or <code>CI_JOB_TOKEN</code> in a <code>JOB-TOKEN</code> header, from <code>crates/minici/src/main.rs</code>. Without either, the command prints a warning and posts nothing. The merge request number comes from <code>CI_MERGE_REQUEST_IID</code>, and the project from <code>CI_PROJECT_ID</code> or <code>CI_PROJECT_PATH</code>.</p>
+<p><code>--behavior update</code> is the default and edits the existing note. <code>--behavior new</code> adds another note. The note carries a hidden MiniCI marker, so a later run can find and update it. This post did not post a note to a live merge request, so the posting path comes from the source and the help text.</p>
+<h2>When not to use it</h2>
+<ul><li>The numbers are estimates from the YAML and the default run count, not from your pipeline history.</li><li>The GitLab telemetry pull in <code>crates/minici/src/telemetry.rs</code> requests one page of 100 jobs. Use it as a sample, not a full month of history.</li><li>The <code>--compare-to origin/main</code> flag needs that ref in the clone. A shallow clone may not include the target branch, so fetch it first.</li><li>Self-hosted runners show $0 per minute, so they do not produce a dollar figure.</li><li>The note&#x27;s two hygiene lines, for superseded pushes and path filters, use GitHub Actions wording. The sample&#x27;s GitLab file triggered both, so treat them as a known gap, not a to-do list.</li></ul>
+<h2>What to do this week</h2>
+<ol><li>Run <code>minici breakdown --path . --format table --all</code> on your largest pipeline and read the top five rows.</li><li>Add <code>minici comment gitlab --compare-to</code> to merge request pipelines, with the target set to your default branch.</li><li>Tag every job that runs on a larger runner, so the price matches what you expect. Untagged jobs price as small Linux.</li><li>Set <code>timeout</code> on every job. The breakdown reports jobs without a timeout as a cost risk.</li></ol>
+<h2>Questions people ask</h2>
+<h3>How do I estimate GitLab CI cost for each merge request?</h3>
+<p>Run <code>minici diff --path . --compare-to origin/main --format table</code> in the merge request pipeline. It prices the head and the base with the same rates and reports the change per run and per month. The monthly figure assumes 433 runs, which you can change with <code>--prs-per-week</code> and <code>--pushes-per-pr</code>.</p>
+<h3>Which GitLab runner rates does MiniCI use?</h3>
+<p>The rates in <code>pricing/gitlab.json</code>, which match <code>site/pricing/gitlab.csv</code>. Small Linux is $0.01 per minute, medium is $0.02, large is $0.03, xlarge is $0.06, the M1 macOS runner is $0.06, and the GPU runner is $0.07. Self-hosted runners are $0 in that file.</p>
+<h3>Can MiniCI post the cost note to a GitLab merge request?</h3>
+<p>Yes, with <code>minici comment gitlab --post</code>. It needs <code>GITLAB_TOKEN</code> or <code>CI_JOB_TOKEN</code> in the environment. Without a token, the command renders the note and does not post it.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/bitbucket-pipelines-cost-with-minici/">Bitbucket Pipelines cost per pull request with MiniCI</a></li><li><a href="/blog/what-a-pull-request-really-costs-in-ci/">What one pull request really costs in CI</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

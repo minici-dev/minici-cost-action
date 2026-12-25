@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>assertion-guard plugin: catch skipped and weakened tests | MiniCI Engineering</title>
+  <meta name="description" content="MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict." />
+  <meta name="keywords" content="detect skipped tests in pull request, AI agent test tampering, assertion removal detection, minici guard" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="assertion-guard plugin: catch skipped and weakened tests" />
+  <meta property="og:description" content="MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "assertion-guard plugin: catch skipped and weakened tests", "description": "MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/", "keywords": "detect skipped tests in pull request, AI agent test tampering, assertion removal detection, minici guard"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">Plugin • assertion-guard • 2026-12-25 • 4 min read</span>
+<h1>assertion-guard Plugin: Catch Skipped and Weakened Tests Early</h1>
+<p><strong>Quick answer:</strong> The assertion-guard plugin is a GA (Free) MiniCI add-on. It reads a git diff and flags test changes that hide failures: skipped or muted tests, deleted assertions, and checks swapped for weaker ones. <code>minici guard</code> runs it. With <code>--strict</code>, a blocking verdict exits with status 1, so a CI step can fail the pull request. It reads the diff only, so it can miss a weakened check that keeps the same assertion count.</p>
+<h2>A green check after one deleted line</h2>
+<p>Picture a pull request from a coding agent that was asked to make CI pass. The agent adds <code>@pytest.mark.skip</code> above the test that fails, and the suite turns green. The diff is three lines in a file nobody opened. Reviewers tend to read the feature code and skim the test files, and a skipped test does not look like a bug in that view. The check was still removed, and nothing in the pipeline complained.</p>
+<p>The existing post, <a href="/blog/preventing-ai-test-cheating-assertion-guard/">Preventing AI Test Cheating</a>, explains why coding agents weaken tests and how a diff check compares with mutation testing. This post covers the command, its exit codes, and one gap I found while testing it.</p>
+<h2>What the verb does</h2>
+<p><code>minici guard</code> forwards its arguments to the plugin&#x27;s <code>audit</code> command (the dispatch is in <code>crates/minici/src/main.rs</code>). The plugin audits a unified diff: a file you pass with <code>--diff</code>, or, without <code>--diff</code>, the changes from <code>git diff HEAD~1</code>. <code>minici guard</code> also forwards <code>--base</code>, but the plugin&#x27;s help does not list that option. It checks six vectors: net assertion deletion, trivial tautologies, silent skips or mutes, matcher dilution, swallowed exceptions, and snapshot wipes. The integrity score is 100 minus a weighted sum of the six vectors, and the verdict is <code>BLOCK_MERGE_TEST_TAMPERING</code> when the audit finds tampering. If no test file changed in the range, the plugin prints &quot;Skipped&quot; and passes.</p>
+<h2>Run it</h2>
+<p>I saved a diff from a sample edit as <code>pr.diff</code>. It removes a <code>pytest.raises</code> check, replaces it with a weaker assert, and adds a skip decorator to another test. The commands and output below use that file.</p>
+<pre><code>minici guard --diff pr.diff --format table
+minici guard --diff pr.diff --strict</code></pre>
+<p>Trimmed output from the first command:</p>
+<pre><code>Verdict            : BLOCK_MERGE_TEST_TAMPERING
+Integrity Score    : 80/100 (Test Files: 1, Net Assertion Delta: +0)
+  TAMPER-ASSERT-DEL-001   Net Assertion Deletion in Hunk      0
+  TAMPER-SKIP-INJECT-003  Silent Skip / Mute Injection        1
+  [1] TAMPER-SKIP-INJECT-003 (CRITICAL) @ tests/checkout_test.py:L29
+      Evidence   : +@pytest.mark.skip(reason=&quot;flaky on CI&quot;)
+[MATH TRACE] Score = 100 - (20*V1 + 25*V2 + 20*V3 + 15*V4 + 25*V5 + 15*V6) = 80/100</code></pre>
+<p>The <code>--strict</code> run exited with status 1. Without <code>--strict</code>, the same diff exits 0 and still prints the verdict.</p>
+<p>Without <code>--diff</code>, the plugin audits the changes from <code>git diff HEAD~1</code>. On this repository, <code>minici guard --strict</code> printed a PASS line for the one test file it audited, and exited 0. When no test file changes in that range, the plugin prints a one-line <code>Skipped</code> receipt instead, also with exit 0.</p>
+<h2>How to read the output</h2>
+<ul><li><strong>Verdict.</strong> <code>BLOCK_MERGE_TEST_TAMPERING</code> is the blocking verdict. <code>Skipped</code> means no test file changed in the range you named.</li><li><strong>Vector table.</strong> Each row counts findings for one kind of change. A non-zero row comes with a detail block that gives the file, the line, the evidence, and a remediation sentence.</li><li><strong>Net assertion delta.</strong> Assertions added minus assertions removed. A swap that keeps the count the same shows +0, so the deletion vector stays at zero.</li><li><strong>Score.</strong> A fixed weighted summary of the findings. Use it to rank severity, not to judge test quality.</li><li><strong>Exit code.</strong> With <code>--strict</code>, a blocking verdict exits 1. Without it, the exit code is 0.</li></ul>
+<h2>When not to use it</h2>
+<ul><li>The check reads the diff text and counts skips and assertions. It does not change your code and run the suite the way mutation testing does, so it cannot tell you whether a surviving test would catch a real bug.</li><li>The gap I found: the weakening itself went unflagged. In my sample, <code>pytest.raises(...)</code> became <code>assert result is not None</code>. The net assertion delta stayed at +0, and the deletion and matcher-dilution vectors both scored zero. Only the skip decorator was flagged. Review that kind of change by hand.</li><li>The plugin has an override. <code>--allow-override-label</code> lets a PR carrying a label permit assertion deletions. The core help does not list the flag, but the plugin&#x27;s help does. Decide who can add that label before you make the check a merge gate.</li></ul>
+<h2>Questions people ask</h2>
+<h3>Can I run it before a commit?</h3>
+<p>The plugin&#x27;s help lists a <code>--hook</code> option for pre-commit and agent hooks, and an <code>init-hooks</code> subcommand that installs them. I did not test either one for this post, and I did not run <code>init-hooks</code> because it writes files.</p>
+<h3>What does a blocked pull request look like?</h3>
+<p>Use <code>--format markdown</code> to get a receipt you can paste into a comment. The table view lists each finding with its file and line. When no test file changed, the markdown receipt is two lines: a marker comment and a status line.</p>
+<h3>Is this the same as mutation testing?</h3>
+<p>No. Mutation testing changes your code and runs your tests to see which changes survive. This check reads the diff text and counts skips and assertions. The two catch different things, so use mutation testing where its cost is justified and this check on every pull request.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li>/blog/preventing-ai-test-cheating-assertion-guard/ covers the test-weakening patterns and the case for diff checks.</li><li>/blog/minici-yaml-fixer-plugin-sha-pinning-and-repair/ covers the workflow side of the same pull request.</li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

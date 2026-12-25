@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>How GitHub Actions Bills Minutes: Beginner Tutorial | MiniCI Engineering</title>
+  <meta name="description" content="Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand." />
+  <meta name="keywords" content="how GitHub Actions bills minutes, GitHub Actions per-minute rate, GitHub Actions public repo free, GitHub Actions included minutes" />
+  <link rel="canonical" href="https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="How GitHub Actions Bills Minutes: Beginner Tutorial" />
+  <meta property="og:description" content="Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand." />
+  <meta property="og:url" content="https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "How GitHub Actions Bills Minutes: Beginner Tutorial", "description": "Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/", "keywords": "how GitHub Actions bills minutes, GitHub Actions per-minute rate, GitHub Actions public repo free, GitHub Actions included minutes"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">DevOps Tutorial • Beginner • 2026-12-25 • 5 min read</span>
+<h1>How GitHub Actions Bills Minutes: A Beginner&#x27;s Tutorial</h1>
+<p><strong>Quick answer:</strong> GitHub bills each job on its own, rounds each job&#x27;s time up to the next whole minute, and multiplies those minutes by a rate that depends on the runner&#x27;s operating system. Standard hosted runners in public repositories are free. In private repositories, a monthly included amount covers usage first, and only the excess is billed. A five-minute Linux job that runs 433 times a month costs $12.99 at the published rate.</p>
+<h2>The concept: a bill is minutes times a rate</h2>
+<p>A continuous integration (CI) run is a set of jobs, and each job runs on a runner, which is a machine that GitHub hosts for you. Billing adds up each job&#x27;s minutes. It does not use the clock time of the whole workflow. If you understand that, the rest of the bill follows from three facts: rounding, rates, and the included amount.</p>
+<h2>Step 1: Each job rounds up on its own</h2>
+<p>GitHub&#x27;s runner pricing notes say it plainly: &quot;GitHub rounds the minutes and partial minutes each job uses up to the nearest whole minute&quot; (<code>docs/pricing-sources/github-actions-runner-pricing.txt</code>, line 14). The rounding applies per job, not per workflow. The repo&#x27;s price table marks it as <code>ceil_minute_per_job</code> (<code>site/pricing/github.csv</code>).</p>
+<p>That means one second costs a full minute. A job that takes 4 minutes and 1 second bills 5 minutes. A job that takes exactly 4 minutes bills 4. Four matrix legs that each take 4 minutes and 1 second bill 20 minutes, not the 16 minutes and 4 seconds you might expect.</p>
+<h2>Step 2: The runner sets the rate</h2>
+<p>Each runner type has its own per-minute price. These are the published rates the repo records:</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Runner</th><th style="text-align:right">Rate per minute</th><th style="text-align:left">Repo source</th></tr></thead><tbody><tr><td style="text-align:left">Linux 2-core x64</td><td style="text-align:right">$0.006</td><td style="text-align:left"><code>github.csv</code> row <code>linux</code>; billing notes, baseline table</td></tr><tr><td style="text-align:left">Linux 2-core arm64</td><td style="text-align:right">$0.005</td><td style="text-align:left"><code>github.csv</code> row <code>linux_arm64_2core</code></td></tr><tr><td style="text-align:left">Windows 2-core x64</td><td style="text-align:right">$0.010</td><td style="text-align:left"><code>github.csv</code> row <code>windows</code></td></tr><tr><td style="text-align:left">macOS 3-core</td><td style="text-align:right">$0.062</td><td style="text-align:left"><code>github.csv</code> row <code>macos</code></td></tr></tbody></table></div>
+<p>Do not confuse two multipliers. The repo&#x27;s quota model weights minutes 1x for Linux, 2x for Windows, and 10x for macOS (<code>docs/CAPABILITIES_AND_LIMITATIONS.md</code>, line 69). Those are the model&#x27;s weights for comparing quota use. The real price ratios are about 1.7x for Windows and 10.3x for macOS, computed from the table above.</p>
+<h2>Step 3: The included amount is dollars, not minutes</h2>
+<p>GitHub gives each plan a monthly included amount. The billing notes state it as money: &quot;The included compute usage is expressed as a monetary amount, not a fixed number of minutes&quot; (<code>docs/pricing-sources/github-actions-billing.txt</code>, line 114). The Free plan includes $12 of compute, and the Pro plan includes $18.</p>
+<p>Divide the included amount by a rate to get minutes:</p>
+<ul><li>$12 / $0.006 = 2,000 Linux 2-core minutes. This matches the <code>plan_free</code> row in <code>github.csv</code>, which lists 2,000.</li><li>$12 / $0.010 = 1,200 Windows minutes.</li><li>$12 / $0.062 = about 193 macOS minutes.</li></ul>
+<p>The same $12 covers very different amounts of work depending on the runner. The pricing page is the place to confirm which runner types draw from the included amount. Our CSV marks 2-core rows as drawing from it and 4-core rows as not, while the billing notes say larger runners can draw from it on Team and Enterprise plans (<code>docs/pricing-sources/github-actions-billing.txt</code>, line 18). Check that on the pricing page before you plan around it.</p>
+<h2>Step 4: Public and private repositories differ</h2>
+<p>The billing notes say standard hosted runners in public repositories are free (<code>docs/pricing-sources/github-actions-billing.txt</code>, lines 21 and 115-116). Larger runners are still billed for public repositories (line 23). Self-hosted runners are free under the same notes (line 22).</p>
+<p>Our pricing file marks the self-hosted row, <code>$0.002</code> per minute, as &quot;announced, not in effect&quot; (<code>site/pricing/github.csv</code>, row <code>self_hosted</code>). Treat that as a status from our file, and check the provider&#x27;s page before you count on it either way.</p>
+<p>The repo&#x27;s cost code applies the public exemption only to GitHub Actions and Azure runners, and only when the repository is marked public (<code>crates/minici/src/providers.rs</code>, lines 170-172). If visibility is unknown, the exemption does not apply, so the estimate is priced as if the repo were private. Storage is different: the cost code treats artifact storage as unlimited for public repositories (<code>crates/minici/src/engine.rs</code>, line 5964). Our pricing notes do not say that, so check it against the provider&#x27;s storage page before you rely on it.</p>
+<h2>Worked calculation you can redo by hand</h2>
+<p>Start with one Linux job that takes 4 minutes and 20 seconds per run. Use the repo&#x27;s default run count: 25 pull requests a week, 4 pushes per pull request, and 4.33 weeks a month, which gives 433 runs (<code>crates/minici/src/engine.rs</code>, line 5518). Those inputs are assumptions. Swap in your own.</p>
+<ol><li>Round the job&#x27;s time up: 4 minutes 20 seconds is 4.33 minutes, which bills as <strong>5 minutes</strong>.</li><li>Multiply by the Linux rate: 5 × $0.006 = <strong>$0.030 per run</strong>.</li><li>Multiply by the run count: 433 × $0.030 = <strong>$12.99 per month</strong>.</li></ol>
+<p>The repo&#x27;s breakdown prints the same $12.99 for a five-minute Linux job (<code>public-validation.yml</code>, the <code>validate</code> job on <code>ubuntu-latest</code>). Now change one input:</p>
+<ul><li>The same job on macOS: 5 × $0.062 = $0.310 per run, and 433 × $0.310 = <strong>$134.23 per month</strong>. That is about ten times the Linux figure, and the breakdown prints $134.23 for the same macOS job.</li><li>The same job, but it finishes in 4 minutes exactly: 4 × $0.006 = $0.024 per run, and 433 × $0.024 = <strong>$10.39 per month</strong>. The one-second difference between 4:00 and 4:01 is worth 433 × $0.006 = <strong>$2.60 a month</strong>.</li></ul>
+<p>Failed runs bill too. GitHub&#x27;s example is a 10-minute workflow that fails after 5 minutes: the 5 minutes count, and a successful re-run adds its own minutes, for 15 total (<code>docs/pricing-sources/github-actions-billing.txt</code>, line 79).</p>
+<h2>Questions people ask</h2>
+<h3>Why does my invoice differ from the estimate?</h3>
+<p>The estimate uses an assumed run count, and the invoice uses your real one. Redo the three steps above with your count from the billing usage page.</p>
+<h3>Do failed jobs cost money?</h3>
+<p>Yes. You pay for the minutes they used, rounded up per job. A job that fails early is cheap, and one that fails after a long test run is not.</p>
+<h3>Is a public repository always free?</h3>
+<p>Not entirely. Standard hosted runners in public repositories are free, but larger runners are billed (<code>docs/pricing-sources/github-actions-billing.txt</code>, line 23). Check the storage rules for your case on the provider&#x27;s page.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li>/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/ explains how a matrix multiplies these jobs, and how caching changes the minutes.</li><li>/blog/ci-cost-anti-patterns-we-found-in-our-own-workflows/ applies these rules to a real set of workflow files.</li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

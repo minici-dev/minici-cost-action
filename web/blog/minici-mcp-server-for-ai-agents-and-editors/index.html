@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiniCI MCP Server: 8 CI Cost Tools for AI Agents | MiniCI Engineering</title>
+  <meta name="description" content="Run minici mcp to give an AI agent or editor 8 CI cost tools over local stdio. Tool list, the two write flags, and the calls that reach GitHub." />
+  <meta name="keywords" content="MCP server for CI cost, AI agent GitHub Actions cost, minici mcp, CI/CD FinOps tools" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-mcp-server-for-ai-agents-and-editors/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI MCP Server: 8 CI Cost Tools for AI Agents" />
+  <meta property="og:description" content="Run minici mcp to give an AI agent or editor 8 CI cost tools over local stdio. Tool list, the two write flags, and the calls that reach GitHub." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-mcp-server-for-ai-agents-and-editors/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI MCP Server: 8 CI Cost Tools for AI Agents", "description": "Run minici mcp to give an AI agent or editor 8 CI cost tools over local stdio. Tool list, the two write flags, and the calls that reach GitHub.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-mcp-server-for-ai-agents-and-editors/", "keywords": "MCP server for CI cost, AI agent GitHub Actions cost, minici mcp, CI/CD FinOps tools"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">CLI Command • mcp • 2026-12-25 • 4 min read</span>
+<h1>MiniCI MCP Server: 8 CI Cost Tools for AI Agents</h1>
+<p><strong>Quick answer:</strong> <code>minici mcp</code> runs a JSON-RPC 2.0 server over standard input and output that exposes eight MiniCI tools: breakdown, diff, sync_live, permissions, anomalies, shrink, migrate and ask. An agent or editor that speaks MCP can call them to get cost figures computed from the repository&#x27;s own workflow files. Only shrink and migrate can change workflow files, and only when the call sets <code>apply</code> to true and either <code>confirm_write</code> is true or the <code>MINICI_MCP_ALLOW_APPLY</code> variable is set to 1.</p>
+<h2>A matrix that grew while nobody was looking</h2>
+<p>Illustrative scenario: a platform engineer asks an AI editor to add Windows and macOS runners to a test matrix. The agent writes valid YAML, then says the change adds &quot;a few dollars a month.&quot; That number came from the model&#x27;s memory of runner prices, not from the repository, and the pull request looked fine.</p>
+<p>A month later the matrix has 28 jobs instead of 4, because a second axis was added on another branch.</p>
+<p>MiniCI already computes these figures from the workflow files. The MCP server lets an agent call the same code while it edits the YAML, so the figure it quotes comes from the repository.</p>
+<h2>What <code>minici mcp</code> does</h2>
+<p><code>minici mcp</code> reads JSON-RPC 2.0 requests from standard input and writes responses to standard output. The help text says it accepts both newline-delimited JSON and Content-Length framing (<code>crates/minici/src/main.rs</code>, the <code>mcp</code> entry in the help output). It opens no listening port. An editor or agent starts it as a child process and talks to it over the pipe. The <code>--path</code> flag sets the repository that tools use when a call does not pass its own <code>path</code>.</p>
+<p>The server advertises eight tools:</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Tool</th><th style="text-align:left">What it answers</th><th style="text-align:left">Inputs worth knowing</th></tr></thead><tbody><tr><td style="text-align:left"><code>minici_breakdown</code></td><td style="text-align:left">Workflow cost, quota burn, developer wait time, per-job YAML line spans</td><td style="text-align:left"><code>format</code> (json or slack), <code>compact</code>, <code>live</code>, <code>sync_first</code></td></tr><tr><td style="text-align:left"><code>minici_diff</code></td><td style="text-align:left">Cost change for a pull request against a base branch</td><td style="text-align:left"><code>compare_to</code></td></tr><tr><td style="text-align:left"><code>minici_sync_live</code></td><td style="text-align:left">Pulls GitHub Actions telemetry, or imports a billing CSV</td><td style="text-align:left"><code>repo</code>, <code>billing_csv</code>, <code>window_days</code>, <code>max_runs</code></td></tr><tr><td style="text-align:left"><code>minici_permissions</code></td><td style="text-align:left">CI token scope audit and telemetry field coverage</td><td style="text-align:left"><code>repo</code>, <code>vendor</code>, <code>billing_csv</code>, <code>live</code></td></tr><tr><td style="text-align:left"><code>minici_anomalies</code></td><td style="text-align:left">Spend velocity, projected month-end bill, quota exhaustion</td><td style="text-align:left"><code>format</code>, <code>live</code>, <code>sync_first</code></td></tr><tr><td style="text-align:left"><code>minici_shrink</code></td><td style="text-align:left">Comment-preserving YAML optimizations, checked with a shadow diff</td><td style="text-align:left"><code>apply</code>, <code>confirm_write</code>, <code>security</code>, <code>rust_tools</code></td></tr><tr><td style="text-align:left"><code>minici_migrate</code></td><td style="text-align:left">Runner migration or cross-platform CI translation</td><td style="text-align:left"><code>from</code>, <code>target</code>, <code>apply</code>, <code>confirm_write</code></td></tr><tr><td style="text-align:left"><code>minici_ask</code></td><td style="text-align:left">Answers a plain-language cost question with deterministic figures</td><td style="text-align:left"><code>question</code> (required), <code>compare_to</code></td></tr></tbody></table></div>
+<h2>Run it</h2>
+<p>Ask the server for its tool list. The two requests go in on standard input, and the process exits when input ends.</p>
+<pre><code class="lang-bash">printf &#x27;%s\n&#x27; \
+  &#x27;{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:1,&quot;method&quot;:&quot;initialize&quot;,&quot;params&quot;:{}}&#x27; \
+  &#x27;{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:2,&quot;method&quot;:&quot;tools/list&quot;,&quot;params&quot;:{}}&#x27; \
+  | minici mcp --path .</code></pre>
+<p>Output, trimmed to the start of each response:</p>
+<pre><code class="lang-text">{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:1,&quot;result&quot;:{&quot;protocolVersion&quot;:&quot;2024-11-05&quot;,&quot;capabilities&quot;:{&quot;tools&quot;:{}},&quot;serverInfo&quot;:{&quot;name&quot;:&quot;minici&quot;,...}}}
+{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:2,&quot;result&quot;:{&quot;tools&quot;:[{&quot;name&quot;:&quot;minici_breakdown&quot;,&quot;description&quot;:&quot;Calculate ...</code></pre>
+<p>The second response holds the eight tool definitions. An agent reads their input schemas to choose arguments. To wire the server into a repository, <code>minici init-hooks</code> writes a <code>.mcp.json</code> entry that starts <code>minici mcp</code>.</p>
+<h2>How to read the output</h2>
+<ul><li><code>protocolVersion</code> names the MCP revision. The server answered with <code>2024-11-05</code>.</li><li><code>inputSchema</code> lists each tool&#x27;s arguments. A call that omits <code>path</code> uses the <code>--path</code> value.</li><li>Writes need two conditions. <code>minici_shrink</code> and <code>minici_migrate</code> change files only when <code>apply</code> is true and either <code>confirm_write</code> is true or <code>MINICI_MCP_ALLOW_APPLY</code> is set to 1 (<code>crates/minici/src/main.rs</code>, lines 417 to 421 and 449 to 453).</li><li><code>minici_sync_live</code> saves a lockfile or a telemetry snapshot in the target directory (<code>crates/minici/src/main.rs</code>, lines 344 to 385).</li></ul>
+<h2>When not to use it</h2>
+<ul><li>The server lives only as long as the editor keeps its process open. It is a tool for one developer&#x27;s machine. For a comment on every pull request, the GitHub Action is the right place.</li><li>Path arguments are not checked against <code>--path</code>. A call can point a tool at any directory the user can read, so give agents only the access you would give a developer.</li><li>Calls that set <code>live</code> or <code>sync_first</code>, the sync tool, or a path written as <code>owner/repo</code> reach GitHub. A path written as <code>owner/repo</code> is cloned from GitHub when it is resolved (<code>crates/minici/src/main.rs</code>, around line 862).</li><li>The figures are estimates from the rate catalog and your inputs, not your invoice. To reconcile against billing data, pass a CSV to <code>minici breakdown --billing-csv</code>.</li></ul>
+<h2>Questions people ask</h2>
+<h3>Does <code>minici mcp</code> send my workflow files anywhere?</h3>
+<p>The server itself opens no listening port. Outbound requests happen when a call asks for live data, names a repository as <code>owner/repo</code>, or runs the sync tool without <code>billing_csv</code>. The ask tool&#x27;s endpoint must be a loopback address or a local file, so it cannot point at a remote host. The <code>minici ask --help</code> text describes that endpoint.</p>
+<h3>Can an agent change my workflow files through this server?</h3>
+<p>Only <code>minici_shrink</code> and <code>minici_migrate</code>, and only with <code>apply</code> set to true plus either <code>confirm_write</code> or <code>MINICI_MCP_ALLOW_APPLY</code> set to 1. Leave that variable unset in shared agent configuration files.</p>
+<h3>Which editors can use it?</h3>
+<p>Any client that can start a command and speak MCP over standard input and output. <code>minici init-hooks</code> writes a <code>.mcp.json</code> at the repository root, plus <code>.cursor/mcp.json</code> and <code>.vscode/mcp.json</code> when those files do not exist yet.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li>Hooks and config files: <a href="/blog/minici-init-hooks-scaffold-git-and-agent-hooks/">init-hooks guide</a></li><li>Check what is installed first: <a href="/blog/minici-doctor-environment-and-plugin-health/">doctor guide</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

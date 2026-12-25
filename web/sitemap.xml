@@ -6,4 +6,48 @@
   <url><loc>https://minici.dev/blog/github-actions-cost-benchmark-10-largest-open-source-repos/</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://minici.dev/blog/infracost-and-minici-full-stack-finops-pull-request-costs/</loc><lastmod>2026-12-14</lastmod></url>
   <url><loc>https://minici.dev/blog/github-actions-runners-benchmark-blacksmith-depot-namespace-warpbuild-buildjet-runson/</loc><lastmod>2026-12-14</lastmod></url>
+  <url><loc>https://minici.dev/blog/accelerate-ci-toolchains-with-native-rust-tooling/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/bitbucket-pipelines-cost-with-minici/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/ci-cost-anti-patterns-we-found-in-our-own-workflows/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/ci-cost-patterns-that-hold-up-in-practice/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/cut-github-actions-compute-waste-with-surgical-shrink/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/gitlab-ci-cost-with-minici-merge-request-receipts/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-accelerate-rust-tooling-in-ci/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-agent-sdk-seo-and-aeo-guide/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-anomalies-spend-velocity-and-why/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-ask-plain-language-ci-cost-questions/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-breakdown-ci-cost-and-wait-time/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-catalog-pricing-data-inspect-and-override/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-cloud-price-vm-lookup-aws-gcp-azure/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-cloud-sync-trend-ledger-and-policy-gate/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-comment-sticky-pr-cost-comment/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-diff-pull-request-cost-change/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-doctor-environment-and-plugin-health/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-flaky-plugin-flaky-test-detection/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-launch-pack-markdown-generator/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-login-license-key-for-paid-plans/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-mcp-server-for-ai-agents-and-editors/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-migrate-runner-payback-verdict/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-permissions-token-audit-and-consent/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-plugin-install-list-remove/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-security-model-for-ci-data-and-tokens/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-self-update-pricing-and-binary/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-share-unlisted-finops-report-links/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-telemetry-gitlab-circleci-bitbucket-runs/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/minici-yaml-fixer-plugin-sha-pinning-and-repair/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/preventing-ai-test-cheating-assertion-guard/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/safe-ci-architecture-migration-arm64/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/slack-linear-and-other-minici-integrations-how-they-work/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/what-a-pull-request-really-costs-in-ci/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/why-we-built-minici-7-engines-ai-cicd-lifecycle/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://minici.dev/blog/zero-egress-ci-log-triage-local-ollama/</loc><lastmod>2026-12-25</lastmod></url>
 </urlset>

@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>minici breakdown: CI Cost and Developer Wait Time | MiniCI Engineering</title>
+  <meta name="description" content="See the monthly CI bill and the developer wait time it hides with minici breakdown. Real local output, with every default assumption spelled out." />
+  <meta name="keywords" content="CI/CD cost breakdown, GitHub Actions monthly cost, developer wait time CI, minici breakdown" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-breakdown-ci-cost-and-wait-time/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici breakdown: CI Cost and Developer Wait Time" />
+  <meta property="og:description" content="See the monthly CI bill and the developer wait time it hides with minici breakdown. Real local output, with every default assumption spelled out." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-breakdown-ci-cost-and-wait-time/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici breakdown: CI Cost and Developer Wait Time", "description": "See the monthly CI bill and the developer wait time it hides with minici breakdown. Real local output, with every default assumption spelled out.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-breakdown-ci-cost-and-wait-time/", "keywords": "CI/CD cost breakdown, GitHub Actions monthly cost, developer wait time CI, minici breakdown"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">CLI Command • breakdown • 2026-12-25 • 4 min read</span>
+<h1>minici breakdown: The Monthly CI Bill and the Wait It Hides</h1>
+<p><strong>Quick answer:</strong> <code>minici breakdown</code> reads a repository&#x27;s CI workflow files and estimates what each job costs per run and per month, how much of the free-tier quota those jobs burn, and how long a developer waits on the critical path. The wait time is priced separately from the runner bill, so in the repository used below it comes to more than twice the compute cost. Without run history, the job durations are static estimates, and the JSON output&#x27;s <code>provenance_mode</code> field says so.</p>
+<h2>The invoice is not where the surprise shows up</h2>
+<p>Picture a 40-engineer team that widens a test matrix on a Tuesday. The diff is a few lines of YAML, the check turns green, and nobody in review sees a dollar figure. The cost shows up weeks later as a higher CI total.</p>
+<p>The cost that never reaches the invoice is the wait. If the slowest job on the pull request path takes 11 minutes, every developer who pushes sits through those 11 minutes before the check turns green.</p>
+<h2>What <code>breakdown</code> does</h2>
+<p>Flags without a verb, such as <code>minici --path .</code>, run breakdown. A bare <code>minici</code> prints help. The top-level help describes breakdown as &quot;Calculate CI/CD cost, free-tier quota usage %, and developer wait-time breakdown.&quot; For each workflow and each expanded matrix job, it prints billed minutes per run, the per-minute rate from the pricing catalog, the cost per run, and the monthly cost. By default it shows the 15 costliest job rows. <code>--all</code> prints every job.</p>
+<p>The monthly figure assumes 433 runs: 25 pull requests a week, 4 pushes each, and 4.33 weeks a month. The wait figure assumes a $65 hourly developer rate and a 40 percent productivity-loss factor. The factor is fixed in <code>crates/minici/src/engine.rs</code> and has no flag. Each run&#x27;s wait cost is critical-path hours times the rate times 0.40.</p>
+<h2>Run it</h2>
+<p>Run it from the repository root:</p>
+<pre><code>minici breakdown --path .
+minici breakdown --path . --format json --out-file breakdown.json</code></pre>
+<p>This is the table output from the minici-chatbot repository, which has 8 workflow files that expand to 28 jobs. The project header and some job rows are trimmed:</p>
+<pre><code>release.yml • build-matrix [macos-15-in... 2x macos-15-intel 12.0m $0.0620/m $0.744 $322.15/mo
+public-validation.yml • validate [macos... 1x macos-latest 5.0m $0.0620/m $0.310 $134.23/mo
+ci.yml • test-suite [macos-latest] 1x macos-latest 4.0m $0.0620/m $0.248 $107.38/mo
+OVERALL TOTAL (433 runs/mo • paid tier) 28 expanded job(s) 104.0m … $2.190 $948.27/mo
+• Free-Tier Quota : 160201 / 2000 pool mins (8010.1% of monthly quota) • Net Billed: $936.43/mo • Rounding Overhead: 15.1m/run ($105.37/mo)
+• Dev Wait-Time : 11.4m critical path ($4.94/run • $2139.02/mo at 40% DORA …)</code></pre>
+<p>The surprise is the wait line. Gross compute is $948.27 a month, and the wait figure is $2,139.02, about 2.3 times larger. The single macOS job at the top of the table is $322.15 a month, about a third of the compute bill.</p>
+<h2>How to read the output</h2>
+<ul><li><strong>Billed Mins</strong> is what the vendor charges per run. GitHub rounds each job up to the next whole minute (<code>job_rounding</code> in <code>pricing/github.json</code>). <strong>Rounding Overhead</strong> is billed minus raw minutes, here 15.1 per run.</li><li><strong>Monthly cost</strong> is cost per run times 433.</li><li><strong>Free-Tier Quota</strong> weights minutes by operating system against the 2000-minute free pool. The <code>allowance_os_multipliers</code> in <code>pricing/github.json</code> set macOS at 10.33, so most of the 160201 weighted minutes come from the macOS rows.</li><li><strong>Dev Wait-Time</strong> shows the critical path, which is the longest chain of jobs linked by <code>needs:</code> on pull request and push workflows (or the longest single job, if that is longer), plus the wait cost per run and per month.</li></ul>
+<h2>When not to use it</h2>
+<ul><li><strong>The durations are estimates.</strong> The verb&#x27;s help says it works from run history, but this repository has no telemetry file, so the provenance is <code>static_heuristic</code>. In <code>analyze_github_job_block</code> in <code>crates/minici/src/engine.rs</code>, a checkout or artifact upload step adds 0.35 minutes, a test command adds 2.5, a build command adds 3.5, and other steps add 0.25. A test job that really runs for 25 minutes is estimated from those constants, not timed.</li><li><strong>The wait figure is a model.</strong> The $65 rate is a default and the 40 percent factor is fixed in the source. Use it for sizing, not payroll.</li><li><strong>It is not a bill.</strong> <code>--billing-csv</code> reconciles the breakdown against a billing export. Run history comes from the telemetry commands in <a href="/blog/minici-sync-telemetry-and-billing-csv/">the sync post</a>.</li></ul>
+<h2>Questions people ask</h2>
+<h3>Is the monthly dollar figure what my invoice will say?</h3>
+<p>No. It is built from your workflow files, the default volume of 433 runs, and catalog rates. Pass a billing export with <code>--billing-csv</code> to check it against a real bill. This post did not run that option.</p>
+<h3>Why is the developer wait cost bigger than the runner bill?</h3>
+<p>Wait is priced per run at the developer rate times 40 percent, then multiplied by the monthly run count. An 11.4-minute critical path at $65 an hour costs $4.94 per run, and 433 runs make $2,139.02 a month. In this repository, the wait number is the larger one to bring to a planning meeting.</p>
+<h3>What does <code>static_heuristic</code> mean in the output?</h3>
+<p>No telemetry file was found, so every job duration was estimated from the workflow YAML. The value appears as <code>provenance_mode</code> in the JSON output. When a telemetry file exists, the engine reports the provenance mode recorded there.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/minici-diff-pull-request-cost-change/">Diff a pull request&#x27;s CI cost before it merges</a></li><li><a href="/blog/cut-github-actions-compute-waste-with-surgical-shrink/">Cut compute waste with surgical shrink</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

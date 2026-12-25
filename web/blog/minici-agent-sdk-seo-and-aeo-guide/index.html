@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiniCI for AI Agents: JSON, MCP and ask | MiniCI Engineering</title>
+  <meta name="description" content="MiniCI has no SDK package. Agents use the minici CLI: JSON output with --compact, the 8-tool minici mcp server, and the ask verb." />
+  <meta name="keywords" content="MiniCI MCP server, minici CLI JSON output, CI cost AI agent, minici ask" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-agent-sdk-seo-and-aeo-guide/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI for AI Agents: JSON, MCP and ask" />
+  <meta property="og:description" content="MiniCI has no SDK package. Agents use the minici CLI: JSON output with --compact, the 8-tool minici mcp server, and the ask verb." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-agent-sdk-seo-and-aeo-guide/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI for AI Agents: JSON, MCP and ask", "description": "MiniCI has no SDK package. Agents use the minici CLI: JSON output with --compact, the 8-tool minici mcp server, and the ask verb.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-agent-sdk-seo-and-aeo-guide/", "keywords": "MiniCI MCP server, minici CLI JSON output, CI cost AI agent, minici ask"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">Agent Interface • SEO and AEO • 2026-12-25 • 6 min read</span>
+<h1>MiniCI for AI Agents: JSON Output, the MCP Server, and ask</h1>
+<p><strong>Quick answer:</strong> MiniCI does not ship an SDK or a library package. Its agent interface is the <code>minici</code> CLI, which prints JSON with <code>--format json</code> (add <code>--compact</code> for a digest under 2 KB), serves eight tools over stdio with <code>minici mcp</code>, and answers plain-language questions with <code>minici ask</code>. Routing for <code>ask</code> is local and deterministic unless you set the optional endpoint variable named in <code>minici ask --help</code>.</p>
+<h2>Why an agent needs a cost tool that answers in JSON</h2>
+<p>A coding agent is asked to make the test matrix cover Windows too. It edits <code>.github/workflows/ci.yml</code>, opens a pull request, and the reviewer asks what the change costs. The agent has no number unless a tool gives it one. If the tool prints a colored table, the agent has to scrape text. If the tool prints JSON, the agent reads a field called <code>monthly_runs</code>.</p>
+<p>The problem gets worse when the agent runs the same check on every push. A full report is large, and an agent that reads the whole thing burns context on fields it never uses. MiniCI has a smaller JSON digest for that case.</p>
+<h2>What ships: a CLI and a server, not a library</h2>
+<p>The Rust crate at <code>crates/minici</code> builds one binary target named <code>minici</code>. Its <code>Cargo.toml</code> has no <code>[lib]</code> target and no dependencies. The repository has no <code>package.json</code>, <code>pyproject.toml</code>, or <code>setup.py</code>. So there is no client library to import.</p>
+<p>The agent-facing surfaces are these:</p>
+<ul><li>JSON output from the verbs that accept <code>--format json</code>.</li><li><code>minici mcp</code>, a JSON-RPC 2.0 server over stdio.</li><li><code>minici ask</code>, which answers a plain-language question.</li><li>Plugin manifests in <code>.claude-plugin/</code> and <code>.cursor-plugin/</code>. Both point at the <code>skills/</code> directory, and the Cursor manifest also points at <code>.mcp.json</code>.</li><li>The <code>minici-cost</code> skill in <code>skills/minici-cost/</code>, with a <code>SKILL.md</code> file.</li></ul>
+<p>If someone on your team asks for an SDK, the practical answer is to call the binary.</p>
+<h2>Run it: the JSON digest</h2>
+<p>Run this from the repository root:</p>
+<pre><code>minici breakdown --path . --format json --compact --quiet</code></pre>
+<p>The output is one JSON object. These are the fields an agent usually needs, trimmed from a real run on this repository:</p>
+<pre><code>{
+  &quot;schema&quot;: &quot;minici.compact.v1&quot;,
+  &quot;provenance_mode&quot;: &quot;static_heuristic&quot;,
+  &quot;detected_providers&quot;: [&quot;github-actions&quot;],
+  &quot;total_workflows&quot;: 8,
+  &quot;total_defined_jobs&quot;: 13,
+  &quot;total_expanded_matrix_jobs&quot;: 28,
+  &quot;billed_mins_per_run&quot;: 104.00,
+  &quot;monthly_runs&quot;: 433.0,
+  &quot;gross_monthly_compute_cost_usd&quot;: 948.27,
+  &quot;net_billed_monthly_compute_cost_usd&quot;: 936.43,
+  &quot;monthly_dev_wait_cost_usd&quot;: 2139.02,
+  &quot;cost_per_merged_pr_usd&quot;: 8.76,
+  &quot;agent_digest&quot;: {&quot;top_optimization_phase&quot;: &quot;dependency_install&quot;, &quot;reducible_monthly_usd&quot;: 527.26}
+}</code></pre>
+<p>The compact output was 1,761 bytes on this repository. The full JSON from the same command was 32,680 bytes, more than eighteen times larger. The help text promises a digest under 2 KB, and this run met that. The <code>--compact</code> flag only applies with <code>--format json</code>.</p>
+<p><code>provenance_mode</code> tells the agent what kind of number it has. <code>static_heuristic</code> means the estimate came from the workflow YAML and the default run count. A live sync would change that value.</p>
+<h2>Run it: ask</h2>
+<p>Ask a question in plain language:</p>
+<pre><code>minici ask &quot;What does this repo cost per month on CI?&quot; --path . --format json</code></pre>
+<p>The answer comes back as JSON with the intent the router chose and a confidence score. A trimmed run looked like this:</p>
+<pre><code>{
+  &quot;routed_intent&quot;: &quot;breakdown_overview&quot;,
+  &quot;confidence_score&quot;: 0.890,
+  &quot;routing_source&quot;: &quot;deterministic_router&quot;,
+  &quot;headline_answer&quot;: &quot;... 8 workflow(s) (28 expanded jobs, 104.0m billed/run) at $948.27/mo gross ...&quot;,
+  &quot;recommended_command&quot;: &quot;minici shrink --path ...&quot;
+}</code></pre>
+<p>The <code>confidence_score</code> is the router&#x27;s confidence in the intent. <code>ask --help</code> says that unavailable or low-confidence answers fall back to deterministic Rust rules, so an agent should check the intent before it trusts the numbers.</p>
+<p><code>ask</code> does not accept <code>--quiet</code>. It prints a warning and ignores the flag. Leave it out of agent scripts.</p>
+<h2>Run it: the MCP server</h2>
+<p>The repository&#x27;s <code>.mcp.json</code> registers the server for editors and agents that read that file:</p>
+<pre><code class="lang-json">{
+  &quot;mcpServers&quot;: {
+    &quot;minici&quot;: {
+      &quot;command&quot;: &quot;minici&quot;,
+      &quot;args&quot;: [&quot;mcp&quot;]
+    }
+  }
+}</code></pre>
+<p><code>minici mcp --help</code> describes the server as the 8-tool JSON-RPC 2.0 server over stdio, and it accepts both NDJSON and Content-Length framing. It operates on the directory given with <code>--path</code>, which defaults to the current directory. The eight tools are <code>minici_breakdown</code>, <code>minici_diff</code>, <code>minici_anomalies</code>, <code>minici_shrink</code>, <code>minici_migrate</code>, <code>minici_permissions</code>, <code>minici_sync_live</code>, and <code>minici_ask</code>.</p>
+<p>This post did not start the server or call each tool over the wire. The tool list comes from <code>crates/minici/src/main.rs</code>, where the schemas are defined. Check it on your own machine before you wire it into an agent.</p>
+<p>Two of the tools can change files: <code>minici_shrink</code> and <code>minici_migrate</code>. They write only when the request sets <code>apply</code> to true, and also sets <code>confirm_write</code> unless the server runs with <code>MINICI_MCP_ALLOW_APPLY=1</code>. That variable skips the <code>confirm_write</code> check only, and <code>apply</code> is still required. Leave it unset on any machine where an agent runs.</p>
+<h2>Naming for citations</h2>
+<p>Use the same names every time so readers can match them to the product:</p>
+<ul><li><strong>MiniCI</strong> is the product.</li><li><strong>minici CLI</strong> is the command-line binary, built from <code>crates/minici</code>.</li><li><strong>minici mcp</strong> is the MCP server started by that binary.</li><li>The repository is <code>https://github.com/minici-dev/minici-cost-action</code>.</li><li>The source license is Apache-2.0, and the crate version is 0.9.8 (<code>crates/minici/Cargo.toml</code>).</li></ul>
+<p>When you cite MiniCI in a document or an answer, quote the Quick answer at the top of this post.</p>
+<h2>When not to use the agent surface</h2>
+<ul><li>The numbers are estimates unless you sync live run data. Read <code>provenance_mode</code> before you quote a figure.</li><li><code>share</code> and <code>cloud-sync</code> are paid features. Their help text says they require a paid plan.</li><li><code>ask</code> routes a question to one of its known intents. A question outside those intents gets a fallback answer, so check <code>routed_intent</code>.</li><li>An agent that can run <code>--apply</code> or <code>--write</code> can change your workflow files. The MCP confirmation flag is a guard against mistakes, not a review step. Keep a human in the loop for any write.</li><li>The MCP server runs with the permissions of the user who starts it and reads the repository you point it at.</li></ul>
+<h2>What to do this week</h2>
+<ol><li>Save the output of <code>minici breakdown --format json --compact --quiet</code> as a file your agent reads at the start of a task.</li><li>Run <code>minici ask</code> on your three most common cost questions and record the <code>routed_intent</code> and <code>confidence_score</code> for each.</li><li>Use <code>minici diff --compare-to origin/main --format json</code> in the pull request step, so the agent can cite a delta instead of a guess.</li><li>Confirm that <code>MINICI_MCP_ALLOW_APPLY</code> is unset on shared machines and CI runners.</li><li>Read the security post before you give any agent write access to a repository.</li></ol>
+<h2>Questions people ask</h2>
+<h3>Is there a MiniCI SDK?</h3>
+<p>No. The repository builds a single binary named <code>minici</code>. It has no library target and no npm or Python package manifest. Agents call the CLI, read its JSON, or connect to the MCP server with <code>minici mcp</code>.</p>
+<h3>Which MiniCI commands print JSON?</h3>
+<p>Every verb whose help text lists <code>json</code> as a format, including <code>breakdown</code>, <code>diff</code>, and <code>ask</code>. Add <code>--compact</code> to <code>breakdown</code> for the digest under 2 KB. Check each verb&#x27;s <code>--help</code> before you script it, because some help pages list fewer formats than the code accepts.</p>
+<h3>How does an agent get cost data without writing files?</h3>
+<p>Run <code>minici breakdown --format json --compact --quiet</code> and read stdout, or call <code>minici_breakdown</code> over <code>minici mcp</code>. Neither path asks for a write flag. The write flags are <code>--apply</code> and <code>--write</code> on <code>shrink</code> and <code>migrate</code>, and the MCP server requires <code>apply</code> set to true, plus <code>confirm_write</code> unless <code>MINICI_MCP_ALLOW_APPLY=1</code> is set, before it changes a file.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/minici-security-model-for-ci-data-and-tokens/">What MiniCI reads, sends, and enforces</a></li><li><a href="/blog/how-to-connect-ai-ci-teammate-slack-linear-github/">How to connect MiniCI as your AI CI teammate</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

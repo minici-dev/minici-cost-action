@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>minici sync: Telemetry and Billing CSV Import | MiniCI Engineering</title>
+  <meta name="description" content="How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based." />
+  <meta name="keywords" content="GitHub Actions telemetry, billing CSV CI cost, minici sync, ETag cache GitHub API" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici sync: Telemetry and Billing CSV Import" />
+  <meta property="og:description" content="How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici sync: Telemetry and Billing CSV Import", "description": "How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/", "keywords": "GitHub Actions telemetry, billing CSV CI cost, minici sync, ETag cache GitHub API"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">CLI Command • sync • 2026-12-25 • 5 min read</span>
+<h1>minici sync: Run Telemetry and Billing CSV Imports</h1>
+<p><strong>Quick answer:</strong> <code>minici sync</code> writes one file, <code>.minici/telemetry.lock.json</code>, from either a live pull of CI run history or a billing CSV you already exported. Live pulls cover GitHub Actions by default and GitLab, CircleCI, and Bitbucket through their own flags. Once the file exists, <code>minici breakdown</code> uses measured job durations and invoice totals instead of estimates from the YAML. This post was written from the source and help text. I did not run <code>sync</code>, because it writes the lock file into the repository.</p>
+<h2>The estimate and the invoice disagree</h2>
+<p>Picture a month where <code>breakdown</code> says CI compute is about $950, and the invoice comes in lower. Discounts and included allowances explain part of the gap. The estimate applies the plan tier&#x27;s included minutes, but it cannot see the discount or allowance your invoice actually applied, because it works from the workflow YAML and default volumes. <code>sync</code> collects the two missing inputs, how long jobs actually ran and what was billed, into one file the other verbs read.</p>
+<h2>What <code>sync</code> does</h2>
+<p>The help text says it syncs &quot;live GitHub/GitLab/CircleCI/Bitbucket CI telemetry (ETag 304) or billing CSV into .minici/telemetry.lock.json.&quot; In <code>crates/minici/src/main.rs</code>, one call takes one branch, checked in this order:</p>
+<ol><li><code>--gitlab</code>, <code>--bitbucket</code>, or <code>--circleci</code> pulls that vendor&#x27;s run data as CSV into <code>.minici/&lt;vendor&gt;_telemetry.csv</code>, then parses it into the lock file.</li><li><code>--billing-csv</code> reads a local file, merges its invoice totals onto any existing lock file, and saves the result.</li><li>Otherwise, the GitHub live pull runs for the repository slug.</li></ol>
+<p>The GitHub pull reads the run list, pull requests, cache usage, and repository record, then the jobs of runs. It skips runs whose status is set and is not <code>completed</code> (around line 1038 of <code>crates/minici/src/telemetry.rs</code>). Every request goes through one helper, <code>http_get_with_etag</code>, which sends a GET with <code>If-None-Match</code> when it has a saved ETag. A <code>304</code> is served from the body saved in <code>~/.minici/http_etag_cache</code>. The code comment says a <code>304</code> costs no rate-limit quota. I did not check that against GitHub&#x27;s documentation. One exception: for a run&#x27;s job list, a saved body is returned with no request at all when one exists (<code>crates/minici/src/telemetry.rs</code>, lines 598 to 613).</p>
+<p>Without a token, <code>sync</code> reads at most 100 runs on one page. With a token, up to 1000 runs over 10 pages. The window is clamped to 1 to 365 days.</p>
+<p>The lock file is written to a temporary file and then renamed into place, so <code>breakdown</code> never reads half a file. <code>breakdown</code> loads it in <code>analyze_path_with_telemetry_internal</code> (around line 4869 of <code>crates/minici/src/engine.rs</code>). Measured job durations and billed minutes then replace the YAML estimates for matching jobs, and the provenance field comes from the file.</p>
+<h2>Run it</h2>
+<p>These are the forms a reader would use. Pick one, because each call runs one branch:</p>
+<pre><code>minici sync --path . --days 30 --max-runs 300
+minici sync --repo owner/repo --days 30 --format json
+minici sync --path . --billing-csv usage.csv
+minici sync --gitlab group/project</code></pre>
+<p>The help output below is trimmed from <code>minici sync --help</code>. I did not run any of these commands:</p>
+<pre><code>--path &lt;DIR&gt;                   Repository root for .minici/telemetry.lock.json [default: .]
+--repo &lt;OWNER/REPO&gt;            GitHub repository slug
+--billing-csv &lt;FILE&gt;           FOCUS v1.1 or vendor billing CSV/TSV file
+--days, --window-days &lt;NUM&gt;    Observation window in days (1..365) [default: 30]
+--max-runs &lt;NUM&gt;               Maximum workflow runs to sample across pages [default: 300]</code></pre>
+<p>A successful GitHub pull prints one line with the slug, monthly run count, job profile count, ETag 304 hits, and lock file path (the format string is near line 4048 of <code>crates/minici/src/main.rs</code>).</p>
+<h2>How to read the result</h2>
+<ul><li><strong>The lock file</strong> is the main output. Open it, or run <code>breakdown</code> afterwards and compare its provenance line with the one from before the sync.</li><li><strong>ETag 304 hits</strong> count requests answered from the disk cache.</li><li><strong>Invoice fields</strong> come from the billing CSV. The import starts from the existing lock file, so run history already there is kept, and the provenance mode becomes <code>invoice_reconciled</code>.</li><li><strong>Repo path.</strong> <code>--path</code> puts the lock file in that checkout. <code>--repo</code> alone fetches the workflow files into <code>~/.minici/cache/repos/&lt;owner&gt;_&lt;repo&gt;/</code> (a contents API call, with a shallow <code>git clone --depth 1</code> as fallback) and writes the lock file there.</li></ul>
+<h2>When not to use it</h2>
+<ul><li><strong>It writes into your checkout.</strong> <code>.minici/</code> is in this repository&#x27;s <code>.gitignore</code> (line 8). Check that your own ignore rules cover it.</li><li><strong>The GitHub sample is small without a token.</strong> Without one, the code reads 100 runs on one page, which is often less than a month of history for a busy repository.</li><li><strong>Ambient tokens need consent.</strong> The pull checks the environment first, then a local <code>gh</code> login or <code>~/.minici/test-secrets.env</code>, and that second step needs consent. In CI, set <code>GITHUB_TOKEN</code> explicitly. The <a href="/blog/minici-permissions-token-audit-and-consent/">permissions post</a> covers the consent order.</li><li><strong>Billing CSV columns are matched by heuristics.</strong> <code>parse_universal_billing_csv</code> in <code>crates/minici/src/telemetry.rs</code> picks columns from header names and sample values, so compare the totals with the invoice first.</li><li><strong>A failed pull fails the step.</strong> Every live branch exits with status 1 on error, including GitHub (around line 4067 of <code>crates/minici/src/main.rs</code>). That branch prints an <code>offline_fallback</code> status, but it loads no cached data, so expect a failed step, not a partial file.</li></ul>
+<h2>Questions people ask</h2>
+<h3>Does sync change anything in the CI provider?</h3>
+<p>No write request goes to the provider. Every telemetry call goes through one <code>curl</code> helper that sends a GET. Local writes are the lock file, the vendor CSVs under <code>.minici/</code>, the ETag cache, and, for <code>--repo</code> without <code>--path</code>, a cache folder under <code>~/.minici/cache/repos/</code>. That path also falls back to <code>git clone --depth 1</code>, which is a read, not a GET (<code>crates/minici/src/main.rs</code>, lines 675, 866, and 3927 to 3936). I read this from the source and did not trace it at runtime.</p>
+<h3>Why does my sync only see 100 runs?</h3>
+<p>You are probably running without a token, which caps the sample at 100 runs on one page. Set <code>GITHUB_TOKEN</code> or <code>GH_TOKEN</code> to raise it to 1000.</p>
+<h3>Can I import a billing CSV without any network access?</h3>
+<p>Yes, with <code>--path</code>. The <code>--billing-csv</code> branch reads a local file and makes no HTTP call. With <code>--repo</code> and no <code>--path</code>, sync first fetches the workflow files over HTTP. Check the totals against the invoice, because column matching is heuristic.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/minici-breakdown-ci-cost-and-wait-time/">minici breakdown: the monthly bill and the wait it hides</a></li><li><a href="/blog/minici-permissions-token-audit-and-consent/">minici permissions: what the token audit proves</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

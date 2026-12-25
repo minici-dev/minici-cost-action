@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiniCI migrate: runner move payback verdict | MiniCI Engineering</title>
+  <meta name="description" content="Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model." />
+  <meta name="keywords" content="GitHub Actions ARM64 runners, CI platform migration cost, payback period CI migration, GitHub Actions to GitLab CI cost" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-migrate-runner-payback-verdict/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI migrate: runner move payback verdict" />
+  <meta property="og:description" content="Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-migrate-runner-payback-verdict/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI migrate: runner move payback verdict", "description": "Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-migrate-runner-payback-verdict/", "keywords": "GitHub Actions ARM64 runners, CI platform migration cost, payback period CI migration, GitHub Actions to GitLab CI cost"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">CLI Command • migrate • 2026-12-25 • 5 min read</span>
+<h1>MiniCI migrate: Runner Moves With a Payback Verdict</h1>
+<p><strong>Quick answer:</strong> <code>minici migrate</code> evaluates a runner move, such as <code>ubuntu-latest</code> to an ARM64 runner, or a move of your workflows to another CI platform. It prints the monthly compute change and the ARM64 saving, and for platform moves it adds a payback verdict that weighs the one-time engineering cost against the monthly change. It is a dry run unless you pass <code>--apply</code>, and the verdict comes from a model, so read it as an estimate.</p>
+<h2>The runner that looked cheaper on paper</h2>
+<p>Illustrative scenario: a platform lead reads that ARM64 runners cost less per minute and moves the build to them. The saving is real on paper, but the team then spends its time fixing jobs that assumed x86. Another team prices a move to a different CI vendor from the license line alone and leaves out the rewrite.</p>
+<p>Engineering time is part of the cost. The default developer rate in <code>minici breakdown</code> is $65 an hour, so every hour a move takes is one-time cost in the model.</p>
+<h2>What migrate does</h2>
+<p>The help text says migrate evaluates or applies verified runner and platform migrations, with a cost payback verdict. It accepts these targets: <code>github-arm64</code>, <code>ubuntu-slim</code>, <code>self-hosted</code>, <code>aws-spot</code>, <code>gitlab-ci</code>, <code>circleci</code> and <code>bitbucket</code>.</p>
+<p>Runner targets rewrite <code>runs-on</code> labels. The receipt reports that each edit passed six safety and cost gates. The <code>ask</code> answer to an ARM64 question lists the gates as protecting macOS and Windows jobs, GPU and KVM jobs, <code>--platform=linux/amd64</code> steps and deploy steps.</p>
+<p>Platform targets translate the workflows into another CI&#x27;s file and add a verdict. Its engineering hours come from a formula in <code>crates/minici/src/providers.rs</code>: 14 base hours per pipeline, scaled by source friction and complexity, then priced at the developer rate; the model also applies a 0.65 AST factor, 4 onboarding hours per developer (capped at 120), platform setup hours, and a 20% buffer. The verdict&#x27;s inputs also include overlap months times the current TCO (providers.rs:1902-1975). The verdict appears only for CI platform targets, and it reads <code>MORE EXPENSIVE</code> when the model&#x27;s target costs more per month.</p>
+<h2>Run it</h2>
+<pre><code class="lang-bash">minici migrate --help
+minici migrate --path . --to github-arm64
+minici migrate --path . --to gitlab-ci</code></pre>
+<p>Both runs are plans. <code>--apply</code> writes files, so leave it off until you have reviewed the plan.</p>
+<p>The ARM64 move on the MiniCI repository, trimmed to the lines that matter:</p>
+<pre><code>MINICI SURGICAL WORKFLOW MIGRATE RECEIPT (8 file(s), 9 edit(s) • DRY-RUN)
+  • Monthly Compute : $948.27/mo -&gt; $938.31/mo (-9.96/mo • -1.1%)
+  • ARM64 Migration : saves $19.05/mo (same figure as `breakdown`)
+  • Billed Mins/Run : 104.0m -&gt; 104.0m (+0.0m/run)
+  1. [MINICI-MIGRATE-001] .github/workflows/boundary.yml:L12 ...</code></pre>
+<p>The GitLab move on the same repository, same trimming:</p>
+<pre><code>  • Cross-Platform  : github-actions -&gt; gitlab-ci (.gitlab-ci.yml)
+  • Monthly Compute : $948.27/mo -&gt; $925.54/mo (-22.73/mo • -2.4%)
+  • Billed Mins/Run : 104.0m -&gt; 91.8m (-12.2m/run)
+  1. [MINICI-MIGRATE-IR7X7] .gitlab-ci.yml:L1 ...</code></pre>
+<p>Its layer line reports 300.9 hours of engineering effort and a total migration cost of $21147.30. That covers labor, dual-run overlap and platform setup. The verdict is <code>MORE EXPENSIVE</code>, with no payback.</p>
+<h2>How to read the output</h2>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Line</th><th style="text-align:left">Read it as</th></tr></thead><tbody><tr><td style="text-align:left">Monthly Compute</td><td style="text-align:left">The modeled change for the edited workflows</td></tr><tr><td style="text-align:left">ARM64 Migration</td><td style="text-align:left">The model&#x27;s ARM64 saving, labeled as the breakdown figure</td></tr><tr><td style="text-align:left">Billed Mins/Run</td><td style="text-align:left">The change in minutes per run</td></tr><tr><td style="text-align:left">Layer line (platform targets)</td><td style="text-align:left">Engineering hours, one-time cost, payback and verdict</td></tr><tr><td style="text-align:left">Optimize First</td><td style="text-align:left">An estimate for in-place changes, not a verified total</td></tr></tbody></table></div>
+<p>On this repository the github-arm64 edits change compute by $9.96 a month, but the ARM64 line says $19.05. The receipt does not reconcile the two, so do not add them or pick one until you know which figure you need.</p>
+<p>The GitLab receipt also prints about $624.19 a month for in-place changes, in under 30 minutes. That is a model estimate built from capped ARM64, cancel and cache ratios, and storage savings from retention (optimizer.rs:4037-4043), not a sum of verified edits. The verified accelerate receipt for the same repository shows $136.83 a month of compute and $75.77 of storage.</p>
+<h2>When not to use it</h2>
+<ul><li><strong>Engineering hours are a formula.</strong> Replace them with your team&#x27;s estimate before you decide.</li><li><strong>No rate flag.</strong> Migrate has no developer-rate option. It uses the breakdown default of $65 an hour unless <code>minici-usage.yml</code> sets <code>dev_hourly_rate_usd</code>.</li><li><strong>Translation is a draft.</strong> Review anything the translator does not model, such as custom actions, secrets and environment protection rules.</li><li><strong>Check the rates your plan pays.</strong> The catalog lists the GitLab small Linux SKU at $0.010 a minute and the GitHub <code>ubuntu-24.04-arm</code> SKU at $0.005 a minute (<code>minici catalog list --filter gitlab</code> and <code>--filter ubuntu-24.04-arm</code>). Those are list rates, and your plan may differ.</li></ul>
+<h2>Questions people ask</h2>
+<h3>Is the payback verdict a forecast?</h3>
+<p>No. It is the model&#x27;s output from three inputs: the monthly compute difference, a formula for the one-time engineering hours and the default developer rate. Use it to decide whether a move deserves a closer look, not as a commitment.</p>
+<h3>Why do the ARM64 figure and the edit total differ?</h3>
+<p>The receipt does not say. The ARM64 line repeats the breakdown figure, as its label says. The edit total comes from re-running the cost model on the edited workflows.</p>
+<h3>Why does the GitLab receipt say more expensive?</h3>
+<p>The model prices the target platform higher per month for this workflow set, and the verdict reports that. The receipt does not list the per-platform figures, so compare the rates with <code>minici catalog list</code>, and read the plan tiers against your own invoice.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/safe-ci-architecture-migration-arm64/">Safe CI architecture migration to ARM64</a></li><li><a href="/blog/gitlab-ci-cost-with-minici-merge-request-receipts/">GitLab CI cost with MiniCI merge request receipts</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

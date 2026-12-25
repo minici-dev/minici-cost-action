@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiniCI shrink: verified CI workflow optimizations | MiniCI Engineering</title>
+  <meta name="description" content="Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply." />
+  <meta name="keywords" content="GitHub Actions optimization, CI workflow cost reduction, GitHub Actions timeout-minutes, GitHub Actions concurrency cancel-in-progress" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI shrink: verified CI workflow optimizations" />
+  <meta property="og:description" content="Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI shrink: verified CI workflow optimizations", "description": "Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/", "keywords": "GitHub Actions optimization, CI workflow cost reduction, GitHub Actions timeout-minutes, GitHub Actions concurrency cancel-in-progress"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">CLI Command • shrink • 2026-12-25 • 4 min read</span>
+<h1>MiniCI shrink: Verified Workflow Cuts Before You Merge</h1>
+<p><strong>Quick answer:</strong> <code>minici shrink</code> reads your CI workflow files and proposes comment-preserving edits: cancel superseded pull request runs, cap job timeouts, use shallow checkouts where history is not needed, and shorten artifact retention. It re-runs the cost model on an edited copy and prints the difference, so each edit comes with a before and after number. A plain run is a dry run that leaves your repository unchanged until you pass <code>--apply</code> or <code>--out-file</code>.</p>
+<h2>The bill grows one harmless diff at a time</h2>
+<p>Illustrative scenario: a 40-engineer team sees its CI bill grow over a quarter, and no single change stands out. A new matrix leg lands in a test job. A flaky integration job has no <code>timeout-minutes</code>, so a hang can run until the platform default stops it. The artifact upload keeps the default retention. Each pull request looks fine on its own, and every YAML diff is small.</p>
+<p>The money sits where a diff does not show: superseded runs that keep going, jobs that can hang for hours, and artifacts kept far longer than anyone downloads them.</p>
+<h2>What shrink changes</h2>
+<p>The help text describes <code>shrink</code> as a command that suggests or applies comment-preserving workflow optimizations, verified by a before and after diff report. This repository&#x27;s plan used rules 001 to 004. The tool also has rules 005 to 009, provider-specific rules, and, with --security, SEC-006. MINICI-SHRINK-001 adds a <code>concurrency</code> group with <code>cancel-in-progress</code> set for pull request events. MINICI-SHRINK-002 sets <code>timeout-minutes: 30</code> on jobs that have none, replacing a platform default that the rule text gives as 360 minutes. MINICI-SHRINK-003 turns on a shallow, blobless checkout (<code>fetch-depth: 1</code>, <code>filter: blob:none</code>) for checkouts the tool classifies as history-independent. MINICI-SHRINK-004 sets <code>retention-days: 7</code> on <code>actions/upload-artifact</code>.</p>
+<p>The &quot;verified&quot; part is mechanical. The tool writes the edited workflows into a temporary copy, runs the same cost analysis on it, and reports the difference from the original. For the rules in context and the benchmark results, read <a href="/blog/cut-github-actions-compute-waste-with-surgical-shrink/">the compute waste post</a>.</p>
+<h2>Run it</h2>
+<p>Read the help, then run the plan from your repository root. A plan is the default, so no write flag is needed.</p>
+<pre><code class="lang-bash">minici shrink --help
+minici shrink --path .
+minici shrink --path . --format json
+minici shrink --path . --suggest-pr</code></pre>
+<p>On the MiniCI repository itself, which has eight files under <code>.github/workflows/</code>, the plan prints this receipt. Border lines and edit descriptions are trimmed here:</p>
+<pre><code>MINICI SURGICAL WORKFLOW SHRINK RECEIPT (7 file(s), 23 edit(s) • DRY-RUN)
+  • Monthly Compute : $948.27/mo -&gt; $870.33/mo (-77.94/mo • -8.2%)
+  • Billed Mins/Run : 104.0m -&gt; 94.0m (-10.0m/run)
+  • Artifact Storage: $94.72/mo -&gt; $18.95/mo (-75.77/mo)
+  • Timeout Guard   : 6 -&gt; 0 job(s) missing timeout-minutes
+  1. [MINICI-SHRINK-001] .github/workflows/boundary.yml:L9 ...
+  2. [MINICI-SHRINK-002] .github/workflows/boundary.yml:L12 ...
+  3. [MINICI-SHRINK-003] .github/workflows/boundary.yml:L15 ...</code></pre>
+<p><code>--suggest-pr</code> prints the same edits as GitHub suggestion blocks, which a reviewer can accept from a pull request comment. On this repository, a plan run left <code>git status</code> unchanged.</p>
+<h2>How to read the output</h2>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Line</th><th style="text-align:left">What it tells you</th><th style="text-align:left">What to check</th></tr></thead><tbody><tr><td style="text-align:left">Monthly Compute</td><td style="text-align:left">Modeled compute cost, before and after</td><td style="text-align:left">A model number, not your invoice</td></tr><tr><td style="text-align:left">Billed Mins/Run</td><td style="text-align:left">Billed minutes per run</td><td style="text-align:left">Run length change</td></tr><tr><td style="text-align:left">Artifact Storage</td><td style="text-align:left">Modeled storage cost from retention</td><td style="text-align:left">Can artifacts live 7 days?</td></tr><tr><td style="text-align:left">Timeout Guard</td><td style="text-align:left">Jobs with no <code>timeout-minutes</code></td><td style="text-align:left">Your longest jobs</td></tr><tr><td style="text-align:left">Numbered edits</td><td style="text-align:left">Rule ID, file and line</td><td style="text-align:left">Open that line in review</td></tr></tbody></table></div>
+<p>Read the percentages first. The dollar figures come from the cost model <code>minici breakdown</code> uses, with default volume, since shrink has no volume flags.</p>
+<h2>When not to use it</h2>
+<ul><li><strong>Timeouts.</strong> Without telemetry, rule 002 sets timeout-minutes: 30. A legitimate job that runs longer will be stopped. Find your longest jobs with <code>minici breakdown --path . --all</code> before you apply.</li><li><strong>Cancel-in-progress.</strong> Rule 001 cancels superseded runs only on pull request events. If you need every push to finish, exclude those jobs.</li><li><strong>Shallow checkouts.</strong> A shallow clone breaks jobs that read git history, such as <code>git describe</code>, changelog generators or version scripts. The tool decides which checkouts are history-independent, so check any job that derives its version from tags. The detector does not recognise <code>git describe</code>, so exclude tag-reading jobs yourself.</li><li><strong>The YAML check.</strong> Before a write, the tool runs a conservative sanity check, not a YAML parser. It can refuse valid but unusual YAML, and then the original file stays put.</li><li><strong>What &quot;verified&quot; covers.</strong> Only the cost analysis. The tool does not run your jobs or tests.</li></ul>
+<h2>Questions people ask</h2>
+<h3>Does minici shrink change my repository when I run it?</h3>
+<p>Not in a plan run. Without <code>--apply</code>, <code>--write</code> or <code>--out-file</code>, it prints the receipt and leaves your workflow files alone. It uses a temporary copy under the system temp directory and deletes it before returning.</p>
+<h3>What does --suggest-pr change?</h3>
+<p>Nothing in your repository. It formats the same edits as GitHub suggestion blocks, so a reviewer can accept each one from the pull request page.</p>
+<h3>Is the verified number a forecast of my next invoice?</h3>
+<p>No. It is the cost model&#x27;s before and after for the same workflows, useful for ranking edits. Your invoice depends on real run volume, runner prices and your plan, which the receipt does not see.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/cut-github-actions-compute-waste-with-surgical-shrink/">How to cut GitHub Actions compute waste with surgical shrink</a></li><li><a href="/blog/minici-accelerate-rust-tooling-in-ci/">MiniCI accelerate: Rust tooling in CI, priced before you merge</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

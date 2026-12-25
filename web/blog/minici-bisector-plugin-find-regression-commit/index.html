@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>bisector plugin: find the commit that broke main | MiniCI Engineering</title>
+  <meta name="description" content="MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits." />
+  <meta name="keywords" content="git bisect automation, find regression commit, merge queue bisect, binary search commit history" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="bisector plugin: find the commit that broke main" />
+  <meta property="og:description" content="MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "bisector plugin: find the commit that broke main", "description": "MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/", "keywords": "git bisect automation, find regression commit, merge queue bisect, binary search commit history"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">Plugin • bisector • 2026-12-25 • 4 min read</span>
+<h1>bisector Plugin: Find the Commit That Broke Main</h1>
+<p><strong>Quick answer:</strong> The bisector plugin is a Beta (Pro) MiniCI add-on that finds the commit that broke a test. Given a known-good and a known-bad commit, it is built to run a binary search, so a range of 1,000 commits needs about 10 test runs. Only its commit-range mode is meant to run your test command. Its other modes either fold branches in memory to check conflicts, or simulate a queue from a list you type. Do not trust a culprit that came from a mode that did not run your tests.</p>
+<h2>A merge queue, forty merges, one red build</h2>
+<p>Finding which of 40 merges broke main can take up to 40 full test runs. In an illustrative day, a merge queue landed 40 pull requests into main, and the build went red after the batch. Each of those runs waits in the same queue as everyone else&#x27;s.</p>
+<p>Binary search cuts that work. Test the middle commit. If it passes, the break is in the later half. If it fails, the break is in the earlier half or is that commit. Repeat on the half you kept. Each run removes half the remaining candidates.</p>
+<h2>The idea, with numbers you can redo</h2>
+<p>Take 16 commits, numbered 1 to 16, where commit 11 is the first one that fails. Commits 1 to 10 pass.</p>
+<ol><li>Test commit 8. It passes, so the break is in 9 to 16.</li><li>Test commit 12. It fails, so the break is in 9 to 12.</li><li>Test commit 10. It passes, so the break is in 11 to 12.</li><li>Test commit 11. It fails, so 11 is the culprit.</li></ol>
+<p>Four runs found one commit out of 16. In general, a range of N commits needs about log2(N) runs, rounded up: 6 runs for 40 merges, 10 for 1,000.</p>
+<p>The search assumes that once the test fails, it keeps failing. A flaky test breaks that assumption, and the search can then name the wrong commit.</p>
+<h2>What the verb does</h2>
+<p><code>minici bisector</code> forwards to the <code>minici-bisector</code> binary.</p>
+<p>The binary has three modes.</p>
+<ul><li><strong>Commit range (meant to run your tests).</strong> With <code>--good</code>, <code>--bad</code>, and <code>--cmd</code>, it runs a binary search over the commits between them and runs your command at each probe.</li><li><strong>Merge-queue fold (checks conflicts, guesses culprits).</strong> With <code>--pr-branches</code>, or with branches it discovers, it folds each branch into the running base in memory, using <code>git merge-tree --write-tree</code>. A branch with a conflict is evicted before CI. Without <code>--culprits</code>, the tool decides which branches fail, so check its result.</li><li><strong>Simulated (your list is the answer).</strong> With <code>--culprits</code> or <code>--conflict-pairs</code>, nothing runs. The plugin models a queue around the list you typed.</li></ul>
+<h2>Run it</h2>
+<p>These commands come from the help text.</p>
+<pre><code>minici bisector bisect --repo . --good v1.4.0 --bad HEAD --cmd &quot;cargo test --locked&quot;
+minici bisector merge-tree-check --repo . --base-branch main --branches pr-101,pr-102,pr-103</code></pre>
+<p>The first is meant to run the commit-range search. In my check on a scratch repository, a command that always fails still produced PASS (see below). The second folds three branches and reports conflicts. A flaky command gives a wrong culprit with full confidence.</p>
+<h2>How to read the output</h2>
+<p>The report has three phases: an in-memory merge check, the search, and a cost receipt. Two lines need a close look:</p>
+<ul><li><code>Real git merge-tree --write-tree</code>: in my check this field read <code>SIM</code>, so treat a fold marked SIM as a simulation.</li><li><code>Execution Latency</code>: in my check a command that always fails still reported PASS, with a latency of 30 microseconds. That is too fast for a test run. Confirm the report shows your command ran.</li></ul>
+<h2>Pitfalls</h2>
+<ul><li><strong>The log2 count covers search probes only.</strong> Phase 1, the <code>git merge-tree</code> step, runs before the search and is not part of the probe count.</li><li><strong>Auto-discovery picks branches.</strong> In my check, the tool folded one branch into its queue without any branch flag. <code>--real-only</code> makes it skip when fewer than two merge-queue branches exist. Read the report to see which branch it picked.</li></ul>
+<h2>When not to use it</h2>
+<ul><li>The plugin is in the Beta (Pro) tier. Expect flags and output to change.</li><li>Do not use simulated mode to prove anything about your code.</li><li>Do not use merge-queue culprits as a merge gate until you have checked them.</li></ul>
+<h2>Questions people ask</h2>
+<h3>What is a merge-tree?</h3>
+<p><code>git merge-tree --write-tree</code> merges two commits and writes the result as a tree object, without touching your working folder.</p>
+<h3>Why does a bisect need only about log2(N) runs?</h3>
+<p>Each run halves the candidates. Two runs leave a quarter, three leave an eighth. Since 2 to the power of 10 is 1,024, ten runs cover 1,000 commits.</p>
+<h3>Can I run it on every merge?</h3>
+<p>Run it after a red build, on the range between the last green and the first red commit. Running it on every merge spends CI time on searches you may not need.</p>
+<h2>Where to go next</h2>
+<ul><li>The public CLI repo: https://github.com/minici-dev/minici-cost-action</li><li>/blog/minici-flaky-plugin-flaky-test-detection/ covers the flaky tests that can mislead a bisect.</li><li>/blog/minici-tia-plugin-test-impact-analysis/ covers choosing which tests run on each change.</li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

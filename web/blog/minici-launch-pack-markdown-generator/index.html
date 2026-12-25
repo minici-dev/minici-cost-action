@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>minici launch-pack: Launch Draft Generator | MiniCI Engineering</title>
+  <meta name="description" content="minici launch-pack writes six Markdown drafts for launch posts and partner profiles. See what it writes, what it does not check, and how to run it." />
+  <meta name="keywords" content="minici launch-pack, launch post Markdown generator, partner profile template, CI cost tool launch copy" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-launch-pack-markdown-generator/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici launch-pack: Launch Draft Generator" />
+  <meta property="og:description" content="minici launch-pack writes six Markdown drafts for launch posts and partner profiles. See what it writes, what it does not check, and how to run it." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-launch-pack-markdown-generator/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici launch-pack: Launch Draft Generator", "description": "minici launch-pack writes six Markdown drafts for launch posts and partner profiles. See what it writes, what it does not check, and how to run it.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-launch-pack-markdown-generator/", "keywords": "minici launch-pack, launch post Markdown generator, partner profile template, CI cost tool launch copy"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">CLI Command • launch-pack • 2026-12-25 • 4 min read</span>
+<h1>MiniCI launch-pack: Markdown Drafts for Launch Posts</h1>
+<p><strong>Quick answer:</strong> <code>minici launch-pack</code> writes one Markdown file with six drafts: a YC application, a Product Hunt listing, a Reddit post, a LinkedIn post, an AI coding agent profile, and a grant profile. The text is fixed in the source, and the only inputs are a feature name and one timing number. Treat it as a drafting helper for maintainers, and check every price and claim before you publish.</p>
+<h2>One price, two sources</h2>
+<p>Picture a maintainer who reads the CLI help and then drafts a grant application that afternoon. The generated pack quotes a $79 tier, the login help lists a $10 Pro tier, and neither was checked against the other. This is an illustrative scenario, not a real launch.</p>
+<p>A reviewer who finds two prices in two drafts stops trusting both. The cost is not the typo. It is the time spent working out which number is current.</p>
+<h2>What launch-pack writes</h2>
+<p><code>launch-pack</code> needs <code>--out</code>, a folder. It writes <code>F3_RECEIPT_LAUNCH_PROFILES.md</code> into that folder (<code>--out-file</code> writes to an exact file path instead). The optional <code>--feature</code> sets the name used in the title and the YC section, and it defaults to <code>cost-receipt</code>. The arm is in <code>crates/minici/src/main.rs</code>, lines 5225 to 5269.</p>
+<p>The six sections come from <code>generate_post_tool_use_launch_pack</code> in <code>crates/minici/src/renderer.rs</code>, lines 1929 to 1961. The generator reads no pricing data. The one measured input is a timing of the current directory, floored at 180 microseconds (<code>crates/minici/src/main.rs</code>, line 5258 to 5260).</p>
+<p>The source does not label the command internal, and the top-level help lists it. Its output is still founder copy for applications and launch pages, so it is a helper for maintainers, not a feature for your users.</p>
+<h2>Run it</h2>
+<p>Run it from the repository root, because the timing comes from the current directory:</p>
+<pre><code>minici launch-pack --out launch-pack-demo</code></pre>
+<p>I ran the same command with <code>--out</code> pointing at a scratch folder. The output line, with the path shortened:</p>
+<pre><code>Generated 6-Channel PostToolUse Launch &amp; Partner Profile Pack -&gt; launch-pack-demo/F3_RECEIPT_LAUNCH_PROFILES.md</code></pre>
+<p>The folder holds one file, <code>F3_RECEIPT_LAUNCH_PROFILES.md</code>, of 36 lines. Its six sections are the YC application, the Product Hunt listing, the Reddit post, the LinkedIn post, the AI coding agent profile, and the grant profile.</p>
+<h2>How to read the output</h2>
+<p>Check each section before you use it.</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Section</th><th style="text-align:left">What to check before you use it</th></tr></thead><tbody><tr><td style="text-align:left">YC application</td><td style="text-align:left">Pricing and founder lines against the current release</td></tr><tr><td style="text-align:left">Product Hunt listing</td><td style="text-align:left">The speed wording and the feature claims</td></tr><tr><td style="text-align:left">Reddit post</td><td style="text-align:left">Each benchmark and cost figure</td></tr><tr><td style="text-align:left">LinkedIn post</td><td style="text-align:left">The latency number and the license line</td></tr><tr><td style="text-align:left">AI coding agent profile</td><td style="text-align:left">Hook names against the current plugin list</td></tr><tr><td style="text-align:left">Grant profile</td><td style="text-align:left">The license and telemetry claims</td></tr></tbody></table></div>
+<p>Two lines in the generated file need extra care:</p>
+<ul><li>The pricing line says &quot;Team Pro ($79/mo flat per GitHub Org)&quot;. The login help lists &quot;Pro $10&quot; (<code>crates/minici/src/main.rs</code>, line 2609). The two disagree, and the generator cannot tell which one is current.</li><li>The &quot;empirically measured&quot; line is one timing of the current directory. It is not a benchmark. Figures from a real comparison across repositories are in <a href="/blog/github-actions-cost-benchmark-10-largest-open-source-repos/">the 10-repository GitHub Actions cost benchmark</a>.</li></ul>
+<p>If the folder cannot be written, the command still prints the success line, because the write error is ignored (<code>crates/minici/src/main.rs</code>, lines 5264 to 5268).</p>
+<h2>When not to use it</h2>
+<ul><li>Do not publish the output unedited. Prices and benchmark sentences are fixed text.</li><li>Do not put it in customer docs or the CLI help. It is founder copy.</li><li>Do not run it outside the repository you want to describe. The timing reflects whatever directory you are in.</li><li>Without <code>--out</code> it exits 2 and writes nothing (<code>crates/minici/src/main.rs</code>, lines 5253 to 5257).</li></ul>
+<h2>Questions people ask</h2>
+<h3>Is minici launch-pack a feature my users can run?</h3>
+<p>It is listed in the top-level help, but its output is founder copy for applications and launch pages. Treat it as a drafting helper for maintainers, not a feature for your users.</p>
+<h3>Why does the generated pack show a different price than the login help?</h3>
+<p>The price line is fixed text in <code>crates/minici/src/renderer.rs</code> (line 1934). The generator reads no price data, so it can drift from the plan list in <code>crates/minici/src/main.rs</code> (line 2609). Update both sources before you publish either one.</p>
+<h3>Can I trust the benchmark number in the generated pack?</h3>
+<p>Only as a single timing. It is one analysis of the current directory, floored at 180 microseconds. It says nothing about other repositories, and it is not a comparison across runners.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/github-actions-cost-benchmark-10-largest-open-source-repos/">GitHub Actions cost benchmark across 10 large repositories</a></li><li><a href="/blog/minici-login-license-key-for-paid-plans/">Login and the license key</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

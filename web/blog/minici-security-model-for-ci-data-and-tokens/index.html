@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiniCI Security Model for CI Data and Tokens | MiniCI Engineering</title>
+  <meta name="description" content="What the MiniCI CLI, GitHub Action, and MCP server read and send, which controls the code enforces, and a checklist for any CI cost vendor." />
+  <meta name="keywords" content="CI cost tool security review, CI token least privilege, MCP server write guard, CI vendor security questions" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-security-model-for-ci-data-and-tokens/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI Security Model for CI Data and Tokens" />
+  <meta property="og:description" content="What the MiniCI CLI, GitHub Action, and MCP server read and send, which controls the code enforces, and a checklist for any CI cost vendor." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-security-model-for-ci-data-and-tokens/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI Security Model for CI Data and Tokens", "description": "What the MiniCI CLI, GitHub Action, and MCP server read and send, which controls the code enforces, and a checklist for any CI cost vendor.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-security-model-for-ci-data-and-tokens/", "keywords": "CI cost tool security review, CI token least privilege, MCP server write guard, CI vendor security questions"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">Security • CI Data and Tokens • 2026-12-25 • 7 min read</span>
+<h1>What MiniCI Reads, Sends, and Enforces in Your CI</h1>
+<p><strong>Quick answer:</strong> The MiniCI CLI has no external Rust crates, reads your pipeline files and a few manifests on the runner, and needs no token for a local run. Some controls are enforced in code: the MCP server changes files only when a confirmation flag is present, though an environment variable can skip that flag. Ambient credentials are read before consent is checked, and consent only decides whether a token is used. Other claims are only partly true or not implemented, including the checksum fail-closed story for the Action and any verification of plugin binaries.</p>
+<h2>Why a security lead reads a CI cost tool differently</h2>
+<p>A CI cost tool sees your pipeline definitions and sometimes your tokens. A security page is a claim, and the code is the control. This post separates the two.</p>
+<h2>What it reads on the runner</h2>
+<p>The local breakdown reads your pipeline files, plus manifest and Terraform files to classify your stack (<code>detect_language_and_iac_signals</code> in <code>crates/minici/src/engine.rs</code>). <code>SECURITY.md</code> says MiniCI does not read application source. Manifests and Terraform are not application code, but they are more than CI YAML, so say so in your review.</p>
+<p>It also caches provider API responses in <code>~/.minici/http_etag_cache</code> and fetched workflow files in <code>~/.minici/cache/repos/</code>. On a shared runner, those are data at rest.</p>
+<h2>What it sends, and when</h2>
+<p>In the code paths I reviewed, a local breakdown makes no network calls. The engine module, <code>crates/minici/src/engine.rs</code>, contains no HTTP code and no process spawning. For a local path, <code>resolve_target_to_dir_ext</code> in <code>crates/minici/src/main.rs</code> returns before the remote branch runs.</p>
+<p>Network calls happen in these cases:</p>
+<ul><li>A remote target, such as <code>--repo owner/name</code>, fetches workflow files through the provider API.</li><li><code>--live</code>, <code>sync</code>, and <code>telemetry pull</code> call GitHub, GitLab, or Bitbucket APIs.</li><li><code>comment ... --post</code> writes a note or comment through the provider API.</li><li><code>share</code> and <code>cloud-sync</code> send data to the MiniCI API when you have a key. <code>share</code> uploads the rendered report, including workflow file and job names. The payload also carries the repo slug, the provider, and cost totals (<code>crates/minici/src/main.rs</code>, lines 5029-5038).</li><li><code>cloud-price --live</code> queries an upstream pricing API, gated by an <code>allow_network</code> flag that is off by default.</li><li><code>ask</code> routes a question locally, unless you set the endpoint variable that <code>minici ask --help</code> names. When that variable is set, the question can leave the machine.</li></ul>
+<h2>Tokens: what is read, and when</h2>
+<p>Explicit tokens from environment variables are used as given. That covers <code>GITHUB_TOKEN</code>, <code>GH_TOKEN</code>, the <code>MINICI_</code> prefixed variants, <code>GITLAB_TOKEN</code>, <code>CIRCLE_TOKEN</code>, and <code>BITBUCKET_TOKEN</code>. The function <code>discover_provider_token_with_consent</code> in <code>crates/minici/src/permissions.rs</code> returns those directly. An explicit empty value opts out.</p>
+<p>Ambient credentials are different. The tool looks for a GitHub CLI login through <code>gh auth token</code>, a GitLab CLI config, a CircleCI CLI config, and <code>~/.minici/test-secrets.env</code>. Using any of them requires consent, granted by a flag (<code>--consent</code> or <code>--yes</code>), the <code>MINICI_CONSENT</code> variable, a stored consent file, or an interactive prompt. Without a terminal, the tool skips the credential and prints a notice. Setting <code>MINICI_CONSENT</code> to <code>all</code>, <code>1</code>, <code>true</code>, <code>yes</code>, or <code>always</code> grants every provider at once (<code>crates/minici/src/permissions.rs</code>, line 134), so treat it as a policy decision.</p>
+<p>The <code>test-secrets.env</code> file deserves a line in your review. It sits in the home directory, and its name suggests tests. MiniCI reads <code>test-secrets.env</code> whether or not consent is granted, and uses the token only with consent. Slack webhooks follow the same rule for an ambient <code>SLACK_WEBHOOK_URL</code>, and MiniCI also reads <code>~/.minici/slack.env</code>.</p>
+<h2>Writes: what can change your files</h2>
+<p>Locally, <code>shrink</code> and <code>migrate</code> write only with <code>--apply</code> or <code>--write</code>. Without them, the output is a dry run. The comment verbs write to a provider only with <code>--post</code>.</p>
+<p>The MCP server has one more path. <code>minici_shrink</code> and <code>minici_migrate</code> write only when the request asks for <code>apply</code> and also includes <code>confirm_write</code>. The server checks for those as text in the raw request (<code>crates/minici/src/main.rs</code>, the <code>minici_shrink</code> and <code>minici_migrate</code> handlers). It does not parse the JSON and read the field. The environment variable <code>MINICI_MCP_ALLOW_APPLY=1</code> skips only the <code>confirm_write</code> check. The request still needs <code>&quot;apply&quot;: true</code> (<code>crates/minici/src/main.rs</code>, lines 417-421).</p>
+<p>That guard protects against accidents, not against an agent with request access. Keep the variable unset, and keep a human in the loop for any write.</p>
+<h2>Binaries and plugins</h2>
+<p>The composite Action downloads a prebuilt binary only for a semantic version tag, such as <code>v1.2.3</code>, and checks its SHA-256. On a mismatch it does not stop. It falls through to <code>cargo build</code> from the action&#x27;s own source, and a branch ref always builds from source (<code>action.yml</code>).</p>
+<p>The install script is stricter. It exits on a checksum mismatch or a missing entry. If it cannot download the asset or the checksum file, it builds from source instead of stopping: at a fixed commit for <code>latest</code>, or at the version tag for a pinned version (<code>scripts/install.sh</code>).</p>
+<p>Plugins have no integrity check. <code>minici plugin install</code> downloads nothing. It looks for a binary with the plugin&#x27;s name on your <code>PATH</code>, in <code>~/.local/bin</code>, in <code>~/.minici/plugins/bin</code>, and in a sibling checkout&#x27;s build output. If it finds one, it reports the plugin as installed. The version shown is whatever the binary prints for <code>--version</code>, and when that fails, <code>plugin list</code> and <code>doctor</code> show <code>0.3.0</code> (<code>crates/minici/src/plugins.rs</code>). Treat a plugin as code you installed yourself.</p>
+<h2>Supply chain for MiniCI itself</h2>
+<p><code>crates/minici/Cargo.toml</code> declares no dependencies, which you can check in one file. The <code>supply-chain.yml</code> workflow runs <code>cargo audit</code>, generates a CycloneDX SBOM, and pins checkout and upload-artifact to commit SHAs. Whether <code>main</code> requires that job to pass is a branch protection setting I did not check.</p>
+<h2>Enforced, partly enforced, or policy</h2>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Claim</th><th style="text-align:left">Status</th><th style="text-align:left">Where to look</th></tr></thead><tbody><tr><td style="text-align:left">No external crates</td><td style="text-align:left">Enforced by the manifest</td><td style="text-align:left"><code>crates/minici/Cargo.toml</code></td></tr><tr><td style="text-align:left">Ambient credentials need consent</td><td style="text-align:left">Partly: the <code>gh auth token</code> read (lines 492-507) and the secrets and config reads (lines 461-489) run before the consent check (line 518). Consent decides only whether a token is used</td><td style="text-align:left"><code>crates/minici/src/permissions.rs</code></td></tr><tr><td style="text-align:left">MCP writes need <code>confirm_write</code></td><td style="text-align:left">Enforced, with a bypass variable</td><td style="text-align:left"><code>crates/minici/src/main.rs</code></td></tr><tr><td style="text-align:left">Fail-closed checksums</td><td style="text-align:left">Partly: install script stops, Action builds from source</td><td style="text-align:left"><code>scripts/install.sh</code>, <code>action.yml</code></td></tr><tr><td style="text-align:left">No application source access</td><td style="text-align:left">Partly: manifests and Terraform are read to classify the stack</td><td style="text-align:left"><code>crates/minici/src/engine.rs</code></td></tr><tr><td style="text-align:left">No write permissions requested</td><td style="text-align:left">Analysis only. The GitHub App manifest requests write on checks, issues, and pull requests</td><td style="text-align:left"><code>integrations/github-app-manifest.json</code></td></tr><tr><td style="text-align:left">Local breakdown makes no network calls</td><td style="text-align:left">Holds for the local path in the code reviewed</td><td style="text-align:left"><code>crates/minici/src/engine.rs</code>, <code>main.rs</code></td></tr><tr><td style="text-align:left">Slack webhook signature check</td><td style="text-align:left">Partly: inbound Slack interaction signatures are tested; outbound webhooks are not signed</td><td style="text-align:left"><code>tests/test_worker_omnichannel.mjs</code>, lines 162-179</td></tr><tr><td style="text-align:left">Verified plugin binaries</td><td style="text-align:left">Not implemented</td><td style="text-align:left"><code>crates/minici/src/plugins.rs</code></td></tr></tbody></table></div>
+<h2>Checklist: questions to ask a CI cost vendor before you grant a token</h2>
+<ol><li>Which exact permissions does the token need, and which of them does the free analysis use?</li><li>Which write permissions do you request, and which code path uses each one?</li><li>Does the tool read anything beyond CI definitions and manifests? Which files, and are any of them sent off the runner?</li><li>What leaves the runner, command by command? Ask for the endpoints, the payload fields, and the retention period for each.</li><li>Does a local run need network access? Ask for the command that does and the flag that turns it on.</li><li>How are binaries delivered, and what happens on a checksum mismatch? Does the tool stop, or does it fall back to a build?</li><li>Can the tool write to my repository? Which flag or environment variable allows it, and can I disable the bypass?</li><li>Does the tool read ambient credentials, such as keyring entries, CLI config files, or secrets files? Which ones?</li><li>Do you pin dependencies, publish an SBOM, and run a vulnerability audit on every change?</li><li>How do I revoke the token, and does the tool keep working after I do?</li></ol>
+<h2>What to do this week</h2>
+<ol><li>On each runner, remove <code>~/.minici/test-secrets.env</code> and any CLI config files for providers you do not use.</li><li>Keep <code>MINICI_CONSENT</code> and <code>MINICI_MCP_ALLOW_APPLY</code> unset on shared runners and agent machines.</li><li>Pin the Action to a full release tag, not a branch, so the prebuilt binary and its checksum are used.</li><li>Run <code>minici permissions check --enforce</code> in one workflow to see whether your token has write scopes.</li></ol>
+<h2>Questions people ask</h2>
+<h3>Does MiniCI need write access to my repository?</h3>
+<p>The analysis commands I reviewed issue read requests. Posting a note needs permission to write comments. The GitHub App manifest asks for more, including write on checks, issues, and pull requests, so review what the App can do before you install it.</p>
+<h3>Does MiniCI send my source code anywhere?</h3>
+<p>Not in a local run. In the code paths I reviewed, a local breakdown reads workflow files and manifests and makes no network calls. Remote targets, live sync, posting, paid sharing, and the optional <code>ask</code> endpoint do make network calls. Review the shared report before you share it, because it lists workflow files and job names.</p>
+<h3>How do I stop MiniCI reading a token from my machine?</h3>
+<p>Remove the <code>gh</code> login, the CLI configs, and the <code>~/.minici</code> secrets files. Explicit environment tokens are still used as given, so unset any <code>GITHUB_TOKEN</code> or <code>GITLAB_TOKEN</code> the tool should not see.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/zero-egress-ci-log-triage-local-ollama/">Zero-egress CI log triage with a local model</a></li><li><a href="/blog/minici-agent-sdk-seo-and-aeo-guide/">MiniCI for AI agents: JSON output, the MCP server, and ask</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

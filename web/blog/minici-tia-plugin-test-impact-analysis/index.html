@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>tia plugin: run only the tests a change reaches | MiniCI Engineering</title>
+  <meta name="description" content="MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first." />
+  <meta name="keywords" content="test impact analysis, run only affected tests, CI test selection, pytest test selection" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="tia plugin: run only the tests a change reaches" />
+  <meta property="og:description" content="MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "tia plugin: run only the tests a change reaches", "description": "MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/", "keywords": "test impact analysis, run only affected tests, CI test selection, pytest test selection"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">Plugin • tia • 2026-12-25 • 4 min read</span>
+<h1>tia Plugin: Run Only the Tests a Change Can Reach</h1>
+<p><strong>Quick answer:</strong> The tia plugin is a Beta (Enterprise) MiniCI add-on for test impact analysis. It maps a list of changed files to the test files that can reach them, then <code>minici tia run</code> executes only that set. One trap: if the base ref cannot be resolved, <code>run</code> skips the tests and exits 0, so check the base ref before you make it a merge gate.</p>
+<h2>A forty-minute suite for a one-module change</h2>
+<p>A Python suite that takes forty minutes runs in full on every pull request, though most pull requests change one module. Most of those tests cannot be affected by the change.</p>
+<p>Test impact analysis asks which tests can reach the changed code and runs only those. The hard part is being wrong in the safe direction. A test the change breaks, which the selection skipped, lets a red change merge.</p>
+<h2>What the verb does</h2>
+<p><code>minici tia</code> forwards to the <code>minici-tia</code> binary, which takes eight commands: <code>select</code>, <code>run</code>, <code>trace-command</code>, <code>comment</code>, <code>mcp</code>, <code>doctor</code>, <code>init-hooks</code>, and <code>self-update</code>.</p>
+<p>The help text calls these tiers: static analysis, runtime data from pytest-testmon or a Python audit hook, and an eBPF trace with the fail-open guard. The <code>run</code> subcommand resolves the changed files from <code>--diff-files</code> or from <code>git diff --name-only &lt;base&gt;</code>, selects tests, and runs the command you give after <code>--</code> with the selected test paths appended.</p>
+<h2>Run it</h2>
+<p>These come from the help text.</p>
+<pre><code>minici tia select --repo . --base origin/main
+minici tia run --repo . --base origin/main -- pytest
+minici tia trace-command --framework pytest</code></pre>
+<p>I ran one check that matters more than the rest. In a local shallow clone, where <code>origin/main</code> does not exist, I ran the plugin with a harmless <code>echo</code> as the test command:</p>
+<pre><code>minici-tia run --repo . --base origin/main -- echo RAN_TESTS
+minici-tia: Skipped (0 changed files in git diff)
+exit=0</code></pre>
+<p>Nothing ran, and the exit code was 0. The same thing happened with a made-up base name in the main checkout, for both <code>run</code> and <code>select</code>.</p>
+<h2>How to read the output</h2>
+<ul><li><strong><code>Skipped (0 changed files in git diff)</code>.</strong> No changed files were resolved. From <code>run</code>, this means no tests ran and the job is green. Treat it as a failure to investigate, not a pass.</li><li><strong><code>0 tests impacted (docs-only change)</code>.</strong> The selection came back empty, and <code>run</code> exits without running anything. The message says docs-only, but the same output appears for any empty selection.</li><li><strong>The <code>Exact Command</code> line.</strong> It lists the paths <code>run</code> will append to your command. Read it to check the selection before you trust it.</li><li><strong>Fail-open reason.</strong> The summary names the global trigger or unmapped file that made the plugin select every test.</li></ul>
+<h2>Pitfalls</h2>
+<ul><li><strong>An unresolved base skips the run.</strong> When the base ref cannot be resolved, <code>run</code> prints <code>Skipped</code> and exits 0 without running tests. Shallow CI clones often lack the base branch, so this is a likely way to get green builds with no tests.</li><li><strong>Deleted files fail open.</strong> In my check, <code>select</code> on a deleted file reported that the fail-open guard had triggered, so no test was skipped. That is the safe direction.</li></ul>
+<h2>When not to use it</h2>
+<ul><li>The plugin is in the Beta (Enterprise) tier. Expect flags and output to change.</li><li>I did not measure how often selection misses a test that a full run catches. Measure that on your own repository before you make <code>run</code> a merge gate.</li><li>The runtime tiers need inputs you produce: a pytest-testmon data file, a Python audit trace, or an eBPF trace.</li></ul>
+<h2>Questions people ask</h2>
+<h3>Is it safe to skip tests with this plugin?</h3>
+<p>Not without measurement. Run the full suite on a schedule, compare its failures with the selected run for a few weeks, and only then make the selected run a merge gate. In the job, fail the build when the output contains <code>Skipped</code>, so a bad base ref cannot pass silently.</p>
+<h3>Which test frameworks does it support?</h3>
+<p><code>trace-command</code> generates commands for pytest, vitest, jest, go, cargo, audithook, and ebpf. Verify your framework on a test branch first.</p>
+<h3>Does it need root?</h3>
+<p>The doctor report checks for root or CAP_BPF, which the eBPF tier needs. Run <code>minici-tia doctor</code> on your runner and read which tiers it reports as active.</p>
+<h2>Where to go next</h2>
+<ul><li>The public CLI repo: https://github.com/minici-dev/minici-cost-action</li><li>/blog/minici-flaky-plugin-flaky-test-detection/ covers tests that fail for no good reason.</li><li>/blog/minici-bisector-plugin-find-regression-commit/ covers finding the commit that broke a merge queue.</li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

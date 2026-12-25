@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiniCI Slack, GitHub and Linear Integrations Explained | MiniCI Engineering</title>
+  <meta name="description" content="Which MiniCI integrations ship in the repo, how the GitHub Action and Slack webhook post cost replies, and where Linear stands today." />
+  <meta name="keywords" content="MiniCI Slack app, MiniCI GitHub App, @minici PR bot, CI cost bot Linear" />
+  <link rel="canonical" href="https://minici.dev/blog/slack-linear-and-other-minici-integrations-how-they-work/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI Slack, GitHub and Linear Integrations Explained" />
+  <meta property="og:description" content="Which MiniCI integrations ship in the repo, how the GitHub Action and Slack webhook post cost replies, and where Linear stands today." />
+  <meta property="og:url" content="https://minici.dev/blog/slack-linear-and-other-minici-integrations-how-they-work/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI Slack, GitHub and Linear Integrations Explained", "description": "Which MiniCI integrations ship in the repo, how the GitHub Action and Slack webhook post cost replies, and where Linear stands today.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/slack-linear-and-other-minici-integrations-how-they-work/", "keywords": "MiniCI Slack app, MiniCI GitHub App, @minici PR bot, CI cost bot Linear"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">Integrations • Slack, Linear and more • 2026-12-25 • 6 min read</span>
+<h1>How MiniCI&#x27;s Slack, GitHub, and Linear Integrations Work</h1>
+<p><strong>Quick answer:</strong> MiniCI reaches GitHub through a composite Action that runs in your own workflow and answers <code>@minici</code> comments on pull requests, and it reaches Slack through an incoming webhook that the CLI posts to. Linear is not in the <code>minici</code> CLI. The Cloudflare Worker has a Linear webhook path with tests, but its OAuth setup was not live in the December 8, 2026 readiness snapshot.</p>
+<h2>Start with the question a reviewer asks</h2>
+<p>A pull request changes one line in a workflow file. The reviewer wants to know what that does to the bill before approving it. An hour later, someone in Slack asks the same thing. The answer should show up in the pull request thread and in the channel, not in a spreadsheet at the end of the month.</p>
+<p>Only some of those paths exist in code today. The table below lists what the repo contains and where each piece runs.</p>
+<h2>What ships in the repo</h2>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Integration</th><th style="text-align:left">What the repo contains</th><th style="text-align:left">Where it runs</th><th style="text-align:left">Status here</th></tr></thead><tbody><tr><td style="text-align:left">GitHub Action</td><td style="text-align:left"><code>action.yml</code></td><td style="text-align:left">Your workflow, with the workflow&#x27;s <code>GITHUB_TOKEN</code></td><td style="text-align:left">Shipped. Runs <code>breakdown</code>, <code>diff</code>, and <code>comment github --post</code></td></tr><tr><td style="text-align:left">Slack incoming webhook</td><td style="text-align:left"><code>comment slack --webhook-url</code> in the CLI</td><td style="text-align:left">Your runner posts a Block Kit message</td><td style="text-align:left">Shipped in the CLI</td></tr><tr><td style="text-align:left">GitHub App</td><td style="text-align:left"><code>integrations/github-app-manifest.json</code></td><td style="text-align:left">Hosted webhook at the MiniCI API</td><td style="text-align:left">Manifest, plus a Worker route at <code>/webhooks/github</code> (<code>worker.js:2236</code>). The handler was not traced</td></tr><tr><td style="text-align:left">Slack app</td><td style="text-align:left"><code>integrations/slack-app-manifest.json</code></td><td style="text-align:left">Slash command and events at the MiniCI API and Edge</td><td style="text-align:left">Manifest, plus Worker routes at <code>/slack/events</code> (<code>worker.js:2520</code>) and <code>/slack/interactions</code> (<code>worker.js:2576</code>). The handlers were not traced</td></tr><tr><td style="text-align:left">Linear</td><td style="text-align:left">No Linear code in <code>crates/minici/src/</code></td><td style="text-align:left">Cloudflare Worker and Edge service</td><td style="text-align:left">Webhook and OAuth path described and tested. Not live per the December 8 snapshot</td></tr></tbody></table></div>
+<p>I searched <code>crates/minici/src</code> for Linear. The hits are a test fixture job named <code>notify-linear</code>, a comment about linearly interpolated percentiles, and retention-curve settings named <code>linear</code> (for example at <code>main.rs:6612</code> and <code>engine.rs:3390</code>). None of them talks to Linear.</p>
+<h2>How the GitHub Action answers @minici</h2>
+<p>The composite step in <code>action.yml</code> handles the <code>issue_comment</code> event. It does four things before it posts anything:</p>
+<ol><li>It exits unless the comment is on a pull request.</li><li>It skips comments from bots and comments that already carry a MiniCI marker, so the bot cannot reply to itself.</li><li>It strips inline code and quoted lines before looking for <code>@minici</code>. A mention inside backticks or a <code>&gt;</code> quote does not trigger a reply.</li><li>It fetches the pull request head, checks it out, and runs <code>minici comment github --post --behavior new</code>.</li></ol>
+<p>The posting step uses the workflow&#x27;s token, so the calling workflow must grant the job permission to write comments. The Action does not set that permission for you.</p>
+<p>You can test the reply path without posting. Save a sample <code>issue_comment</code> event and render it:</p>
+<pre><code>minici comment github --path . --event-path issue-comment-event.json --pr 42 --behavior new</code></pre>
+<p>The output starts with a marker comment and then a short receipt. The lines below are trimmed from the <code>@minici why</code> template for this repository, not from a full PR reply:</p>
+<pre><code>- **Unit Economics:** **`$8.76` / merged PR** and **`$32.70` / active developer / mo**
+- **7d vs Prior Baseline Velocity:** `1.00x` (Alert active: `false`, Projected EOM: **`$948.27/mo`**)
+- **Hung-Job Timeout Guardrail:** `6` job(s) missing `timeout-minutes` (`$73.44` worst-case 6-hour exposure)
+- **Recommendation:** Run `@minici shrink` for committable PR suggestions.</code></pre>
+<p>Those numbers come from a static read of this repository&#x27;s workflows, which is why the receipt says <code>static_heuristic</code>. They are estimates from the YAML, not from your run history.</p>
+<h2>The Slack path</h2>
+<p>There are two Slack paths, and they do different things.</p>
+<p>The first is the incoming webhook. <code>minici comment slack</code>, given the webhook with <code>--webhook-url</code>, renders a cost message as Block Kit JSON and posts it to a webhook you created in Slack. The Action runs this when you set its <code>slack-webhook-url</code> input. The CLI takes an explicit <code>--webhook-url</code> or the <code>MINICI_SLACK_WEBHOOK_URL</code> variable as given. It reads an ambient <code>SLACK_WEBHOOK_URL</code> only after consent (<code>crates/minici/src/permissions.rs</code>, the <code>discover_slack_webhook_with_consent</code> function).</p>
+<p>The second is the Slack app. Its manifest declares a bot user named MiniCI, one slash command (<code>/minici</code>, with a usage hint that takes <code>breakdown</code>, <code>shrink</code>, <code>accelerate</code>, or <code>migrate</code> followed by a repository), and two bot events: <code>app_mention</code> and <code>member_joined_channel</code>. The bot scopes are <code>app_mentions:read</code>, <code>channels:read</code>, <code>chat:write</code>, <code>commands</code>, <code>groups:read</code>, and <code>incoming-webhook</code>. The manifest points the slash command at the MiniCI API and the events at the Edge URL. I did not trace the handler, so this post cannot say what a <code>/minici shrink</code> request does beyond the manifest&#x27;s own description.</p>
+<p><code>groups:read</code> lets the app see private channels it has been invited to. Most security reviews will ask about that scope first.</p>
+<h2>The GitHub App manifest</h2>
+<p>The App manifest asks for these repository permissions: <code>actions: read</code>, <code>checks: write</code>, <code>contents: read</code>, <code>issues: write</code>, <code>metadata: read</code>, and <code>pull_requests: write</code>. It subscribes to <code>issue_comment</code>, <code>pull_request</code>, and <code>pull_request_review_comment</code>.</p>
+<p>Two items deserve a question before you install it. <code>checks: write</code> and <code>pull_requests: write</code> are write permissions. I also found no Checks API call in <code>crates/minici/src</code>, so the CLI has no code that uses the check permission. The hosted handler might, but this post did not trace it. Ask the vendor which code path needs <code>checks: write</code>.</p>
+<h2>Linear: what exists and what does not</h2>
+<p>The Rust CLI has no Linear integration. Nothing in <code>crates/minici/src</code> calls the Linear API or receives a Linear webhook.</p>
+<p>The Worker side is different. <code>docs/WORKSPACE_OAUTH_SETUP.md</code> describes a Linear OAuth flow. The callback creates an Issue webhook at the Edge URL. It generates a per-workspace signing secret (<code>worker.js:434</code>) and passes it to the Edge service (<code>worker.js:472</code>). <code>tests/test_worker_omnichannel.mjs</code>, around lines 194 to 220, sends a signed <code>AgentSessionEvent</code> to <code>/webhooks/linear</code> and expects a comment back through the Linear GraphQL API. I did not run that test in this review.</p>
+<p>The same doc&#x27;s readiness snapshot, checked on December 8, 2026, says the OAuth routes returned <code>404</code> on the live Worker and that the setup was not complete. So a Linear path exists in code and tests, but it was not live at that snapshot. This repo also has no code or docs for showing CI cost per Linear cycle. If someone tells you it exists, ask for the code path.</p>
+<h2>What to do this week</h2>
+<ol><li>Start with the GitHub Action alone. It gives you PR comments with the workflow&#x27;s own token and no hosted App. Add the App only if you want a hosted bot and you have reviewed its permissions.</li><li>For Slack digests and alerts, create an incoming webhook and set the Action&#x27;s <code>slack-webhook-url</code> input. You do not need the Slack app for that.</li><li>Before installing the Slack app, decide whether <code>groups:read</code> is acceptable for your workspace.</li><li>Ask the vendor which code path uses <code>checks: write</code>.</li><li>Treat Linear as unavailable. Check it yourself with <code>curl -I https://minici.dev/oauth/linear/start</code>. A <code>302</code> means the route is live. A <code>404</code> means it is not. A <code>503</code> means the route exists but the Linear client ID or secret is missing (<code>worker.js:523</code>).</li></ol>
+<h2>Questions people ask</h2>
+<h3>Do I need the GitHub App to get @minici replies on pull requests?</h3>
+<p>No. The composite Action in <code>action.yml</code> runs on <code>issue_comment</code> inside your own workflow and posts with the workflow&#x27;s token. The App is a hosted option. This post did not trace its handler, so test its behavior on a throwaway repository before you rely on it.</p>
+<h3>Does MiniCI integrate with Linear today?</h3>
+<p>Not in the CLI. The Cloudflare Worker has a Linear OAuth and webhook path, and <code>tests/test_worker_omnichannel.mjs</code> covers the webhook. The readiness snapshot in <code>docs/WORKSPACE_OAUTH_SETUP.md</code>, dated December 8, 2026, says the OAuth routes were not live.</p>
+<h3>What does the MiniCI Slack app ask for?</h3>
+<p>Six bot scopes: <code>app_mentions:read</code>, <code>channels:read</code>, <code>chat:write</code>, <code>commands</code>, <code>groups:read</code>, and <code>incoming-webhook</code>. It subscribes to <code>app_mention</code> and <code>member_joined_channel</code> and registers one slash command, <code>/minici</code>. The full list is in <code>integrations/slack-app-manifest.json</code>.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/how-to-connect-ai-ci-teammate-slack-linear-github/">How to connect MiniCI as your AI CI teammate</a></li><li><a href="/blog/minici-security-model-for-ci-data-and-tokens/">What MiniCI reads, sends, and enforces</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

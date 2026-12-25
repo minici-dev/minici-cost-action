@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>What One Pull Request Costs in CI: Worked Math | MiniCI Engineering</title>
+  <meta name="description" content="A step-by-step CI cost model for one pull request: 4 pushes, 433 runs a month, $65 an hour at 40% wait loss. Real MiniCI output included." />
+  <meta name="keywords" content="cost of a pull request CI, CI cost per pull request, GitHub Actions cost per PR, developer wait time CI cost" />
+  <link rel="canonical" href="https://minici.dev/blog/what-a-pull-request-really-costs-in-ci/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="What One Pull Request Costs in CI: Worked Math" />
+  <meta property="og:description" content="A step-by-step CI cost model for one pull request: 4 pushes, 433 runs a month, $65 an hour at 40% wait loss. Real MiniCI output included." />
+  <meta property="og:url" content="https://minici.dev/blog/what-a-pull-request-really-costs-in-ci/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "What One Pull Request Costs in CI: Worked Math", "description": "A step-by-step CI cost model for one pull request: 4 pushes, 433 runs a month, $65 an hour at 40% wait loss. Real MiniCI output included.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/what-a-pull-request-really-costs-in-ci/", "keywords": "cost of a pull request CI, CI cost per pull request, GitHub Actions cost per PR, developer wait time CI cost"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">Pull Request Economics • 2026-12-25 • 6 min read</span>
+<h1>What One Pull Request Really Costs in CI</h1>
+<p><strong>Quick answer:</strong> One pull request costs its pushes times the cost of one workflow run, plus the developer time spent waiting on those runs. On the MiniCI repository a run costs $2.19 in runner minutes, and the default of 4 pushes per pull request makes that $8.76 per PR. At the default $65 an hour and a 40% loss factor, the waiting adds $19.76 per PR, so one PR costs about $28.52 in this model.</p>
+<h2>The question a CTO asks, and why it has no single answer</h2>
+<p>A CTO asks what a pull request costs. The answer is a formula with three inputs: how many runs a PR creates, what one run costs in runner minutes, and how long the developers wait on each run. Each input can be measured, and each has a default that is not your number.</p>
+<p>The two inputs people forget are pushes and waiting. A PR that gets pushed ten times runs the pipeline ten times. A slow pipeline costs developer time on every one of those runs, even when the runner bill is small.</p>
+<h2>The inputs</h2>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Input</th><th style="text-align:center">Value</th><th style="text-align:left">Where it comes from</th></tr></thead><tbody><tr><td style="text-align:left">PRs per week</td><td style="text-align:center">25</td><td style="text-align:left"><code>minici</code> default, set with <code>--prs-per-week</code></td></tr><tr><td style="text-align:left">Pushes per PR</td><td style="text-align:center">4</td><td style="text-align:left"><code>minici</code> default, set with <code>--pushes-per-pr</code></td></tr><tr><td style="text-align:left">Runs per month</td><td style="text-align:center">433</td><td style="text-align:left">25 × 4 × 4.33 = 433.0, rounded (<code>crates/minici/src/engine.rs</code>, line 5518)</td></tr><tr><td style="text-align:left">Cost per run</td><td style="text-align:center">$2.190</td><td style="text-align:left"><code>minici breakdown</code> on this repository</td></tr><tr><td style="text-align:left">Critical path per run</td><td style="text-align:center">11.4 minutes</td><td style="text-align:left"><code>minici breakdown</code> on this repository</td></tr><tr><td style="text-align:left">Developer rate</td><td style="text-align:center">$65 per hour</td><td style="text-align:left"><code>minici</code> default, set with <code>--dev-hourly-rate</code></td></tr><tr><td style="text-align:left">Productivity loss</td><td style="text-align:center">40%</td><td style="text-align:left">Constant in <code>crates/minici/src/engine.rs</code></td></tr></tbody></table></div>
+<p>The breakdown ran with <code>--path .</code> on this repository. The default run nets $936.43 a month after a free-quota credit. With <code>--tier paid</code>, it gives $948.27.</p>
+<h2>The arithmetic, step by step</h2>
+<p>Work through these in order. You can redo each one with a calculator.</p>
+<ol><li><strong>Runs per week.</strong> 25 PRs × 4 pushes = 100 runs a week.</li><li><strong>Runs per month.</strong> 25 × 4 × 4.33 = 433.0, rounded (<code>crates/minici/src/engine.rs</code>, line 5518).</li><li><strong>Runner cost per month.</strong> $2.190 × 433 = $948.27. This matches the breakdown&#x27;s gross monthly figure.</li><li><strong>Runner cost per PR.</strong> $2.190 × 4 = $8.76. Check it another way: $948.27 ÷ 108.25 PRs a month (433 ÷ 4) is also $8.76. The breakdown reports the same $8.76 as its unit cost per merged PR.</li><li><strong>Wait per run.</strong> 11.4 ÷ 60 hours × $65 × 0.40 = $4.94.</li><li><strong>Wait per month.</strong> $4.94 × 433 = $2,139.02. The breakdown shows the same figure.</li><li><strong>Wait per PR.</strong> $4.94 × 4 = $19.76.</li><li><strong>All-in per PR.</strong> $8.76 + $19.76 = $28.52.</li></ol>
+<p>Step 5 is the one people question. The 11.4 minutes is the critical path, the longest chain of dependent jobs, not the total minutes. The code uses the larger of the dependency-path total and the longest single job (<code>crates/minici/src/engine.rs</code>, line 5508). The 40% is a fixed productivity-loss assumption in the engine, not a measurement of your team. Wait cost is a model for comparing changes. It is not cash on an invoice.</p>
+<h2>A change, priced the same way</h2>
+<p>Here is one change, priced the way a reviewer would price it. The CI workflow <code>.github/workflows/ci.yml</code> runs its test suite on Ubuntu and macOS. A pull request adds Windows to that matrix. I tested it on two copies of the workflow folder, one unchanged and one with the Windows entry added, and nothing was committed:</p>
+<pre><code>minici diff --base-path base-workflows --head-path head-workflows --format table</code></pre>
+<p>The output:</p>
+<pre><code>Matrix Jobs        : 28 jobs -&gt; 29 jobs (+1 jobs)
+Billed Mins / Run  : 104.0m -&gt; 108.0m (+4.0m / run)
+Monthly CI Cost    : $948.27/mo -&gt; $965.59/mo (+$17.32/mo, +1.8%)
+Dev Wait Cost      : $2139.02/mo -&gt; $2139.02/mo (+$0.00/mo)
+Key Changes (1)    : Added job `test-suite [windows-latest]` (`.github/workflows/ci.yml`): `1x windows-latest` (+$0.040/run)</code></pre>
+<p>The arithmetic behind those lines:</p>
+<ul><li>The new job bills 4.0 minutes at $0.010 per minute, which is minici&#x27;s catalog rate for Windows (<code>crates/minici/src/catalog.rs</code>, line 289), not a vendor figure. That is $0.040 per run.</li><li>Per PR, that is 4 pushes × $0.040 = $0.16.</li><li>Per month, that is $0.040 × 433 = $17.32, which matches the diff.</li><li>The wait line did not move, because the model&#x27;s critical path did not change.</li></ul>
+<p>The 4.0 minutes is a static estimate for a job with no run history. A real Windows job might take longer, which is the first thing to check before a reviewer relies on the number.</p>
+<h2>How the same change scales</h2>
+<p>The formula scales linearly with pushes. Keep the Windows job from above and change only the push count. At 10 pushes per PR, the runs are 25 × 10 × 4.33 = 1,083 a month, and the job costs $0.040 × 1,083, which is about $43 a month. A team that pushes often pays for every extra push, so the push count belongs in the review, not just the job count.</p>
+<h2>Limits you should state with the number</h2>
+<ul><li>The minutes come from the YAML, not from measured run times. The <code>--live</code> flag in the top-level help syncs run history from GitHub. Anonymous mode works on public repos. It reads one page and has a lower rate limit (<code>crates/minici/src/telemetry.rs</code>, lines 826-829, 842-848, and 915). I did not run it for this post.</li><li>The 40% wait factor is a hardcoded constant (<code>crates/minici/src/engine.rs</code>, line 5680) with no CLI flag. Changing it means editing the source.</li><li>The default run count assumes 25 PRs a week. A team with 6 PRs a week has a different bill, so replace the default.</li><li>Wait cost is for comparing changes, not for budgeting payroll.</li></ul>
+<h2>What to do this week</h2>
+<ol><li>Replace the defaults with your own numbers. Count PRs and pushes from your version control system, not from memory, and pass them with <code>--prs-per-week</code> and <code>--pushes-per-pr</code>.</li><li>Run <code>minici breakdown --path . --format table</code> and write down the cost per run and the critical path.</li><li>Put the formula in your pull request template, so a reviewer can redo the arithmetic.</li><li>Price one workflow change in review this week with <code>minici diff</code>, and attach the output to the pull request.</li><li>Decide whether to sync live run history. The estimate becomes measured only after you do.</li></ol>
+<h2>Questions people ask</h2>
+<h3>How much does one pull request cost in CI?</h3>
+<p>Multiply the cost per run by the number of pushes. On the MiniCI repository that is $2.19 times 4, or $8.76 in runner minutes. Add developer wait for the all-in figure, which is $19.76 per PR at the default $65 an hour and 40% loss factor.</p>
+<h3>How many CI runs does a pull request create?</h3>
+<p>One run per push, if every push triggers the same workflows. The default is 4 pushes per PR, and 25 PRs a week makes about 433 runs a month. Change both with <code>--pushes-per-pr</code> and <code>--prs-per-week</code>.</p>
+<h3>How do I price one CI change in a pull request?</h3>
+<p>Run <code>minici diff</code> with the base and head, either as directories (<code>--base-path</code> and <code>--head-path</code>) or as a Git ref (<code>--compare-to origin/main</code>). The output gives the change in jobs, billed minutes, and dollars per month.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/minici-diff-pull-request-cost-change/">Diff a pull request&#x27;s CI cost before it merges</a></li><li><a href="/blog/infracost-and-minici-full-stack-finops-pull-request-costs/">Full-stack FinOps for pull request costs with MiniCI</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>minici comment: Sticky PR Cost Comment and @minici | MiniCI Engineering</title>
+  <meta name="description" content="Render or post one sticky CI cost comment per pull request with minici comment, then answer @minici commands in the same thread. Real local output." />
+  <meta name="keywords" content="sticky pull request comment, CI cost comment GitHub, minici comment, @minici bot reply" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-comment-sticky-pr-cost-comment/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici comment: Sticky PR Cost Comment and @minici" />
+  <meta property="og:description" content="Render or post one sticky CI cost comment per pull request with minici comment, then answer @minici commands in the same thread. Real local output." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-comment-sticky-pr-cost-comment/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici comment: Sticky PR Cost Comment and @minici", "description": "Render or post one sticky CI cost comment per pull request with minici comment, then answer @minici commands in the same thread. Real local output.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-comment-sticky-pr-cost-comment/", "keywords": "sticky pull request comment, CI cost comment GitHub, minici comment, @minici bot reply"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">CLI Command • comment • 2026-12-25 • 4 min read</span>
+<h1>minici comment: One Sticky Cost Comment per Pull Request</h1>
+<p><strong>Quick answer:</strong> <code>minici comment</code> renders the CI cost report as Markdown for a GitHub pull request or GitLab merge request, or as a Slack payload. With <code>--post</code>, it updates one existing comment on the pull request instead of adding a new one on every push. The same command answers <code>@minici</code> commands in a comment thread, such as <code>@minici breakdown</code> or <code>@minici why</code>, and it posts only when you pass <code>--post</code> or set a Slack webhook in the environment.</p>
+<h2>One comment per push is too many comments</h2>
+<p>Picture a pull request with a cost bot that adds a new comment on every push. By the end of the week there are a dozen near-identical reports, and the one the reviewer needs is buried in the middle of the thread.</p>
+<p>The fix is a single comment that gets rewritten on each push, plus a way to ask a question in the same thread without losing that comment.</p>
+<h2>What <code>comment</code> does</h2>
+<p><code>minici comment</code> takes a platform (<code>github</code>, <code>gitlab</code>, or <code>slack</code>) and renders the same analysis as the other verbs, with a diff section when you pass <code>--compare-to</code>. Each rendered GitHub comment starts with two hidden HTML markers: <code>&lt;!-- minici-behavior:update platform:github --&gt;</code> and <code>&lt;!-- minici-cost-comment --&gt;</code>. The sticky update searches the existing comments for the marker and rewrites the first match. <code>--behavior new</code> posts a fresh comment instead.</p>
+<p>Replies come in through the same command. When the event JSON from a GitHub webhook contains a comment with <code>@minici</code>, the body is routed by <code>route_at_minici_comment_command_with_base</code> in <code>crates/minici/src/main.rs</code>. Commands map to the other verbs: <code>breakdown</code>, <code>why</code> or <code>anomalies</code>, <code>diff</code>, <code>shrink</code>, <code>accelerate</code>, <code>migrate</code>, <code>permissions</code>, and <code>ask</code>. Anything else is treated as a plain-language question. Comments from bots and comments that already carry a minici marker are skipped.</p>
+<h2>Run it</h2>
+<p>Render locally to a file. Use <code>--quiet</code> to keep stdout clean:</p>
+<pre><code>minici comment github --path . --compare-to origin/main --out-file minici-comment.md --quiet
+minici comment slack --path . --out-file slack.json --quiet</code></pre>
+<p>In CI, the action&#x27;s reply step adds <code>--pr</code>, <code>--event-path</code>, <code>--behavior new</code>, and <code>--post</code>. Its pull request step adds <code>--event-path</code>, <code>--behavior update</code>, and <code>--post</code>. Do not run those locally, because they write to the pull request. The post needs <code>GITHUB_TOKEN</code> or <code>GH_TOKEN</code>, or <code>gh auth login</code> with <code>--consent</code>, as the error text in <code>crates/minici/src/main.rs</code> says.</p>
+<p>To test the reply path without posting, I wrote a sample webhook payload with the body <code>@minici breakdown please</code> into the scratch folder and rendered it with <code>--event-path</code>. The output began with the markers, then the breakdown summary:</p>
+<pre><code>&lt;!-- minici-behavior:update platform:github --&gt;
+&lt;!-- minici-cost-comment --&gt;
+**Summary:** `8` workflow(s) • `28` expanded matrix job(s) • **`$948.27/mo`** gross compute (**`$936.43/mo`** net billed, `8010.1%` of `2000m` free quota) • **Dev Wait:** `$2139.02/mo` (`11.4m` critical path)</code></pre>
+<p>The sticky render of this repository, with no <code>--compare-to</code>, has a diff table with zero deltas. That is the same default as <code>diff</code>, covered in <a href="/blog/minici-diff-pull-request-cost-change/">the diff post</a>. The rest of the comment looks like this, trimmed:</p>
+<pre><code>| **Monthly CI Compute Cost** | `$948.27/mo` | **`$948.27/mo`** | **`+$0.00/mo` (`+0.0%`)** |
+- *No workflow or matrix SKU changes detected between base and head.*
+- **Hung-Job Guardrail:** `6` job(s) lack `timeout-minutes` (`$73.44` worst-case 6-hour default timeout exposure)
+&lt;!-- minici-agent-meta: {&quot;schema&quot;:&quot;1.0&quot;,&quot;platform&quot;:&quot;github&quot;,&quot;delta_expanded_jobs&quot;:0,&quot;delta_billed_mins_per_run&quot;:0.00,&quot;base_monthly_usd&quot;:948.27,&quot;head_monthly_usd&quot;:948.27,&quot;delta_monthly_usd&quot;:0.00,&quot;delta_dev_wait_usd&quot;:0.00,&quot;reducible_monthly_usd&quot;:527.26, …} --&gt;</code></pre>
+<h2>How to read the comment</h2>
+<ul><li><strong>The diff table</strong> compares base and head. It is only meaningful when <code>--compare-to</code> names a real base.</li><li><strong>Cost drivers</strong> list the changed workflows and matrix entries. The section says so when nothing changed.</li><li><strong>Unit economics and the guardrail lines</strong> are the same numbers the breakdown and anomalies verbs print.</li><li><strong>The agent-meta block</strong> is an HTML comment, so readers do not see it. It is a small JSON object with the deltas, for tools and agents that read the thread.</li></ul>
+<h2>When not to use it</h2>
+<ul><li><strong>Without <code>--compare-to</code>, the diff is zero.</strong> The base defaults to the current directory, which is also the head. Pass the base the pull request targets.</li><li><strong>Replies and sticky comments share markers.</strong> The update lookup returns the first comment that carries a minici marker, and @minici replies carry the same marker. Keep the sticky comment older than any reply. If it is missing, an update can land on a reply.</li><li><strong>Posting is opt-in.</strong> Without <code>--post</code>, nothing is written to GitHub or GitLab. Slack sends only when a webhook is given with <code>--webhook-url</code>, set in the environment, or requested with <code>--post</code>. Discovering an ambient webhook asks for consent first.</li><li><strong>Failures do not fail the job.</strong> The action runs each post with <code>|| true</code>, so a post that fails leaves the check green. Read the step log if the comment does not appear.</li></ul>
+<h2>Questions people ask</h2>
+<h3>Will the action add a comment on every push?</h3>
+<p>No. The pull request path uses <code>--behavior update</code>, which rewrites the sticky comment in place. Replies to <code>@minici</code> use <code>--behavior new</code>, so each answer is its own comment. In the repository&#x27;s <code>action.yml</code>, those are the two GitHub post calls.</p>
+<h3>Can I run <code>@minici</code> commands from the command line?</h3>
+<p>Yes. Pass <code>--event-path</code> with a GitHub webhook event JSON. The command routes the comment body and renders the reply. Without <code>--post</code>, the reply goes to stdout or <code>--out-file</code> and nowhere else.</p>
+<h3>What stops the bot from answering itself?</h3>
+<p>Two checks. Comments authored by a bot are skipped, and bodies that already contain a minici marker are ignored, so a reply is never routed back into the router.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/minici-diff-pull-request-cost-change/">minici diff: the CI cost a pull request adds</a></li><li><a href="/blog/how-to-connect-ai-ci-teammate-slack-linear-github/">How to connect the AI CI teammate to Slack, Linear and GitHub</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>triage plugin: root cause of a failed CI log | MiniCI Engineering</title>
+  <meta name="description" content="MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss." />
+  <meta name="keywords" content="CI log root cause analysis, classify CI failures, should I retry a failed CI job, CI failure triage tool" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="triage plugin: root cause of a failed CI log" />
+  <meta property="og:description" content="MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "triage plugin: root cause of a failed CI log", "description": "MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/", "keywords": "CI log root cause analysis, classify CI failures, should I retry a failed CI job, CI failure triage tool"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">Plugin • triage • 2026-12-25 • 5 min read</span>
+<h1>triage Plugin: Sort a Failed CI Log Into a Root Cause</h1>
+<p><strong>Quick answer:</strong> The triage plugin is a Beta (Community) MiniCI add-on that reads a failed CI log and assigns one of four categories: real code bug, transient flake, infrastructure runner issue, or configuration drift. It also reports a recommended action, a retry policy, and the first error line it found. Run <code>minici triage analyze --log ci-failure.log</code>. Treat the category as a first guess, because on my test log it chose the wrong one.</p>
+<h2>A forty-minute queue and a log nobody reads</h2>
+<p>On-call engineers often rerun a red build because reading its log takes too long. The log runs to thousands of lines of compiler progress and download bars, and somewhere in the middle is the one error line that matters. Reading the whole log takes longer than a rerun, so the engineer reruns. The rerun fails the same way, and the team has spent two queue slots learning nothing.</p>
+<p>Triage tools answer the first question on-call engineers ask: is this worth a retry, or does someone need to fix something? A good answer saves the rerun and points at the line that matters.</p>
+<h2>What the verb does</h2>
+<p><code>minici triage analyze</code> strips ANSI color codes and spinner noise, keeps the window around the failure, and classifies the result. The plugin&#x27;s help names four categories: <code>REAL_CODE_BUG</code>, <code>TRANSIENT_FLAKE</code>, <code>INFRA_RUNNER_ISSUE</code>, and <code>CONFIG_ENV_DRIFT</code>. The output also includes a recommended action, a retry policy, a confidence score, and an estimate of what wasted re-runs cost on a named runner. The cost estimate defaults to <code>ubuntu-latest-8-core</code>.</p>
+<p>The plugin&#x27;s other subcommands are <code>compress</code>, which prints the reduced log under a one-line size summary, plus <code>mcp</code> and <code>self-update</code>. <code>analyze</code> accepts <code>--json</code> for a schema-locked result, <code>--markdown</code> for a pull request comment, and <code>--diff</code> to correlate the failure with a patch.</p>
+<h2>Run it</h2>
+<p>This post uses a 15-line synthetic CI log. It contains an OpenSSL build error and a line saying the runner image needs <code>libssl-dev</code>. The commands and output below come from that synthetic log.</p>
+<pre><code>minici triage analyze --log ci-failure.log</code></pre>
+<p>Trimmed output, with the box borders removed:</p>
+<pre><code>Verdict / Category : REAL_CODE_BUG (93% confidence, DO_NOT_RETRY)
+Log Compression    : 15 lines -&gt; 4 lines (77.1% noise stripped)
+Failing Location   : .github/workflows/ci.yml:1 (diff_correlated: false)
+Root Error         : error[E0000]: failed to run custom build command for `openssl-sys v0.9.103`
+Recommended Action : BLOCK_MERGE_AND_FIX_CODE
+FinOps Impact      : $98.56/mo wasted re-run spend prevented (github, ubuntu-latest-8-core)</code></pre>
+<p>The category is the problem in this run. The log&#x27;s own text points at a missing system package on the runner, which is an environment problem, and I would have called it <code>CONFIG_ENV_DRIFT</code> or <code>INFRA_RUNNER_ISSUE</code>. The tool called it <code>REAL_CODE_BUG</code>. Its compressed summary also dropped the <code>libssl-dev</code> line, so the summary alone would not have shown the fix.</p>
+<p>To see the compressed log by itself:</p>
+<pre><code>minici triage compress --log ci-failure.log</code></pre>
+<p>The output reports <code>896 B -&gt; 205 B (77.1% reduction)</code>, then the four lines it kept: the step header, the error line, and the two lines that close the build step.</p>
+<h2>How to read the output</h2>
+<ul><li><strong>Category.</strong> One of the four labels. <code>REAL_CODE_BUG</code> means the code or tests fail on their own. <code>TRANSIENT_FLAKE</code> means a retry may pass. <code>INFRA_RUNNER_ISSUE</code> points at the machine. <code>CONFIG_ENV_DRIFT</code> points at workflow or environment settings.</li><li><strong>Recommended action and retry policy.</strong> These follow from the category. <code>DO_NOT_RETRY</code> says a rerun will not help, according to the tool.</li><li><strong>Confidence.</strong> Shown as a percent in the table and as a number from 0 to 1 in JSON.</li><li><strong>Failing location.</strong> Read it together with <code>diff_correlated</code>. When that field is false, the file and line were not tied to your diff. My sample named no workflow file, yet the tool still reported one.</li><li><strong>FinOps line.</strong> An estimate of re-run spend on the runner named in the output. The dollar figure is a fixed estimate and cannot rank failures.</li></ul>
+<h2>When not to use it</h2>
+<ul><li>The plugin is in the Beta (Community) tier.</li><li>The category is a heuristic. The sample above is a case where it chose the wrong one. When the log contains an environment hint, read the raw log before you act.</li><li>Compression can drop the line that matters. On my sample it kept four of 15 lines, and it dropped the hint line that named the fix.</li><li>The location is not a diagnosis. When the log names no file, the tool still returns one.</li><li>I did not set up a local model for this post, and I did not check network calls. The zero-egress post covers the local model path.</li></ul>
+<h2>Questions people ask</h2>
+<h3>Can triage replace reading the log?</h3>
+<p>No. Use the category to decide between a retry and a fix, then read the root error line and the lines around it. My sample shows why: the category needed a person to correct it.</p>
+<h3>What do the four categories mean?</h3>
+<p><code>REAL_CODE_BUG</code> means the code or tests fail on their own, so fix the change. <code>TRANSIENT_FLAKE</code> means the failure may not repeat, so one retry is a reasonable first step. <code>INFRA_RUNNER_ISSUE</code> means the machine or its network is at fault. <code>CONFIG_ENV_DRIFT</code> means the workflow or environment no longer matches what the job expects.</p>
+<h3>Does it send my logs anywhere?</h3>
+<p>I do not know, and I did not test it. I ran <code>analyze</code> with an empty environment and no config file, and it returned a verdict. I did not check network traffic, so do not use this post as a data-handling answer. For the local model setup, read the zero-egress post.</p>
+<h2>Where to go next</h2>
+<ul><li>The public CLI repo: https://github.com/minici-dev/minici-cost-action</li><li>/blog/zero-egress-ci-log-triage-local-ollama/ covers the local model setup for log triage.</li><li>/blog/minici-flaky-plugin-flaky-test-detection/ covers failures that come and go on the same code.</li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

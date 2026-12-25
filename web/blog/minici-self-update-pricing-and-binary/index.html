@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>minici self-update: What It Writes and Skips | MiniCI Engineering</title>
+  <meta name="description" content="minici self-update rewrites the local pricing overrides file and copies the binary. It fetches no new release. Written from the source, not run." />
+  <meta name="keywords" content="minici self-update, CI cost pricing overrides, MiniCI binary update, GitHub Actions rate per minute" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-self-update-pricing-and-binary/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici self-update: What It Writes and Skips" />
+  <meta property="og:description" content="minici self-update rewrites the local pricing overrides file and copies the binary. It fetches no new release. Written from the source, not run." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-self-update-pricing-and-binary/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici self-update: What It Writes and Skips", "description": "minici self-update rewrites the local pricing overrides file and copies the binary. It fetches no new release. Written from the source, not run.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-self-update-pricing-and-binary/", "keywords": "minici self-update, CI cost pricing overrides, MiniCI binary update, GitHub Actions rate per minute"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">CLI Command • self-update • 2026-12-25 • 4 min read</span>
+<h1>minici self-update: What It Writes and What It Skips</h1>
+<p><strong>Quick answer:</strong> <code>minici self-update</code> rewrites the local pricing overrides file, runs a price check if the current folder contains the sync script, and copies the running binary into an install folder. It does not download a newer MiniCI release or touch CI workflow files. This article was written from the source and the help text, and the command was not run while writing it.</p>
+<h2>An estimate that disagreed with the invoice</h2>
+<p>Illustrative scenario: a team&#x27;s pull request comments show a monthly figure for a Linux runner that does not match the cloud invoice. One laptop has an older binary, another has a newer one, and nobody knows which rate each copy uses.</p>
+<p>That is why the update command deserves a close read. It writes to your home folder and replaces the installed binary, so check what it touches before a team runs it.</p>
+<h2>What the command does</h2>
+<p><code>minici self-update</code> also works as <code>upgrade</code>. The help text (<code>crates/minici/src/main.rs</code>, near line 2586) says the command refreshes local pricing overrides from the compiled catalog and cached cloud quotes, checks catalog drift, and copies the binary into the install directory. It also says the command does not download a newer release or request live cloud pricing.</p>
+<p>The handler (main.rs, lines 4730 to 4829) runs four steps in order:</p>
+<ol><li>It rewrites <code>~/.minici/pricing_overrides.json</code> with one rate per catalog SKU.</li><li>If the current folder contains <code>tools/sync_rust_sku_catalog.py</code>, it runs that script with <code>--check</code> under python3. The script compares the vendor price files with the catalog. The same happens for <code>tools/pricing_watch.py --self-test</code> when that file exists.</li><li>It prints the cloud VM catalog version. That is a fixed string in the source.</li><li>It copies the running binary to <code>minici</code> in the install folder. The default is <code>~/.local/bin</code>, and <code>--install-dir</code> changes it. The copy is skipped when the running binary is already the destination.</li></ol>
+<p>The command does not touch CI workflow files. I found no network calls in the handler. The sync script is absent from this repo, so I could not check its network use.</p>
+<h2>Run it</h2>
+<p>This article shows no output from the command. It was not run while writing, because it reinstalls the binary and rewrites the pricing file. These are the commands a reader would type:</p>
+<pre><code class="lang-bash">minici self-update
+minici self-update --quiet</code></pre>
+<p>To see the catalog entry for one runner label, use the read-only listing. This is the output on the machine used for this article:</p>
+<pre><code class="lang-bash">minici catalog list --filter ubuntu-latest</code></pre>
+<pre><code class="lang-text">[
+  {&quot;provider&quot;:&quot;github-actions&quot;,&quot;sku_label&quot;:&quot;ubuntu-latest&quot;,&quot;os&quot;:&quot;Linux&quot;,&quot;arch&quot;:&quot;x86_64&quot;,&quot;vcpus&quot;:2,&quot;rate_per_min_usd&quot;:0.006000, ...}
+]</code></pre>
+<h2>How to read the output</h2>
+<p>The banner has four steps. Read them like this:</p>
+<ul><li><strong>[2/4] Verifying 0.00% parser drift</strong> prints before the check runs.</li><li><strong>Vendor Price Watch Check : PASSED (0 Parser Drift)</strong> is the banner for a passing check, and it also prints when the check cannot start. A missing python3 counts as a pass (main.rs, lines 4780 to 4781). FALLBACK ACTIVE means the script exited non-zero, and its report is not shown.</li><li><strong>Cloud Compute Catalog</strong> shows a fixed version prefix (<code>embedded-cloud-catalog-v0.9.1</code>) and a SKU count, not a verification (<code>crates/minici/src/main.rs</code>, line 4798).</li><li><strong>Exit Code 0 Always</strong> means write and copy errors are ignored. Exit 0 shows the command finished, not that files were written.</li></ul>
+<p>Rates already in the overrides file are read back before the file is rewritten. For CI runner SKUs, a value already in the file beats the one compiled into the new binary (<code>crates/minici/src/catalog.rs</code>, lines 706 to 726, and main.rs, lines 4756 to 4770). From reading the code, not from a test run, a rerun after an upgrade keeps the old values. Deleting <code>~/.minici/pricing_overrides.json</code> removes those overrides.</p>
+<h2>When not to use it</h2>
+<ul><li>It replaces whatever sits at the install path, then reports success. Run <code>command -v minici</code> afterwards to see which binary your PATH finds.</li><li>It copies the binary that is running. A newer release must reach the machine through your normal install path first, because the command does not fetch one.</li><li>It runs <code>tools/sync_rust_sku_catalog.py</code> from the current folder. Inside a cloned repository, that means running the repository&#x27;s own Python. Run it from a folder you trust.</li><li>The file stores per-minute rates only. Contract terms and discounts are not in it.</li></ul>
+<h2>Questions people ask</h2>
+<h3>Does self-update download a new MiniCI release?</h3>
+<p>No. The help text says so, and the handler contains no download. It copies the binary that is already running, so a newer binary has to arrive through your normal install path first.</p>
+<h3>Does self-update change my CI workflows?</h3>
+<p>No. The handler writes the pricing overrides file and the installed binary. It does not open workflow files. The sync script is absent from this repo, so its <code>--check</code> mode could not be checked here.</p>
+<h3>Does it need network access?</h3>
+<p>The handler makes no network request in the code path I read. The price check runs a sync script when one is present, and that script is absent from this repo, so its network use was not checked here. The printed guarantee says the command falls back to the embedded catalog when it is offline.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li>Check the install first: <a href="/blog/minici-doctor-environment-and-plugin-health/">doctor guide</a></li><li>Plugin commands: <a href="/blog/minici-plugin-install-list-remove/">plugin guide</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

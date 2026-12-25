@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CI Cost Patterns That Hold Up in Real GitHub Workflows | MiniCI Engineering</title>
+  <meta name="description" content="Cost patterns our own GitHub Actions workflows already use, each with a file citation, a one-line reason, and a reusable YAML example you can parse." />
+  <meta name="keywords" content="GitHub Actions concurrency cancel-in-progress, GitHub Actions timeout-minutes, GitHub Actions cost optimization, GitHub Actions fetch-depth" />
+  <link rel="canonical" href="https://minici.dev/blog/ci-cost-patterns-that-hold-up-in-practice/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="CI Cost Patterns That Hold Up in Real GitHub Workflows" />
+  <meta property="og:description" content="Cost patterns our own GitHub Actions workflows already use, each with a file citation, a one-line reason, and a reusable YAML example you can parse." />
+  <meta property="og:url" content="https://minici.dev/blog/ci-cost-patterns-that-hold-up-in-practice/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "CI Cost Patterns That Hold Up in Real GitHub Workflows", "description": "Cost patterns our own GitHub Actions workflows already use, each with a file citation, a one-line reason, and a reusable YAML example you can parse.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/ci-cost-patterns-that-hold-up-in-practice/", "keywords": "GitHub Actions concurrency cancel-in-progress, GitHub Actions timeout-minutes, GitHub Actions cost optimization, GitHub Actions fetch-depth"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">Patterns • Cost That Holds Up • 2026-12-25 • 6 min read</span>
+<h1>CI Cost Patterns That Hold Up in Real GitHub Workflows</h1>
+<p><strong>Quick answer:</strong> Our eight GitHub Actions workflows already use seven patterns that save minutes: concurrency groups that cancel superseded runs, job timeouts, manual gates for expensive jobs, build jobs held behind their tests, Linux runners with a native arm64 build, full git history only where a job needs it, and short artifact retention. We have no cache keys and no path filters, so those are gaps, not patterns. The companion post, /blog/ci-cost-anti-patterns-we-found-in-our-own-workflows/, lists what we still need to fix.</p>
+<h2>The situation</h2>
+<p>A cost review usually starts with what is wrong. The other half of the job is finding what a repo already does right, because those settings are easy to lose when a workflow gets copied and edited. We went through our eight files and listed the settings that change how many minutes a run bills.</p>
+<p>Each pattern below has a file citation and one reason it saves time or money. The reasons come from the workflow itself, not from a benchmark.</p>
+<h2>The patterns</h2>
+<h3>1. Concurrency groups that cancel superseded runs</h3>
+<p><code>minici-pr-bot.yml:9-11</code> and <code>public-validation.yml:26-28</code> set a <code>concurrency</code> group keyed to the pull request number and <code>cancel-in-progress: true</code>. A new push cancels the older run for the same pull request, so the superseded run stops billing. The breakdown counts both workflows as cancelling.</p>
+<h3>2. Timeouts on the expensive jobs</h3>
+<p>Seven jobs cap their runtime: <code>ci.yml:15</code> (20 minutes), <code>release.yml:21</code>, <code>:73</code>, and <code>:131</code> (15, 20, and 15 minutes), <code>public-validation.yml:35</code> (30 minutes), <code>public-validation.yml:65</code> (10 minutes), and <code>minici-pr-bot.yml:29</code> (10 minutes). A hung job stops at the cap instead of at the platform default. Six other jobs have no cap, as the companion post shows.</p>
+<h3>3. Expensive work behind an explicit gate</h3>
+<p><code>public-validation.yml:12</code> and <code>:17</code> default both expensive options to <code>false</code>. The <code>validate</code> job at <code>:32</code> runs only for manual runs or the test branch, and <code>test-comment</code> at <code>:62</code> runs only for a manual run that sets the input. Reason: nothing expensive runs on an ordinary pull request unless someone asks for it.</p>
+<p><code>minici-pr-bot.yml:20-27</code> runs the <code>@minici</code> command only for OWNER, MEMBER, COLLABORATOR, and CONTRIBUTOR commenters (minici-pr-bot.yml:27) and skips bot comments (<code>:24</code>) and the bot&#x27;s own sticky comment (<code>:25</code>). Reason: the bot cannot trigger itself in a loop, and an untrusted commenter cannot start a build.</p>
+<h3>4. Gate the build behind the tests</h3>
+<p><code>ci.yml:28</code> (<code>needs: test-suite</code>), <code>release.yml:71</code> (<code>needs: verify-gates</code>), and <code>release.yml:129</code> (<code>needs: build-matrix</code>) hold back expensive jobs until their gate passes. Reason: a failing gate means the six release build legs never start.</p>
+<h3>5. Linux where Linux will do, and native arm64 where the target is arm64</h3>
+<p><code>ci.yml:29</code>, <code>minici-pr-bot.yml:28</code>, <code>boundary.yml:12</code>, and <code>supply-chain.yml:17</code> all run on <code>ubuntu-latest</code>. The release builds the <code>aarch64-unknown-linux-musl</code> target on <code>ubuntu-22.04-arm</code> (<code>release.yml:83</code>). Reason: arm64 Linux bills at $0.005 a minute against $0.006 for x64 Linux (<code>site/pricing/github.csv</code>, rows <code>linux_arm64_2core</code> and <code>linux</code>), and the build runs on the same CPU as its target.</p>
+<h3>6. Full history only where a job needs it</h3>
+<p>Four checkouts set <code>fetch-depth: 0</code>: <code>minici-cost.yml:15</code>, <code>minici-pr-bot.yml:33</code>, <code>public-validation.yml:73</code>, and <code>release.yml:135</code>. Every other checkout keeps the default shallow clone. Reason: a full clone takes longer on every run, so only jobs that diff against a base branch or move tags pay for it.</p>
+<h3>7. Short retention on release artifacts</h3>
+<p><code>release.yml:125</code> sets <code>retention-days: 7</code>. Reason: the publish job downloads the artifacts (<code>release.yml:136</code>) inside the same run, and the GitHub Release keeps the durable copy, so a week of artifact storage is enough.</p>
+<h3>Pinned action SHAs: a supply-chain choice, not a cost one</h3>
+<p>Most checkouts pin the action to a full commit SHA, for example <code>ci.yml:21</code>. The pin does not change the bill, so we list it only for completeness. The pinning is mixed: <code>boundary.yml:15</code> uses <code>@v4</code>, <code>minici-cost.yml:17</code> uses <code>@v1</code>, and <code>supply-chain.yml:23</code> uses <code>@stable</code>.</p>
+<h3>What we do not have yet</h3>
+<p>We have no cache keys and no path filters. The breakdown estimates $504.40 a month for caching the 22 jobs the cost model counts as uncached (0 of 28 expanded jobs use a cache), which is a model estimate, not a measurement. The companion post covers both gaps.</p>
+<h2>A reusable example</h2>
+<p>This file combines the patterns above in one short workflow. It uses only settings the repo already uses.</p>
+<pre><code class="lang-yaml">name: build
+on:
+  pull_request:
+  push:
+    tags: [&quot;v*.*.*&quot;]
+  workflow_dispatch:
+    inputs:
+      live_sync:
+        description: Sync telemetry (manual, off by default)
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == &#x27;pull_request&#x27; }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+
+  build:
+    needs: test
+    if: startsWith(github.ref, &#x27;refs/tags/v&#x27;)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04-arm, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.os }}
+          path: target/release/app
+          retention-days: 7
+
+  sync:
+    if: github.event_name == &#x27;workflow_dispatch&#x27; &amp;&amp; inputs.live_sync
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: echo &quot;expensive sync, manual only&quot;</code></pre>
+<p>Each part maps to a pattern: the <code>concurrency</code> block is pattern 1, the three <code>timeout-minutes</code> lines are pattern 2, the <code>needs</code> and <code>if</code> lines on <code>build</code> are pattern 4, the <code>sync</code> job is pattern 3, the arm64 matrix is pattern 5, and <code>retention-days: 7</code> is pattern 7. The <code>checkout</code> steps use the default shallow clone, as pattern 6 expects.</p>
+<p>We parsed the file with Ruby&#x27;s YAML module, since Python&#x27;s <code>yaml</code> module is not installed on this machine. It loads with three jobs and the expected timeouts and <code>needs</code> values. Then we ran the breakdown on a scratch copy of the file, with the output trimmed to the lines that matter:</p>
+<pre><code>$ minici breakdown --path ./scratch-copy --format markdown
+**Summary:** `1` workflow(s) • `4` expanded matrix job(s) • **`$34.64/mo`** gross compute ...
+| `build.yml` | `test` | `1x ubuntu-24.04` | `4.0m` | `$0.0060/m` | `$0.024` | **`$10.39/mo`** |
+| `build.yml` | `build [ubuntu-22.04-arm]` | `1x ubuntu-22.04-arm` | `5.0m` | `$0.0050/m` | `$0.025` | **`$10.83/mo`** |
+| `build.yml` | `build [ubuntu-24.04-arm]` | `1x ubuntu-24.04-arm` | `5.0m` | `$0.0050/m` | `$0.025` | **`$10.82/mo`** |
+| `build.yml` | `sync` | `1x ubuntu-24.04` | `1.0m` | `$0.0060/m` | `$0.006` | **`$2.60/mo`** |</code></pre>
+<p>The model recognized the concurrency expression, the timeouts, and the retention setting. It did not read the job-level <code>if:</code> lines, so <code>build</code> and <code>sync</code> are priced at 433 runs a month, the same as the pull request jobs. The tag-only and manual-only jobs are overcounted by that amount. The pattern works; the model&#x27;s cadence logic does not follow <code>if:</code> yet.</p>
+<h2>How to check your own repo</h2>
+<p>Run the breakdown from the repo root, then read the Pipeline Hygiene line for workflows without <code>cancel-in-progress</code>, and the Hung-Job Guardrail line for jobs without <code>timeout-minutes</code>. If both counts match what you expect, the settings took effect in the file the model reads. If you add a gate with <code>if:</code>, expect the model to still price that job at pull request frequency until the cadence logic changes.</p>
+<h2>Questions people ask</h2>
+<h3>Is a concurrency group safe for release builds?</h3>
+<p>Yes, if you cancel only on pull requests. The example uses <code>cancel-in-progress: ${{ github.event_name == &#x27;pull_request&#x27; }}</code>, so a tag build is never cancelled by a later push. Check your own release jobs before you copy the setting.</p>
+<h3>Why keep a manual job at all?</h3>
+<p>Because some checks cost real money and a person should decide when to run them. The live telemetry sync in <code>public-validation.yml</code> is off by default for that reason, and it still runs on demand.</p>
+<h3>Does pinning actions save money?</h3>
+<p>No. Pinning protects you from a changed action, not from a large bill. Keep it for the supply-chain reason and budget minutes separately.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li>/blog/ci-cost-anti-patterns-we-found-in-our-own-workflows/ lists what we still need to fix in the same eight files.</li><li>/blog/cut-github-actions-compute-waste-with-surgical-shrink/ explains how the shrink plan adds the missing timeouts and concurrency groups.</li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

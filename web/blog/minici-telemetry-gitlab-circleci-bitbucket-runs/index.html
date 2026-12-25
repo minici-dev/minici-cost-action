@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiniCI telemetry: GitLab, CircleCI, Bitbucket runs | MiniCI Engineering</title>
+  <meta name="description" content="Pull run and job data from GitLab, CircleCI and Bitbucket into a CSV with minici telemetry pull. Token sources, consent, columns and limits." />
+  <meta name="keywords" content="GitLab CI cost data, CircleCI insights export, Bitbucket Pipelines cost, CI run telemetry CSV" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-telemetry-gitlab-circleci-bitbucket-runs/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI telemetry: GitLab, CircleCI, Bitbucket runs" />
+  <meta property="og:description" content="Pull run and job data from GitLab, CircleCI and Bitbucket into a CSV with minici telemetry pull. Token sources, consent, columns and limits." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-telemetry-gitlab-circleci-bitbucket-runs/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI telemetry: GitLab, CircleCI, Bitbucket runs", "description": "Pull run and job data from GitLab, CircleCI and Bitbucket into a CSV with minici telemetry pull. Token sources, consent, columns and limits.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-telemetry-gitlab-circleci-bitbucket-runs/", "keywords": "GitLab CI cost data, CircleCI insights export, Bitbucket Pipelines cost, CI run telemetry CSV"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">CLI Command • telemetry • 2026-12-25 • 5 min read</span>
+<h1>MiniCI telemetry pull: GitLab, CircleCI and Bitbucket Run Data</h1>
+<p><strong>Quick answer:</strong> <code>minici telemetry pull</code> reads recent run or job records from GitLab, CircleCI or Bitbucket Pipelines with GET requests, and writes them to one CSV, by default <code>.minici/vendor_telemetry.csv</code>. It uses a token from your environment, or from a local CLI config after you consent. Know the limits before you trust a column: <code>--max-runs</code> is ignored for all three providers, <code>--days</code> changes only the CircleCI window, and every CircleCI status is written as success.</p>
+<h2>The bill with no run data behind it</h2>
+<p>Illustrative scenario: a team on GitLab receives its platform bill and wants to know which pipelines drive the minutes. The dashboards show totals by project. Nobody has the run data in a file they can sort, filter or check against a budget.</p>
+<p>A CSV of recent runs answers that question with your own data, and it is the input a later comparison needs. This post covers how the pull works, what it writes, and where it is weaker than it looks.</p>
+<h2>What the pull does</h2>
+<p>The help describes <code>telemetry pull</code> as pulling GitLab CI, CircleCI or Bitbucket Pipelines run data into a normalized CSV. GitHub has its own <code>--repo</code> path, which writes a lock file and is not covered here.</p>
+<p>Each provider has its own request. The GitLab pull asks the jobs API for one page of 100 jobs on <code>gitlab.com</code>, and the host is fixed in the code. The CircleCI pull takes an <code>org/repo</code> slug, reads it as a GitHub project, and asks the insights API for workflows in a reporting window. The Bitbucket pull reads the first page of 50 pipelines, then requests steps for the first eight pipelines and bills the rest from build time (telemetry.rs:1910, 1950).</p>
+<p>Tokens come from the environment first. GitLab reads <code>MINICI_GITLAB_TOKEN</code> or <code>GITLAB_TOKEN</code>. CircleCI reads <code>MINICI_CIRCLE_TOKEN</code>, <code>CIRCLE_TOKEN</code> or <code>CIRCLECI_TOKEN</code>. Bitbucket reads <code>MINICI_BITBUCKET_TOKEN</code> or <code>BITBUCKET_TOKEN</code>. If none is set, the command may read a local CLI config, a local CircleCI config, or a MiniCI secrets file. They are read first, and the token is used only if consent is then granted. Consent comes from an interactive prompt, a consent file, or the <code>MINICI_CONSENT</code> variable. The <code>--consent</code> and <code>--yes</code> flags also grant it (main.rs:2778-2786). In a non-interactive run with no consent, the request goes out without a token.</p>
+<h2>Run it</h2>
+<p>This post did not run <code>pull</code>, because it needs a token and network access. The commands and the output format below come from the help text and the source.</p>
+<pre><code class="lang-bash">minici telemetry --help
+minici telemetry pull --gitlab acme-group/payments-api --days 30 --out .minici/gitlab_jobs.csv
+minici telemetry pull --circleci acme-org/payments-api --days 30 --out .minici/circleci_workflows.csv
+minici telemetry pull --bitbucket acme-workspace/payments-api --out .minici/bitbucket_steps.csv</code></pre>
+<p>The slugs are examples. Replace them with your own project, org or workspace.</p>
+<p>Both GitLab and Bitbucket write one header in the billing-export style, followed by one row per GitLab job or Bitbucket pipeline:</p>
+<pre><code>ChargePeriodStart,ServiceName,ResourceName,SkuId,ConsumedQuantity,ConsumedUnit,ListCost,BilledCost</code></pre>
+<p>CircleCI writes a different header, one row per workflow:</p>
+<pre><code>PROJECT_NAME,WORKFLOW_NAME,TOTAL_CREDITS,JOB_RUN_SECONDS,JOB_BUILD_STATUS</code></pre>
+<h2>How to read the output</h2>
+<ul><li><strong>GitLab and Bitbucket</strong> put the project or workspace/repo in <code>ResourceName</code>. For GitLab, <code>SkuId</code> is the runner SKU from the job&#x27;s first tag. For Bitbucket, <code>SkuId</code> is always <code>bitbucket-1x</code>.</li><li><strong>Minutes and dollars.</strong> <code>ConsumedQuantity</code> is in minutes. For the first eight sampled Bitbucket pipelines, minutes sum each step&#x27;s rounded-up minutes times its size multiplier. The rest use build time with no multiplier. <code>ListCost</code> and <code>BilledCost</code> hold the same value, so the file carries no discount.</li><li><strong>Scaling.</strong> When the sample is full (100 GitLab jobs, or 50 Bitbucket pipelines) and does not reach back 30 days, the code scales the sample to a 30-day rate. That figure is an extrapolation.</li><li><strong>CircleCI.</strong> <code>TOTAL_CREDITS</code> is per workflow for the window, and <code>JOB_RUN_SECONDS</code> is the mean run time.</li></ul>
+<h2>When not to use it</h2>
+<ul><li><strong><code>--max-runs</code> does nothing here.</strong> It is parsed, but no GitLab, CircleCI or Bitbucket branch uses it.</li><li><strong><code>--days</code> affects CircleCI only.</strong> Only 7, 60 and 90 change the window. Any other value, including 14, uses the 30-day window.</li><li><strong>GitLab is gitlab.com only.</strong> The host is fixed in the code, so self-managed GitLab is not reached by this flag.</li><li><strong>CircleCI status is not real.</strong> <code>JOB_BUILD_STATUS</code> is written as <code>success</code> for every row (<code>crates/minici/src/telemetry.rs:1853</code>, the CircleCI row format). Workflows with zero credits are dropped (<code>crates/minici/src/telemetry.rs:1851</code>). Do not use that file for failure or flake rates.</li><li><strong>Missing timestamps get a fixed date.</strong> A GitLab job or Bitbucket pipeline without a timestamp is written with 2026-11-01.</li><li><strong>Bitbucket dollars use a fixed rate.</strong> The Bitbucket pull multiplies billed minutes by $0.010, a constant in the code, rather than reading the catalog. The catalog&#x27;s <code>bitbucket-1x</code> rate is also $0.010 today.</li><li><strong>Untagged GitLab jobs are priced as small Linux runners.</strong> A job with no tag uses the <code>saas-linux-small-amd64</code> SKU.</li><li><strong>Rate limits can return old rows.</strong> On a 403 with <code>x-ratelimit-remaining: 0</code>, the helper returns the last cached body as fresh. A rate-limited pull can then write old rows without an error (telemetry.rs:705-716).</li></ul>
+<h2>Questions people ask</h2>
+<h3>Does the pull change anything in my repository or my CI?</h3>
+<p>It sends GET requests, writes one CSV at the path you pass to <code>--out</code>, and caches each response under <code>~/.minici/http_etag_cache/</code> (telemetry.rs:556-561, 690-696). A search of the curl calls in the telemetry module found no request bodies and no non-GET methods.</p>
+<h3>Do I need a token for public projects?</h3>
+<p>Not strictly. If no token is found, the request goes out without an auth header. Whether the provider returns data then depends on the project&#x27;s visibility and the provider&#x27;s rate limits.</p>
+<h3>What does --days change?</h3>
+<p>Only the CircleCI reporting window, and only for the values 7, 60 and 90. GitLab and Bitbucket return what the first page holds, and the scaling step estimates a 30-day rate from that page.</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li><a href="/blog/gitlab-ci-cost-with-minici-merge-request-receipts/">GitLab CI cost with MiniCI merge request receipts</a></li><li><a href="/blog/bitbucket-pipelines-cost-with-minici/">Bitbucket Pipelines cost with MiniCI</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

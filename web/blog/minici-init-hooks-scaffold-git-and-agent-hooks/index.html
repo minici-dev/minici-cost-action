@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>minici init-hooks: Agent Hooks and CI Cost Setup | MiniCI Engineering</title>
+  <meta name="description" content="minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first." />
+  <meta name="keywords" content="minici init-hooks, AI coding agent hooks, GitHub Actions cost workflow, MCP config CI cost" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici init-hooks: Agent Hooks and CI Cost Setup" />
+  <meta property="og:description" content="minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici init-hooks: Agent Hooks and CI Cost Setup", "description": "minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/", "keywords": "minici init-hooks, AI coding agent hooks, GitHub Actions cost workflow, MCP config CI cost"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">CLI Command • init-hooks • 2026-12-25 • 4 min read</span>
+<h1>minici init-hooks: Scaffold Agent Hooks and a Cost Workflow</h1>
+<p><strong>Quick answer:</strong> <code>minici init-hooks</code> scaffolds the files that connect MiniCI to AI coding agents, editors and a GitHub Actions workflow. In an empty folder it creates 16 files, and three of them are overwritten on every run: <code>.minici/hooks.json</code>, <code>.mcp.json</code> and <code>.github/workflows/minici-cost.yml</code>. Commit or branch first, then read the diff.</p>
+<h2>Hooks nobody wired up</h2>
+<p>Illustrative scenario: a team lets an AI agent edit workflow files all week. Nobody connected the cost check to the agent, so the first warning arrives on the monthly invoice. Wiring it up by hand means several config files in different folders, each in the format its tool expects, plus a workflow file and a skill file. Most teams stop partway.</p>
+<p><code>minici init-hooks</code> writes that set in one command.</p>
+<h2>What the command writes</h2>
+<p><code>minici init-hooks [--path DIR]</code> calls <code>scaffold_init_hooks</code> (<code>crates/minici/src/main.rs</code>, lines 1238 to 1440). It writes four groups of files:</p>
+<ul><li><strong>Hooks:</strong> <code>.minici/hooks.json</code>, <code>.claude/settings.json</code> and <code>.agents/hooks.json</code>. Before an edit they run <code>minici breakdown --path . --hook pre-tool-use</code>, and after an edit they run <code>minici diff --path . --compare-to HEAD</code>. The <code>.agents</code> file also matches <code>edit_file</code> and <code>write_file</code>, which the source does not tie to a named agent.</li><li><strong>MCP entries:</strong> <code>.mcp.json</code> at the root, plus <code>.cursor/mcp.json</code> and <code>.vscode/mcp.json</code>. Each starts <code>minici mcp</code>. The <a href="/blog/minici-mcp-server-for-ai-agents-and-editors/">MCP guide</a> covers the tools behind them.</li><li><strong>Skills:</strong> a <code>minici-cost</code> skill folder under <code>.agents</code>, <code>.claude</code>, <code>.cursor</code> and <code>.github</code>, each with a SKILL.md and a reference file. <code>.agents</code> also gets <code>agents/openai.yaml</code>.</li><li><strong>CI:</strong> <code>.github/workflows/minici-cost.yml</code>. It runs <code>minici-dev/minici-cost-action@v1</code> on pull requests, on pull request comments that mention <code>@minici</code> from owners, members, collaborators or contributors, and on pushes to main or master.</li></ul>
+<p>A git pre-commit hook is added only when the folder has a <code>.git</code> directory and no pre-commit hook yet. The hook runs <code>minici diff</code> and always exits 0, so it never blocks a commit.</p>
+<h2>Run it</h2>
+<pre><code class="lang-bash">mkdir hooks-demo &amp;&amp; cd hooks-demo
+minici init-hooks --path .
+find . -type f | sort</code></pre>
+<p>Output, with the banner trimmed to the paths:</p>
+<pre><code class="lang-text">  1. Shift-Left CLI Hooks  : ./.minici/hooks.json (.agents/hooks.json + .claude/settings.json)
+  2. Universal Agent MCP   : ./.mcp.json (+ .vscode/mcp.json LSP stdio)
+  3. GitHub Action Workflow: ./.github/workflows/minici-cost.yml (PR sticky cost comment + @minici bot)
+  4. Multi-Agent Skill     : ./.agents/skills/minici-cost/SKILL.md (.agents, .claude, .cursor, .github)</code></pre>
+<p>The <code>find</code> command lists the 16 files it created in an empty folder with no <code>.git</code> directory, so no pre-commit hook was written:</p>
+<pre><code class="lang-text">./.agents/hooks.json
+./.agents/skills/minici-cost/SKILL.md
+./.agents/skills/minici-cost/agents/openai.yaml
+./.agents/skills/minici-cost/references/cli-and-mcp-reference.md
+./.claude/settings.json
+./.claude/skills/minici-cost/SKILL.md
+./.claude/skills/minici-cost/references/cli-and-mcp-reference.md
+./.cursor/mcp.json
+./.cursor/skills/minici-cost/SKILL.md
+./.cursor/skills/minici-cost/references/cli-and-mcp-reference.md
+./.github/skills/minici-cost/SKILL.md
+./.github/skills/minici-cost/references/cli-and-mcp-reference.md
+./.github/workflows/minici-cost.yml
+./.mcp.json
+./.minici/hooks.json
+./.vscode/mcp.json</code></pre>
+<h2>How to read the output</h2>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">File</th><th style="text-align:left">Written on every run?</th><th style="text-align:left">What it does</th></tr></thead><tbody><tr><td style="text-align:left"><code>.minici/hooks.json</code></td><td style="text-align:left">Yes</td><td style="text-align:left">Hook definitions, the same content as <code>.claude/settings.json</code></td></tr><tr><td style="text-align:left"><code>.mcp.json</code></td><td style="text-align:left">Yes</td><td style="text-align:left">Replaces the whole file with one <code>minici</code> server entry</td></tr><tr><td style="text-align:left"><code>.github/workflows/minici-cost.yml</code></td><td style="text-align:left">Yes</td><td style="text-align:left">Replaces any file with this name</td></tr><tr><td style="text-align:left"><code>.claude/settings.json</code>, <code>.agents/hooks.json</code></td><td style="text-align:left">Only if missing</td><td style="text-align:left">Agent hooks</td></tr><tr><td style="text-align:left"><code>.cursor/mcp.json</code>, <code>.vscode/mcp.json</code></td><td style="text-align:left">Only if missing</td><td style="text-align:left">Editor MCP entries</td></tr><tr><td style="text-align:left">Skill folders</td><td style="text-align:left">Only if SKILL.md is missing</td><td style="text-align:left">Instructions for each agent</td></tr><tr><td style="text-align:left"><code>.git/hooks/pre-commit</code></td><td style="text-align:left">Only if <code>.git</code> is a folder and the hook is missing</td><td style="text-align:left">Non-blocking cost diff</td></tr></tbody></table></div>
+<h2>When not to use it</h2>
+<ul><li>Do not run it on a branch that holds a hand-written <code>.mcp.json</code> or workflow file without committing first. Both are replaced without a prompt. The code shows that, but this article did not test a folder that already had those files.</li><li>Every hook runs the CLI on every edit. Measure the overhead in a real agent session before you roll it out to the whole team.</li><li>The workflow pins the <code>v1</code> tag of the action. Confirm that tag exists before you merge. The inputs in the template match the <code>action.yml</code> in this repository.</li><li>It writes configuration only. It does not install the <code>minici</code> binary on a laptop or a CI runner.</li></ul>
+<h2>Questions people ask</h2>
+<h3>Will init-hooks overwrite my existing files?</h3>
+<p>Three of them, yes: <code>.minici/hooks.json</code>, <code>.mcp.json</code> and <code>.github/workflows/minici-cost.yml</code>. The rest are written only when missing. Commit first, so <code>git diff</code> shows exactly what changed.</p>
+<h3>Does it add a git pre-commit hook to every repository?</h3>
+<p>No. It adds one only when <code>.git</code> is a folder and no pre-commit hook exists. A linked git worktree has a <code>.git</code> file instead of a folder, so it gets no hook.</p>
+<h3>Which tools does it set up?</h3>
+<p>Claude Code (<code>.claude</code>), Cursor (<code>.cursor</code>), VS Code (<code>.vscode</code>), and skill folders under <code>.agents</code> and <code>.github</code> for the other agents named in the source comments (<code>crates/minici/src/main.rs</code>, lines 1347 to 1349).</p>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li>Tools behind the MCP entries: <a href="/blog/minici-mcp-server-for-ai-agents-and-editors/">MCP server guide</a></li><li>Check the install after setup: <a href="/blog/minici-doctor-environment-and-plugin-health/">doctor guide</a></li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>

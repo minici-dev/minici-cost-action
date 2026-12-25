@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Matrix Builds and Caching for Beginners | MiniCI Engineering</title>
+  <meta name="description" content="What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation." />
+  <meta name="keywords" content="GitHub Actions matrix, GitHub Actions cache, GitHub Actions matrix cost, GitHub Actions dependency caching" />
+  <link rel="canonical" href="https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/" />
+  <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="Matrix Builds and Caching for Beginners" />
+  <meta property="og:description" content="What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation." />
+  <meta property="og:url" content="https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Matrix Builds and Caching for Beginners", "description": "What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/", "keywords": "GitHub Actions matrix, GitHub Actions cache, GitHub Actions matrix cost, GitHub Actions dependency caching"}</script>
+  <style>
+:root {
+  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
+  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
+  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
+.container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.nav { display: flex; justify-content: space-between; align-items: center; height: 60px; max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+.pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
+.links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
+.links a:hover { color: var(--text); }
+article { padding: 48px 0 64px; }
+h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
+h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
+h4 { font-size: 1.02rem; margin: 20px 0 8px; }
+p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
+ul, ol { padding-left: 24px; }
+li { margin-bottom: 8px; }
+a { color: var(--sky); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
+pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
+pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
+.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
+th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
+blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
+hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
+.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
+.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
+.card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
+.card-post:hover { border-color: var(--emerald); text-decoration: none; }
+.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <a href="/" class="brand">
+        <img src="/minici-icon.svg" width="28" height="28" alt="MiniCI" />
+        <span>MiniCI</span>
+        <span class="pill">Engineering &amp; FinOps Benchmarks</span>
+      </a>
+      <nav class="links">
+        <a href="/">Calculator</a>
+        <a href="/blog/">All Benchmarks</a>
+        <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
+        <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
+        <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    
+<article>
+<div style="margin-bottom:8px;">
+<a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a>
+</div>
+<span class="pill">DevOps Tutorial • Beginner • 2026-12-25 • 6 min read</span>
+<h1>Matrix Builds and Caching for Beginners: Time and Cost</h1>
+<p><strong>Quick answer:</strong> A matrix runs one job for every combination of its values, so two operating systems and two Python versions create four jobs, and each job bills separately. A cache makes a job faster by reusing downloads from an earlier run. It lowers the bill only when the shorter job rounds down to fewer whole billed minutes, because GitHub rounds each job up.</p>
+<h2>The concept: one job per combination</h2>
+<p>Most teams test more than one environment: several operating systems, several language versions, or both. Writing a separate job for each one is tedious and easy to get wrong. A matrix lets you list the values once, and the runner creates one job for each combination.</p>
+<p>The catch is that each job is billed on its own. Every combination is a separate runner, a separate set of minutes, and a separate charge. A matrix saves you typing. It does not save you minutes.</p>
+<h2>Step 1: Count the jobs before you run them</h2>
+<p>Here is a small workflow. It is valid YAML, and we parsed it to confirm the job count.</p>
+<pre><code class="lang-yaml">name: tests
+on:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        python: [&quot;3.12&quot;, &quot;3.13&quot;]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest</code></pre>
+<p>Read it line by line:</p>
+<ul><li><code>on: pull_request:</code> runs the workflow on every pull request.</li><li><code>runs-on: ${{ matrix.os }}</code> picks the runner for each combination.</li><li><code>timeout-minutes: 15</code> stops a hung job at 15 minutes.</li><li><code>strategy: matrix:</code> holds the lists. <code>os</code> has 2 values and <code>python</code> has 2, so there are 2 × 2 = 4 combinations.</li><li><code>cache: pip</code> tells the setup step to save and reuse pip downloads between runs (general knowledge about actions/setup-python, not from this repo).</li><li>The last two <code>run:</code> lines install dependencies and run the tests.</li></ul>
+<p>Parsed, the file has four combinations: Ubuntu and macOS, each with Python 3.12 and 3.13. Count combinations before you merge a matrix change by multiplying the length of each list.</p>
+<p>Our own repo shows the effect. <code>matrix.yml</code> lists nine operating systems on line 21, so that one workflow creates nine jobs on every pull request.</p>
+<h2>Step 2: Multiply the cost by hand</h2>
+<p>Each job bills its own rounded minutes at its runner&#x27;s rate. Here are the rates the repo records (<code>site/pricing/github.csv</code>): $0.006 per minute for Linux 2-core x64, and $0.062 for macOS 3-core.</p>
+<p>Use a made-up but simple input: each job takes 6 minutes. Replace it with the number from your own run history.</p>
+<ol><li>Linux job: 6 minutes × $0.006 = $0.036.</li><li>macOS job: 6 minutes × $0.062 = $0.372.</li><li>Per push, the tiny matrix runs two Linux jobs and two macOS jobs: 2 × $0.036 + 2 × $0.372 = <strong>$0.816</strong>.</li><li>Per month, at the repo&#x27;s default of 433 runs: $0.816 × 433 = <strong>$353.33</strong>.</li></ol>
+<p>Now remove the macOS legs. The Linux legs alone cost 2 × $0.036 × 433 = <strong>$31.18</strong>. The two macOS legs add the other $322.15. The expensive part of this matrix is the operating system, not the number of Python versions.</p>
+<h2>Step 3: What a cache changes</h2>
+<p>A cache stores files from one run and restores them in the next. With <code>cache: pip</code>, the pip download folder is reused, so <code>pip install</code> does not fetch the same packages again. Caches are usually keyed by a hash of the requirements file, so a changed file gets a fresh cache. That key behavior is general knowledge about GitHub&#x27;s cache action. Check the action&#x27;s docs for your version.</p>
+<p>The repo&#x27;s cost model assumes a pip install drops from 45 to 150 seconds cold to 5 to 15 seconds cached (<code>crates/minici/src/catalog.rs</code>, line 160). That is a modeled range, not our measurement.</p>
+<p>A cache changes two things, and they are not the same. <strong>Time</strong> falls when the cached step is shorter. <strong>Cost</strong> falls only when the billed minutes fall, because GitHub rounds up each job. Work through both with an assumed timeline: setup 0.5 minutes, tests 3.0 minutes, and install 1.5 minutes cold or 0.25 minutes cached.</p>
+<ul><li><strong>Cold run:</strong> 0.5 + 1.5 + 3.0 = 5.0 minutes, billed as <strong>5 minutes</strong>. On macOS, 5 × $0.062 = $0.310.</li><li><strong>Cached run:</strong> 0.5 + 0.25 + 3.0 = 3.75 minutes, billed as <strong>4 minutes</strong>. On macOS, 4 × $0.062 = $0.248.</li></ul>
+<p>The cache moved one whole billed minute, so it lowered the cost of that job.</p>
+<p>Now try the rounding case. The cold run takes 4.6 minutes and the cached run takes 4.1 minutes. Both bill 5 minutes. The job finishes 30 seconds sooner, but the bill does not change at all. A cache is worth checking against the bill, not just the stopwatch.</p>
+<h2>Step 4: Caches have their own storage bill</h2>
+<p>Cache storage has its own allowance: 10 GB per repository is included (<code>docs/pricing-sources/github-actions-billing.txt</code>, line 40), and usage above that is billed at $0.07 per GB-month (line 164).</p>
+<h2>Questions people ask</h2>
+<h3>Does a bigger matrix always cost more?</h3>
+<p>Yes, per run, because every combination bills its own minutes. It does not always take longer, because the combinations run in parallel. Time and cost move separately, so track both.</p>
+<h3>Will a cache always make my build faster?</h3>
+<p>No. The first run on a new key is cold, and a small install gains little. Measure one cold and one cached run before you count on it.</p>
+<h3>Can I turn a cache off?</h3>
+<p>Yes. Remove the <code>cache:</code> line, or set it to <code>false</code> where the action supports that option. The repo&#x27;s parser treats an explicit <code>cache: false</code> as no cache (<code>crates/minici/src/engine.rs</code>, line 1408).</p>
+<h2>Where MiniCI fits</h2>
+<p>The repo&#x27;s cost tool, MiniCI, expands every matrix in your workflows and prints the cost of each job. <code>minici breakdown --path .</code> is the command.</p>
+<p>Two details matter. The tool reads step estimates from <code># est-minutes: 3</code> comments (<code>crates/minici/src/engine.rs</code>, line 1347). The accepted forms are <code>est-minutes:</code> and <code>estimated-minutes:</code> (engine.rs:1347-1349). We tested a one-job workflow with comments of 3 and 4 minutes. Written as <code># est-minutes:</code>, it priced 7.0 billed minutes. Written as <code># est:</code>, the same job billed 1.0 minute, so the 3 and 4 minute comments were not used. The cache effect is also a formula: it trims steps estimated above 1.5 minutes by about 8 to 17 percent (<code>engine.rs</code>, around line 1903). Replace that estimate with measured minutes before you rely on it.</p>
+<p>The test workflow is below, with <code># est-minutes:</code> comments. It has one job and two steps, and each step has an estimate comment above it. The <code># est:</code> version differed only in the comment prefix.</p>
+<pre><code class="lang-yaml">name: est-check
+on:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      # est-minutes: 3
+      - run: echo step one
+      # est-minutes: 4
+      - run: echo step two</code></pre>
+<h2>Where to go next</h2>
+<ul><li>Repo: https://github.com/minici-dev/minici-cost-action</li><li>/blog/devops-tutorial-how-github-actions-bills-minutes/ covers per-job rounding and the runner rates used here.</li><li>/blog/ci-cost-anti-patterns-we-found-in-our-own-workflows/ shows a matrix, a missing cache, and the cost we found in our own files.</li></ul>
+<div class="cta-box">
+<div>
+<strong style="font-size:1.1rem;display:block;margin-bottom:4px;">Measure CI cost before you merge</strong>
+<span style="color:var(--muted);font-size:0.9rem;">Rust CLI with no external crates • Sticky PR cost comment • Verified YAML fixes.</span>
+</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap;">
+<a class="btn" href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Install GitHub Action</a>
+<a class="btn" style="background:#1e293b;color:#f8fafc;" href="/#pricing">See plans</a>
+</div>
+</div>
+</article>
+
+  </main>
+  <footer class="container">
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+  </footer>
+</body>
+</html>
