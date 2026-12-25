@@ -1,0 +1,6 @@
+# Local secrets and runtime state. Never commit these.
+.env.local
+dify/
+*.cookies
+__pycache__/
+*.pyc

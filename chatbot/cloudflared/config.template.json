@@ -1,0 +1,18 @@
+{
+  "_comment": "Reference for the minici-chat tunnel's public hostname routes. Apply in the Cloudflare dashboard (Zero Trust → Networks → Tunnels → minici-chat → Public hostnames) or via the API. Only these paths are public; everything else must return 404. Never expose /console or /install.",
+  "tunnel": "minici-chat",
+  "ingress": [
+    {
+      "hostname": "chat.minici.dev",
+      "path": "^/(chat|api|_next|static|webapp)(/|$)",
+      "service": "http://localhost:80"
+    },
+    {
+      "hostname": "chat.minici.dev",
+      "service": "http_status:404"
+    },
+    {
+      "service": "http_status:404"
+    }
+  ]
+}

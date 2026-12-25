@@ -1,0 +1,36 @@
+<!--
+  MiniCI website assistant: click-to-open chat.
+  Paste this where the button should appear. Nothing loads until a visitor clicks.
+  Replace SHARE_CODE with the Dify web app share code (see chatbot/README.md, step 5).
+-->
+<style>
+  #minici-chat-btn { position: fixed; right: 20px; bottom: 20px; z-index: 9999;
+    background: #0369a1; color: #fff; border: 0; border-radius: 999px;
+    padding: 12px 18px; font: 600 14px system-ui, sans-serif; cursor: pointer;
+    box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+  #minici-chat-panel { position: fixed; right: 20px; bottom: 76px; z-index: 9999;
+    width: min(380px, calc(100vw - 40px)); height: min(560px, 70vh);
+    border: 1px solid #1f2937; border-radius: 12px; overflow: hidden; background: #0b1220; display: none; }
+  #minici-chat-panel iframe { width: 100%; height: 100%; border: 0; }
+</style>
+<button id="minici-chat-btn" type="button" aria-expanded="false" aria-controls="minici-chat-panel">Ask MiniCI</button>
+<div id="minici-chat-panel" role="dialog" aria-label="MiniCI assistant"></div>
+<script>
+  (function () {
+    var btn = document.getElementById('minici-chat-btn');
+    var panel = document.getElementById('minici-chat-panel');
+    var SHARE_CODE = 'SHARE_CODE';
+    btn.addEventListener('click', function () {
+      var open = panel.style.display !== 'block';
+      if (open && !panel.firstChild) {
+        var f = document.createElement('iframe');
+        f.src = 'https://chat.minici.dev/chat/' + SHARE_CODE;
+        f.title = 'MiniCI assistant';
+        f.loading = 'lazy';
+        panel.appendChild(f);
+      }
+      panel.style.display = open ? 'block' : 'none';
+      btn.setAttribute('aria-expanded', String(open));
+    });
+  })();
+</script>
