@@ -551,6 +551,20 @@ async function handleOAuthStart(provider, request, env) {
   return new Response(null, { status: 302, headers });
 }
 
+async function notifyOAuthLogin(provider, workspace, env) {
+  // Alert only; a failed email must never break the connection flow. No tokens or IPs in the message.
+  try {
+    await dispatchAdminNotification(
+      "LOGIN",
+      `[MiniCI Login] ${provider} connected: ${workspace}`,
+      `Provider: ${provider}\nWorkspace: ${workspace}\nTime: ${new Date().toISOString()}`,
+      env
+    );
+  } catch (e) {
+    console.error("Login alert failed:", e);
+  }
+}
+
 async function handleOAuthCallback(provider, request, env) {
   const url = new URL(request.url);
   const state = url.searchParams.get("state") || "";
@@ -577,6 +591,7 @@ async function handleOAuthCallback(provider, request, env) {
         },
         env
       );
+      await notifyOAuthLogin("github", "your GitHub account", env);
       return oauthSuccess("github", "your GitHub account");
     }
 
@@ -597,6 +612,7 @@ async function handleOAuthCallback(provider, request, env) {
       }
       throw error;
     }
+    await notifyOAuthLogin(provider, exchanged.workspace, env);
     return oauthSuccess(provider, exchanged.workspace);
   } catch {
     return oauthFailure("MiniCI could not finish this connection. Please try again.", 502, provider);
