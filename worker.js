@@ -1796,6 +1796,8 @@ async function dispatchAdminNotification(alertType, title, details, env) {
     try {
       const emailRes = await fetch("https://api.resend.com/emails", {
         method: "POST",
+        // A hung email provider must not hold up the request that triggered the alert.
+        signal: AbortSignal.timeout(5000),
         headers: {
           "Authorization": `Bearer ${resendKey}`,
           "Content-Type": "application/json"
