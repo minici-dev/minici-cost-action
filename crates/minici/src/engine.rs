@@ -5252,8 +5252,11 @@ fn analyze_path_with_telemetry_internal(
                     }
                     if allow_prefix && !k_job.contains(" [os:") {
                         let pref = format!("{} (", cand);
+                        // get() instead of [..n]: byte n may fall inside a multi-byte char (e.g. em dash)
                         if k_job.len() > pref.len()
-                            && k_job[..pref.len()].eq_ignore_ascii_case(&pref)
+                            && k_job
+                                .get(..pref.len())
+                                .is_some_and(|s| s.eq_ignore_ascii_case(&pref))
                         {
                             return true;
                         }
