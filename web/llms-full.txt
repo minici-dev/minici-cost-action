@@ -5181,7 +5181,7 @@ Keywords: GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Ac
 ## Why Mutation Testing Is Hard to Run on Every PR
 
  
- Traditional mutation testing frameworks (such as Stryker for TypeScript or Mutmut for Python) validate test quality by systematically modifying AST tokens and checking if existing tests fail ("kill the mutant").
+ Traditional mutation testing frameworks (for TypeScript and Python) validate test quality by systematically modifying AST tokens and checking if existing tests fail ("kill the mutant").
  
 
  
