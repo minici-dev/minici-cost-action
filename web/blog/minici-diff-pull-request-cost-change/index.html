@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>minici diff: CI Cost Change for Each Pull Request | MiniCI Engineering</title>
-  <meta name="description" content="Compare a pull request&#x27;s CI cost with its base branch using minici diff. Real local output, the base-ref trap, and how to read the percent." />
-  <meta name="keywords" content="pull request CI cost, GitHub Actions cost diff, minici diff, CI cost review before merge" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-diff-pull-request-cost-change/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="minici diff: CI Cost Change for Each Pull Request" />
-  <meta property="og:description" content="Compare a pull request&#x27;s CI cost with its base branch using minici diff. Real local output, the base-ref trap, and how to read the percent." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-diff-pull-request-cost-change/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici diff: CI Cost Change for Each Pull Request", "description": "Compare a pull request's CI cost with its base branch using minici diff. Real local output, the base-ref trap, and how to read the percent.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-diff-pull-request-cost-change/", "keywords": "pull request CI cost, GitHub Actions cost diff, minici diff, CI cost review before merge"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="Compare a pull request&#x27;s CI cost with its base branch using minici diff. Real local output, the base-ref trap, and how to read the percent." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, pull request cost, PR cost diff, CI cost per pull request" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-diff-pull-request-cost-change/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici diff: The CI Cost a Pull Request Adds Before Merge" />
+  <meta property="og:description" content="Compare a pull request&#x27;s CI cost with its base branch using minici diff. Real local output, the base-ref trap, and how to read the percent." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-diff-pull-request-cost-change/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="minici diff: The CI Cost a Pull Request Adds Before Merge" />
+  <meta name="twitter:description" content="Compare a pull request&#x27;s CI cost with its base branch using minici diff. Real local output, the base-ref trap, and how to read the percent." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="pull request cost" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici diff: The CI Cost a Pull Request Adds Before Merge", "name": "minici diff: The CI Cost a Pull Request Adds Before Merge", "description": "Compare a pull request's CI cost with its base branch using minici diff. Real local output, the base-ref trap, and how to read the percent.", "abstract": "Compare a pull request's CI cost with its base branch using minici diff. Real local output, the base-ref trap, and how to read the percent.", "url": "https://minici.dev/blog/minici-diff-pull-request-cost-change/", "mainEntityOfPage": "https://minici.dev/blog/minici-diff-pull-request-cost-change/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "pull request cost", "PR cost diff", "CI cost per pull request"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "pull request cost"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "minici diff: The CI Cost a Pull Request Adds Before Merge", "item": "https://minici.dev/blog/minici-diff-pull-request-cost-change/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What should I pass to --compare-to in CI?", "acceptedAnswer": {"@type": "Answer", "text": "The branch the pull request targets, such as origin/main, with full history so the ref exists. The repository's action.yml runs the diff step only when its compare-to input is set, and passes that value straight through as --compare-to."}}, {"@type": "Question", "name": "Why does my diff show +0.0% when the base has no workflows?", "acceptedAnswer": {"@type": "Answer", "text": "The percent is computed only when the base monthly cost is above zero. Otherwise the code returns 0, so the dollar change is the only useful number in that case."}}, {"@type": "Question", "name": "Is the diff the bill for this pull request?", "acceptedAnswer": {"@type": "Answer", "text": "No. It is the difference between two static estimates at the default monthly volume, unless you change --prs-per-week and --pushes-per-pr. Treat it as the size of the change, not an invoice line."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>minici login: License Key Storage and Checks | MiniCI Engineering</title>
-  <meta name="description" content="What minici login does with a paid plan license key: where it is saved, what gets printed, how it is verified, and how to remove it." />
-  <meta name="keywords" content="minici login, MiniCI license key, MiniCI paid plan, CI cost tool credentials" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-login-license-key-for-paid-plans/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="minici login: License Key Storage and Checks" />
-  <meta property="og:description" content="What minici login does with a paid plan license key: where it is saved, what gets printed, how it is verified, and how to remove it." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-login-license-key-for-paid-plans/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici login: License Key Storage and Checks", "description": "What minici login does with a paid plan license key: where it is saved, what gets printed, how it is verified, and how to remove it.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-login-license-key-for-paid-plans/", "keywords": "minici login, MiniCI license key, MiniCI paid plan, CI cost tool credentials"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="What minici login does with a paid plan license key: where it is saved, what gets printed, how it is verified, and how to remove it." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, CI log triage, root cause analysis, failed CI logs, CI security, token permissions, least privilege CI" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-login-license-key-for-paid-plans/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI login: How the License Key Is Saved and Checked" />
+  <meta property="og:description" content="What minici login does with a paid plan license key: where it is saved, what gets printed, how it is verified, and how to remove it." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-login-license-key-for-paid-plans/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="MiniCI login: How the License Key Is Saved and Checked" />
+  <meta name="twitter:description" content="What minici login does with a paid plan license key: where it is saved, what gets printed, how it is verified, and how to remove it." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="CI log triage" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI login: How the License Key Is Saved and Checked", "name": "MiniCI login: How the License Key Is Saved and Checked", "description": "What minici login does with a paid plan license key: where it is saved, what gets printed, how it is verified, and how to remove it.", "abstract": "What minici login does with a paid plan license key: where it is saved, what gets printed, how it is verified, and how to remove it.", "url": "https://minici.dev/blog/minici-login-license-key-for-paid-plans/", "mainEntityOfPage": "https://minici.dev/blog/minici-login-license-key-for-paid-plans/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "CI log triage", "root cause analysis", "failed CI logs", "CI security", "token permissions", "least privilege CI"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "CI log triage"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "MiniCI login: How the License Key Is Saved and Checked", "item": "https://minici.dev/blog/minici-login-license-key-for-paid-plans/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Where does minici login store the license key?", "acceptedAnswer": {"@type": "Answer", "text": "It writes the key as plain JSON to ~/.minici/credentials.json, mode 0600 on Unix. If MINICI_KEY is set, it wins over the file. Treat the file like any other credential."}}, {"@type": "Question", "name": "Does minici login print my license key?", "acceptedAnswer": {"@type": "Answer", "text": "No. The messages show the file path, the plan, and the API address. The key can still appear in shell history and, briefly, in the process list."}}, {"@type": "Question", "name": "Should a CI runner run minici login?", "acceptedAnswer": {"@type": "Answer", "text": "Usually no. Store the key as a secret and expose it as MINICI_KEY. Running login on a runner writes a file and adds a network check to every job."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MiniCI catalog: inspect and override CI pricing | MiniCI Engineering</title>
-  <meta name="description" content="List the per-minute CI runner and cloud VM rates MiniCI uses, filter them, and override or reset one rate. Covers the read-only list and sync." />
-  <meta name="keywords" content="CI runner pricing per minute, GitHub Actions runner rates, CI pricing catalog, override CI rate" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-catalog-pricing-data-inspect-and-override/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="MiniCI catalog: inspect and override CI pricing" />
-  <meta property="og:description" content="List the per-minute CI runner and cloud VM rates MiniCI uses, filter them, and override or reset one rate. Covers the read-only list and sync." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-catalog-pricing-data-inspect-and-override/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI catalog: inspect and override CI pricing", "description": "List the per-minute CI runner and cloud VM rates MiniCI uses, filter them, and override or reset one rate. Covers the read-only list and sync.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-catalog-pricing-data-inspect-and-override/", "keywords": "CI runner pricing per minute, GitHub Actions runner rates, CI pricing catalog, override CI rate"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="List the per-minute CI runner and cloud VM rates MiniCI uses, filter them, and override or reset one rate. Covers the read-only list and sync." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, GitHub Actions runners, self-hosted runners, Blacksmith, Depot, WarpBuild, Namespace runners, CI log triage, root cause analysis, failed CI logs" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-catalog-pricing-data-inspect-and-override/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI catalog: Inspect and Override the Pricing Rates" />
+  <meta property="og:description" content="List the per-minute CI runner and cloud VM rates MiniCI uses, filter them, and override or reset one rate. Covers the read-only list and sync." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-catalog-pricing-data-inspect-and-override/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="MiniCI catalog: Inspect and Override the Pricing Rates" />
+  <meta name="twitter:description" content="List the per-minute CI runner and cloud VM rates MiniCI uses, filter them, and override or reset one rate. Covers the read-only list and sync." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="GitHub Actions runners" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI catalog: Inspect and Override the Pricing Rates", "name": "MiniCI catalog: Inspect and Override the Pricing Rates", "description": "List the per-minute CI runner and cloud VM rates MiniCI uses, filter them, and override or reset one rate. Covers the read-only list and sync.", "abstract": "List the per-minute CI runner and cloud VM rates MiniCI uses, filter them, and override or reset one rate. Covers the read-only list and sync.", "url": "https://minici.dev/blog/minici-catalog-pricing-data-inspect-and-override/", "mainEntityOfPage": "https://minici.dev/blog/minici-catalog-pricing-data-inspect-and-override/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "GitHub Actions runners", "self-hosted runners", "Blacksmith", "Depot", "WarpBuild", "Namespace runners", "CI log triage", "root cause analysis", "failed CI logs"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "GitHub Actions runners"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "MiniCI catalog: Inspect and Override the Pricing Rates", "item": "https://minici.dev/blog/minici-catalog-pricing-data-inspect-and-override/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does an override change my CI bill?", "acceptedAnswer": {"@type": "Answer", "text": "No. It changes the rate MiniCI uses on the machine where the file lives, so that machine's reports move. Your vendor invoice does not change. Use an override to match a negotiated rate in your estimates, and keep the invoice as the record."}}, {"@type": "Question", "name": "Where do the default rates come from?", "acceptedAnswer": {"@type": "Answer", "text": "They are compiled into the binary from the pricing tables in the repository. Run minici catalog list to see them for the version you have, and run minici --version to check that version before you compare against a published table."}}, {"@type": "Question", "name": "How do I confirm an override took effect?", "acceptedAnswer": {"@type": "Answer", "text": "Run the same catalog list --filter command again. Because the list goes through the resolver the model uses, the rate it shows is the rate the model will use."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

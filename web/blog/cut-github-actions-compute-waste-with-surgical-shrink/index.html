@@ -3,12 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>How to Cut GitHub Actions CI Compute Waste by 68% with Surgical YAML Shrink | MiniCI</title>
-  <meta name="description" content="Technical guide on matrix deduplication, cancel-in-progress concurrency, whole-minute rounding elimination, and automated CI pipeline shrinking with MiniCI." />
-  <meta name="keywords" content="GitHub Actions optimization, CI cost reduction, minici shrink, cancel-in-progress, matrix optimization" />
-  <link rel="canonical" href="https://minici.dev/blog/cut-github-actions-compute-waste-with-surgical-shrink/" />
+  <title>How to Cut GitHub Actions CI Compute Waste with Surgical YAML Shrink | MiniCI</title>
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <style>
+<style>
 :root { --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b; --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8; --mono: "JetBrains Mono", Menlo, monospace; --sans: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; padding-bottom: 64px; }
@@ -30,7 +27,38 @@ pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-hei
 blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
 .cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
 .btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
-  </style>
+</style>
+<!-- seo:start -->
+  <meta name="description" content="Add missing timeouts, concurrency cancel groups and checkout settings to GitHub Actions workflows with minici shrink. Preview first, then apply." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, timeout-minutes, concurrency cancel-in-progress, GitHub Actions workflow optimization" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/cut-github-actions-compute-waste-with-surgical-shrink/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="How to Cut GitHub Actions CI Compute Waste with Surgical YAML Shrink" />
+  <meta property="og:description" content="Add missing timeouts, concurrency cancel groups and checkout settings to GitHub Actions workflows with minici shrink. Preview first, then apply." />
+  <meta property="og:url" content="https://minici.dev/blog/cut-github-actions-compute-waste-with-surgical-shrink/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="How to Cut GitHub Actions CI Compute Waste with Surgical YAML Shrink" />
+  <meta name="twitter:description" content="Add missing timeouts, concurrency cancel groups and checkout settings to GitHub Actions workflows with minici shrink. Preview first, then apply." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-26" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="timeout-minutes" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "How to Cut GitHub Actions CI Compute Waste with Surgical YAML Shrink", "name": "How to Cut GitHub Actions CI Compute Waste with Surgical YAML Shrink", "description": "Add missing timeouts, concurrency cancel groups and checkout settings to GitHub Actions workflows with minici shrink. Preview first, then apply.", "abstract": "Add missing timeouts, concurrency cancel groups and checkout settings to GitHub Actions workflows with minici shrink. Preview first, then apply.", "url": "https://minici.dev/blog/cut-github-actions-compute-waste-with-surgical-shrink/", "mainEntityOfPage": "https://minici.dev/blog/cut-github-actions-compute-waste-with-surgical-shrink/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "timeout-minutes", "concurrency cancel-in-progress", "GitHub Actions workflow optimization"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-26", "dateModified": "2026-12-26", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "timeout-minutes"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "How to Cut GitHub Actions CI Compute Waste with Surgical YAML Shrink", "item": "https://minici.dev/blog/cut-github-actions-compute-waste-with-surgical-shrink/"}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>
@@ -41,56 +69,67 @@ blockquote { background: var(--card); border-left: 3px solid var(--emerald); pad
   </header>
   <main class="container">
     <article>
+      <div style="margin-bottom:8px;"><a href="/blog/" style="font-size:0.86rem;">← All MiniCI posts</a></div>
       <span class="pill">Surgical Pipeline Shrink &bull; 8 min read</span>
-      <h1>How to Cut GitHub Actions CI Compute Waste by 68% with Surgical YAML Shrink</h1>
+      <h1>How to Cut GitHub Actions CI Compute Waste with Surgical YAML Shrink</h1>
       <p style="color:var(--muted);font-size:0.95rem;">By Aamir Raza &bull; December 2026</p>
 
       <blockquote>
-        <strong>Key Takeaway:</strong> In typical engineering organizations, over 65% of CI minutes are wasted on redundant matrix expansions on draft PRs, superseded commit pushes lacking <code>concurrency</code> cancel groups, and per-job whole-minute rounding ceilings.
+        <strong>Key takeaway:</strong> In our own eight workflows, most of the waste came from three settings: no <code>timeout-minutes</code>, no <code>concurrency</code> cancel group on pull request workflows, and matrices that run every platform on every pull request. <code>minici shrink</code> fixes the first two automatically and shows you the plan before it writes anything. Matrix changes stay a human decision.
       </blockquote>
 
-      <h2>1. The 3 Silent Multipliers of CI Bill Inflation</h2>
-      <p>When investigating runaway GitHub Actions invoices, the culprit is rarely the complexity of test logic. Instead, three architectural configuration oversights drive 80% of waste:</p>
+      <h2>1. The Three Settings That Drive Most of the Waste</h2>
+      <p>When we audited our own repository, three configuration gaps explained most of the modeled spend:</p>
       <ul>
-        <li><strong>Redundant Matrix Expansions:</strong> Running complete <code>OS &times; Runtime Version &times; Architecture</code> matrices on intermediate feature branch commits when only single-target lint/type checks are required.</li>
-        <li><strong>Superseded Build Runs:</strong> Developers push 3 to 5 commits rapidly to a PR branch, but without <code>concurrency: { group: ..., cancel-in-progress: true }</code>, all prior runs execute to completion.</li>
-        <li><strong>The 1-Minute Ceiling Rounding Tax:</strong> GitHub Actions rounds every job up to the nearest full minute. A 5-second matrix job across 20 shards is billed as 20 minutes instead of 100 seconds.</li>
+        <li><strong>Redundant matrix expansion:</strong> Full <code>OS &times; runtime version</code> matrices run on every pull request commit, including commits that only change docs. Trimming them needs a decision about which platforms you still need to test, so <code>minici shrink</code> leaves them alone.</li>
+        <li><strong>Superseded runs:</strong> When a pull request gets several pushes in a row and the workflow has no <code>concurrency</code> group, every earlier run keeps going to the end.</li>
+        <li><strong>Per-job rounding:</strong> GitHub Actions rounds each job up to a whole minute. A 5-second job across 20 shards is billed as 20 minutes, not 100 seconds.</li>
       </ul>
 
-      <h2>2. What `minici shrink` Does Under the Hood</h2>
-      <p>Instead of manual YAML editing, <code>minici shrink</code> parses the workflow AST in pure Rust and applies verified, non-breaking patches:</p>
-      <pre><code>minici shrink --path . --dry-run
-# Verifies dollar savings and generates shadow AST before writing changes:
-minici shrink --path . --write</code></pre>
+      <h2>2. What <code>minici shrink</code> Does</h2>
+      <p><code>minici shrink</code> reads your workflow files, works out the edits, and prints a plan. It changes files only when you pass <code>--apply</code> or <code>--write</code>. <code>--out-file &lt;FILE&gt;</code> writes the patched workflow to a new file so you can review it first.</p>
+      <pre><code># Preview the plan. Nothing is written.
+minici shrink --path .
 
-      <h3>Generated Surgical Patch:</h3>
+# Write the changes to the workflow files.
+minici shrink --path . --apply</code></pre>
+      <p>The edits it can make today:</p>
+      <ul>
+        <li><strong>Concurrency guard</strong> (<code>MINICI-SHRINK-001</code>): adds a top-level <code>concurrency</code> group when a pull request or push workflow has none.</li>
+        <li><strong>Job timeout</strong> (<code>MINICI-SHRINK-002</code>): adds <code>timeout-minutes</code> to any job that lacks one. With run history, the value is 2.5 times the job's observed p90 duration, clamped between 15 and 180 minutes. Without history, it is 30 minutes.</li>
+        <li><strong>Shallow checkout</strong> (<code>MINICI-SHRINK-003</code>): sets <code>fetch-depth: 1</code> and <code>filter: blob:none</code> on <code>actions/checkout</code> where history is not needed.</li>
+      </ul>
+
+      <h3>Example: a sample matrix workflow</h3>
+      <p>We ran <code>minici shrink --path . --out-file</code> on a sample workflow with a three-OS, three-Node matrix and no timeouts or concurrency group. The patch adds three edits and leaves the matrix untouched:</p>
       <pre><code># .github/workflows/ci.yml
 + concurrency:
 +   group: ${{ github.workflow }}-${{ github.ref }}
 +   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
   jobs:
     test:
-+     timeout-minutes: 20
+      runs-on: ${{ matrix.os }}
++     timeout-minutes: 30
       strategy:
-        fail-fast: true
--       matrix:
--         os: [ubuntu-latest, macos-latest, windows-latest]
--         node: [18, 20, 22]
-+       matrix:
-+         os: [ubuntu-latest]
-+         node: [22]
-+         include:
-+           - os: macos-latest
-+             node: 22
-+             if: github.ref == 'refs/heads/main'</code></pre>
+        matrix:
+          os: [ubuntu-latest, macos-latest, windows-latest]
+          node: [18, 20, 22]
+      steps:
+        - uses: actions/checkout@v4
++         with:
++           fetch-depth: 1
++           filter: blob:none
+        - run: npm test</code></pre>
+      <p>Narrowing that matrix, for example to Linux on Node 22 for pull requests and the full matrix on <code>main</code>, is a change you make by hand after you decide which platforms need to run where.</p>
 
-      <h2>3. Benchmarked Results on Real Repositories</h2>
-      <p>Across our golden 27-repository benchmark suite, applying <code>minici shrink</code> reduced billed runner minutes by an average of <strong>68.4%</strong> with 0% reduction in code quality or gate safety.</p>
+      <h2>3. What the Savings Depend On</h2>
+      <p>On that sample, the receipt reports no change in modeled compute cost. The reason is that there is no run history to model against. Shrink is an estimate built from your run history, and the dollar figure is only as good as that history. A cancelled superseded run saves money only when a second push actually happens, and a timeout saves money only when a job would otherwise hang.</p>
+      <p>On our own eight workflows, the modeled plan reduced monthly compute from $948.27 to $870.33 (8.2%) and billed minutes per run from 104.0 to 94.0. The full breakdown, including the findings we did not auto-fix, is in <a href="/blog/ci-cost-anti-patterns-we-found-in-our-own-workflows/">our anti-patterns post</a>.</p>
 
       <div class="cta-box">
         <div>
-          <strong style="font-size:1.1rem;">Try `minici shrink` on Your Workflows</strong>
-          <p style="margin:4px 0 0;color:var(--muted);font-size:0.88rem;">Dry-run available in the free Community CLI.</p>
+          <strong style="font-size:1.1rem;">Try <code>minici shrink</code> on your workflows</strong>
+          <p style="margin:4px 0 0;color:var(--muted);font-size:0.88rem;">Running it without flags only previews the plan. Nothing is written until you pass <code>--apply</code>.</p>
         </div>
         <a href="/#pricing" class="btn">View Plans &amp; Quickstart &rarr;</a>
       </div>

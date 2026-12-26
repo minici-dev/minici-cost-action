@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>triage plugin: root cause of a failed CI log | MiniCI Engineering</title>
-  <meta name="description" content="MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss." />
-  <meta name="keywords" content="CI log root cause analysis, classify CI failures, should I retry a failed CI job, CI failure triage tool" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="triage plugin: root cause of a failed CI log" />
-  <meta property="og:description" content="MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "triage plugin: root cause of a failed CI log", "description": "MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/", "keywords": "CI log root cause analysis, classify CI failures, should I retry a failed CI job, CI failure triage tool"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, CI log triage, root cause analysis, failed CI logs, MiniCI plugins" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="triage Plugin: Sort a Failed CI Log Into a Root Cause" />
+  <meta property="og:description" content="MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="triage Plugin: Sort a Failed CI Log Into a Root Cause" />
+  <meta name="twitter:description" content="MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="CI log triage" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "triage Plugin: Sort a Failed CI Log Into a Root Cause", "name": "triage Plugin: Sort a Failed CI Log Into a Root Cause", "description": "MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss.", "abstract": "MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss.", "url": "https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/", "mainEntityOfPage": "https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "CI log triage", "root cause analysis", "failed CI logs", "MiniCI plugins"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "CI log triage"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "triage Plugin: Sort a Failed CI Log Into a Root Cause", "item": "https://minici.dev/blog/minici-triage-plugin-ci-log-root-cause/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can triage replace reading the log?", "acceptedAnswer": {"@type": "Answer", "text": "No. Use the category to decide between a retry and a fix, then read the root error line and the lines around it. My sample shows why: the category needed a person to correct it."}}, {"@type": "Question", "name": "What do the four categories mean?", "acceptedAnswer": {"@type": "Answer", "text": "REAL_CODE_BUG means the code or tests fail on their own, so fix the change. TRANSIENT_FLAKE means the failure may not repeat, so one retry is a reasonable first step. INFRA_RUNNER_ISSUE means the machine or its network is at fault. CONFIG_ENV_DRIFT means the workflow or environment no longer matches what the job expects."}}, {"@type": "Question", "name": "Does it send my logs anywhere?", "acceptedAnswer": {"@type": "Answer", "text": "I do not know, and I did not test it. I ran analyze with an empty environment and no config file, and it returned a verdict. I did not check network traffic, so do not use this post as a data-handling answer. For the local model setup, read the zero-egress post."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

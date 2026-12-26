@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>yaml-fixer plugin: pin action SHAs and repair YAML | MiniCI Engineering</title>
-  <meta name="description" content="MiniCI yaml-fixer plugin (GA, Free) pins GitHub Action tags to commit SHAs and writes workflow repairs as a patch you review." />
-  <meta name="keywords" content="pin GitHub Actions to commit SHA, GitHub Actions workflow linter, minici shrink with-fixer, GitHub Actions supply chain security" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-yaml-fixer-plugin-sha-pinning-and-repair/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="yaml-fixer plugin: pin action SHAs and repair YAML" />
-  <meta property="og:description" content="MiniCI yaml-fixer plugin (GA, Free) pins GitHub Action tags to commit SHAs and writes workflow repairs as a patch you review." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-yaml-fixer-plugin-sha-pinning-and-repair/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "yaml-fixer plugin: pin action SHAs and repair YAML", "description": "MiniCI yaml-fixer plugin (GA, Free) pins GitHub Action tags to commit SHAs and writes workflow repairs as a patch you review.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-yaml-fixer-plugin-sha-pinning-and-repair/", "keywords": "pin GitHub Actions to commit SHA, GitHub Actions workflow linter, minici shrink with-fixer, GitHub Actions supply chain security"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="MiniCI yaml-fixer plugin (GA, Free) pins GitHub Action tags to commit SHAs and writes workflow repairs as a patch you review." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, MiniCI plugins" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-yaml-fixer-plugin-sha-pinning-and-repair/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="yaml-fixer Plugin: Pin Action SHAs and Repair Workflow YAML" />
+  <meta property="og:description" content="MiniCI yaml-fixer plugin (GA, Free) pins GitHub Action tags to commit SHAs and writes workflow repairs as a patch you review." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-yaml-fixer-plugin-sha-pinning-and-repair/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="yaml-fixer Plugin: Pin Action SHAs and Repair Workflow YAML" />
+  <meta name="twitter:description" content="MiniCI yaml-fixer plugin (GA, Free) pins GitHub Action tags to commit SHAs and writes workflow repairs as a patch you review." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="MiniCI plugins" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "yaml-fixer Plugin: Pin Action SHAs and Repair Workflow YAML", "name": "yaml-fixer Plugin: Pin Action SHAs and Repair Workflow YAML", "description": "MiniCI yaml-fixer plugin (GA, Free) pins GitHub Action tags to commit SHAs and writes workflow repairs as a patch you review.", "abstract": "MiniCI yaml-fixer plugin (GA, Free) pins GitHub Action tags to commit SHAs and writes workflow repairs as a patch you review.", "url": "https://minici.dev/blog/minici-yaml-fixer-plugin-sha-pinning-and-repair/", "mainEntityOfPage": "https://minici.dev/blog/minici-yaml-fixer-plugin-sha-pinning-and-repair/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "MiniCI plugins"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "MiniCI plugins"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "yaml-fixer Plugin: Pin Action SHAs and Repair Workflow YAML", "item": "https://minici.dev/blog/minici-yaml-fixer-plugin-sha-pinning-and-repair/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does minici-yaml-fixer change my workflow files on its own?", "acceptedAnswer": {"@type": "Answer", "text": "No. audit only reports, and fix writes patched YAML and a unified diff into an output directory that you choose. The overwrite flags, --in-place and --apply, are separate. Review the patch before you copy any hunk into the repo."}}, {"@type": "Question", "name": "Why does the audit show a dollar figure?", "acceptedAnswer": {"@type": "Answer", "text": "Each finding is multiplied by a runner rate and a monthly run count. The default run count is 600 a month, set by --runs-per-month. Replace it with your own number before you put the figure in a budget."}}, {"@type": "Question", "name": "Which actions does the fixer pin?", "acceptedAnswer": {"@type": "Answer", "text": "Only the actions in its built-in table. Anything else is reported as an unpinned tag and left as it is."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

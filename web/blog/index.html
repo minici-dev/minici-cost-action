@@ -3,24 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CI/CD FinOps Engineering Benchmarks &amp; Guides | MiniCI Engineering</title>
-  <meta name="description" content="Empirical CI/CD cost benchmarks across 10 world-scale GitHub repositories, Cloud IaC + MiniCI workflows, and 6 runner providers." />
-  <meta name="keywords" content="CI/CD FinOps, GitHub Actions cost benchmark, MiniCI, reduce GitHub Actions bill" />
-  <link rel="canonical" href="https://minici.dev/blog/" />
+  <title>CI/CD FinOps Engineering Guides &amp; Benchmarks | MiniCI Engineering</title>
+  <link rel="next" href="https://minici.dev/blog/page/2/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="website" />
-  <meta property="og:title" content="CI/CD FinOps Engineering Benchmarks &amp; Guides" />
-  <meta property="og:description" content="Empirical CI/CD cost benchmarks across 10 world-scale GitHub repositories, Cloud IaC + MiniCI workflows, and 6 runner providers." />
-  <meta property="og:url" content="https://minici.dev/blog/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Blog", "headline": "CI/CD FinOps Engineering Benchmarks & Guides", "description": "Empirical CI/CD cost benchmarks across 10 world-scale GitHub repositories, Cloud IaC + MiniCI workflows, and 6 runner providers.", "datePublished": "2026-11-21", "author": {"@type": "Person", "name": "Aamir Raza", "url": "https://github.com/Aamir-raza-1"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/", "keywords": "CI/CD FinOps, GitHub Actions cost benchmark, MiniCI, reduce GitHub Actions bill"}</script>
   <style>
-:root {
-  --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
-  --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8;
-  --mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-}
+:root { --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b; --text: #f8fafc; --muted: #94a3b8; --emerald: #10b981; --sky: #38bdf8; --mono: "JetBrains Mono", Menlo, Consolas, monospace; --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.68; -webkit-font-smoothing: antialiased; }
 .container { max-width: 920px; margin: 0 auto; padding: 0 24px; }
@@ -30,32 +17,43 @@ header { position: sticky; top: 0; z-index: 50; background: rgba(7,9,14,0.9); ba
 .pill { display: inline-block; font-size: 0.75rem; font-family: var(--mono); color: var(--emerald); background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.3); padding: 3px 10px; border-radius: 999px; }
 .links a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 0.9rem; }
 .links a:hover { color: var(--text); }
-article { padding: 48px 0 64px; }
+article { padding: 48px 0 32px; }
 h1 { font-size: 2.1rem; line-height: 1.22; letter-spacing: -0.025em; margin: 14px 0 18px; }
-h2 { font-size: 1.45rem; margin: 38px 0 14px; color: #f1f5f9; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
-h3 { font-size: 1.15rem; margin: 26px 0 10px; color: var(--sky); }
-h4 { font-size: 1.02rem; margin: 20px 0 8px; }
-p, ul, ol { margin-bottom: 16px; color: #cbd5e1; }
-ul, ol { padding-left: 24px; }
-li { margin-bottom: 8px; }
+p { margin-bottom: 16px; color: #cbd5e1; }
 a { color: var(--sky); text-decoration: none; }
 a:hover { text-decoration: underline; }
-code { font-family: var(--mono); font-size: 0.86em; background: var(--card-alt); border: 1px solid var(--border); padding: 2px 6px; border-radius: 5px; color: #e2e8f0; }
-pre { background: #05070b; border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 18px 0 24px; }
-pre code { background: none; border: 0; padding: 0; font-size: 0.82rem; line-height: 1.5; color: #e2e8f0; }
-.table-wrap { overflow-x: auto; margin: 20px 0 26px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-th, td { padding: 10px 13px; border-bottom: 1px solid var(--border); }
-th { background: var(--card-alt); color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.03em; }
-blockquote { background: var(--card); border-left: 3px solid var(--emerald); padding: 14px 18px; border-radius: 0 8px 8px 0; margin: 18px 0; }
-hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
-.cta-box { background: linear-gradient(135deg, #0d1b18 0%, #0d121b 100%); border: 1px solid rgba(16,185,129,0.4); border-radius: 12px; padding: 24px; margin-top: 42px; display: flex; justify-content: space-between; align-items: center; gap: 18px; flex-wrap: wrap; }
-.btn { background: var(--emerald); color: #04130d; font-weight: 700; padding: 10px 18px; border-radius: 8px; text-decoration: none; display: inline-block; }
 .card-post { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 20px; display: block; text-decoration: none; transition: border-color 0.15s; }
 .card-post:hover { border-color: var(--emerald); text-decoration: none; }
-.card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
+.card-post h2 { margin: 10px 0 8px; font-size: 1.32rem; color: var(--text); line-height: 1.3; }
+.card-post p { margin: 0; color: var(--muted); font-size: 0.94rem; }
+.pager { display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap; margin: 28px 0 8px; }
+.pager a, .pager span { font-family: var(--mono); font-size: 0.86rem; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); }
+.pager a:hover { border-color: var(--emerald); color: var(--text); text-decoration: none; }
+.pager .current { background: var(--card-alt); color: var(--text); border-color: var(--emerald); }
+.pager .disabled { opacity: 0.4; }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+footer a { color: var(--muted); }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="Guides and measured benchmarks for cutting CI/CD spend: GitHub Actions cost breakdowns, pull request cost diffs, runner comparisons, live run telemetry, and…" />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, GitHub Actions runner comparison, CI cost benchmark, pull request cost, GitHub Actions telemetry, Slack CI bot, Linear integration" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="CI/CD FinOps Engineering Guides &amp; Benchmarks" />
+  <meta property="og:description" content="Guides and measured benchmarks for cutting CI/CD spend: GitHub Actions cost breakdowns, pull request cost diffs, runner comparisons, live run telemetry, and…" />
+  <meta property="og:url" content="https://minici.dev/blog/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="CI/CD FinOps Engineering Guides &amp; Benchmarks" />
+  <meta name="twitter:description" content="Guides and measured benchmarks for cutting CI/CD spend: GitHub Actions cost breakdowns, pull request cost diffs, runner comparisons, live run telemetry, and…" />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Blog", "headline": "CI/CD FinOps Engineering Guides & Benchmarks", "name": "CI/CD FinOps Engineering Guides & Benchmarks", "description": "Guides and measured benchmarks for cutting CI/CD spend: GitHub Actions cost breakdowns, pull request cost diffs, runner comparisons, live run telemetry, and…", "abstract": "Guides and measured benchmarks for cutting CI/CD spend: GitHub Actions cost breakdowns, pull request cost diffs, runner comparisons, live run telemetry, and…", "url": "https://minici.dev/blog/", "mainEntityOfPage": "https://minici.dev/blog/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "GitHub Actions runner comparison", "CI cost benchmark", "pull request cost", "GitHub Actions telemetry", "Slack CI bot", "Linear integration"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>
@@ -67,7 +65,7 @@ footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84re
       </a>
       <nav class="links">
         <a href="/">Calculator</a>
-        <a href="/blog/">All Benchmarks</a>
+        <a href="/blog/">Blog</a>
         <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt">Marketplace</a>
         <a href="/#pricing" style="color:var(--emerald);font-weight:600;">Plans</a>
         <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a>
@@ -75,258 +73,68 @@ footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84re
     </div>
   </header>
   <main class="container">
-    
     <article>
-      <span class="pill">Empirical FinOps Research • Verified Live via MiniCI</span>
-      <h1>MiniCI Engineering &amp; CI/CD FinOps Benchmarks</h1>
-      <p style="font-size:1.05rem;">Reproducible CI/CD cost benchmarks across world-scale open-source repositories, Cloud IaC + CI/CD shift-left workflows, and hardware-matched runner ecosystems.</p>
+      <span class="pill">Engineering &amp; CI/CD FinOps • 10 posts on this page</span>
+      <h1>MiniCI Engineering &amp; CI/CD FinOps Guides</h1>
+      <p style="font-size:1.05rem;">Practical guides and measured benchmarks for cutting CI/CD spend: GitHub Actions cost breakdowns, pull request cost diffs, runner comparisons, live run telemetry, and integrations with GitHub, Slack and Linear.</p>
       <div style="margin-top:32px;">
-        <a class="card-post" href="/blog/why-we-built-minici-7-engines-ai-cicd-lifecycle/">
-          <span class="pill">Architecture &bull; AI CI/CD Lifecycle &bull; 9 min read</span>
-          <h2>Why We Built MiniCI: The 7 Autonomous CI/CD Engines for the AI Pull Request Storm</h2>
-          <p style="margin:0;color:var(--muted);font-size:0.94rem;">Why AI coding agents break traditional CI/CD, how MiniCI unifies 7 sub-millisecond engines with local Ollama, and where each fits across the software delivery lifecycle.</p>
-        </a>
-        <a class="card-post" href="/blog/cut-github-actions-compute-waste-with-surgical-shrink/">
-          <span class="pill">FinOps &bull; Pipeline Optimization &bull; 6 min read</span>
-          <h2>How to Cut 30–50% of GitHub Actions Compute Waste with Surgical Pipeline Shrink</h2>
-          <p style="margin:0;color:var(--muted);font-size:0.94rem;">Eliminate redundant matrix combinations, inject cancel-in-progress concurrency rules, and stop paying whole-minute rounding taxes on quick checks.</p>
-        </a>
-        <a class="card-post" href="/blog/accelerate-ci-toolchains-with-native-rust-tooling/">
-          <span class="pill">Performance &bull; Toolchain Migration &bull; 5 min read</span>
-          <h2>Accelerate CI Toolchains 10&times; with Native Tooling (uv, ruff, oxlint, biome)</h2>
-          <p style="margin:0;color:var(--muted);font-size:0.94rem;">Replace slow legacy Python/JS setup actions with ultra-fast native binaries, eliminating cold-start package manager overhead.</p>
-        </a>
-        <a class="card-post" href="/blog/safe-ci-architecture-migration-arm64/">
-          <span class="pill">Architecture &bull; Cloud Economics &bull; 6 min read</span>
-          <h2>Safe CI Architecture Migration: Right-Sizing Compute to ARM64 for 37% Instant Savings</h2>
-          <p style="margin:0;color:var(--muted);font-size:0.94rem;">How MiniCI automatically validates test suites and right-sizes eligible x86_64 workflows to ARM64 runners across all major CI providers.</p>
-        </a>
-        <a class="card-post" href="/blog/preventing-ai-test-cheating-assertion-guard/">
-          <span class="pill">Enterprise Security &bull; Test Integrity &bull; 7 min read</span>
-          <h2>Preventing AI Test Cheating: Assertion-Guard vs. Mutation Testing on PR Diffs</h2>
-          <p style="margin:0;color:var(--muted);font-size:0.94rem;">Detect weakened test assertions, deleted invariants, and mock-stubbed validation checks in AI-generated PRs in &lt; 1 ms without slow mutation suites.</p>
-        </a>
-        <a class="card-post" href="/blog/zero-egress-ci-log-triage-local-ollama/">
-          <span class="pill">Security &bull; Observability &bull; 8 min read</span>
-          <h2>Sub-Millisecond Zero-Egress CI Log Triage with Local Ollama SLMs</h2>
-          <p style="margin:0;color:var(--muted);font-size:0.94rem;">Compress 50,000 lines of messy CI build logs by 90% in &lt; 0.4 ms and diagnose root causes using local on-premise Ollama models with zero cloud egress.</p>
-        </a>
-        <a class="card-post" href="/blog/how-to-connect-ai-ci-teammate-slack-linear-github/">
-          <span class="pill">AI CI Teammate &bull; Setup Guide &bull; 8 min read</span>
-          <h2>How to Connect MiniCI as Your AI CI Teammate: GitHub, Slack, Linear &amp; IDE MCP Agents</h2>
-          <p style="margin:0;color:var(--muted);font-size:0.94rem;">Step-by-step architecture and configuration guide to connecting MiniCI across GitHub PR bots, Slack workspace channels, Linear cycle tracking, and 8 stdio JSON-RPC MCP tools.</p>
-        </a>
-        <a class="card-post" href="/blog/github-actions-cost-benchmark-10-largest-open-source-repos/">
-  <span class="pill">Empirical Benchmark • 10 World-Scale Repos • 6 min read</span>
-  <h2>Benchmarking GitHub Actions Costs Across 10 of the World&#x27;s Largest Repositories with MiniCI</h2>
-  <p style="margin:0;color:var(--muted);font-size:0.94rem;">Live CI/CD cost benchmark of VS Code, Pydantic, Next.js, Ollama, Supabase &amp; 5 more huge GitHub repos in 41 ms (&lt;7 MiB RAM) using MiniCI, an open-source Rust CLI.</p>
-</a><a class="card-post" href="/blog/infracost-and-minici-full-stack-finops-pull-request-costs/">
-  <span class="pill">Full-Stack FinOps • Cloud IaC + CI/CD • 7 min read</span>
-  <h2>Infracost + MiniCI: Complete Cloud Infrastructure &amp; CI/CD Pipeline Cost Visibility in Every Pull Request</h2>
-  <p style="margin:0;color:var(--muted);font-size:0.94rem;">Compare what Infracost (Terraform/IaC cloud costs) and MiniCI (CI/CD workflow &amp; matrix costs) measure, and run both in one Pull Request for 100% FinOps visibility.</p>
-</a><a class="card-post" href="/blog/github-actions-runners-benchmark-blacksmith-depot-namespace-warpbuild-buildjet-runson/">
-  <span class="pill">Runner Economics • 6-Provider vCPU+RAM Parity • 8 min read</span>
-  <h2>GitHub Actions Alternative Runners Benchmarked (<code>Blacksmith</code>, <code>Depot</code>, <code>Namespace</code>, <code>WarpBuild</code>, <code>BuildJet</code> &amp; <code>RunsOn</code>) — Verified <code>vCPU + RAM</code> Pricing &amp; Live OSS Case Studies with MiniCI</h2>
-  <p style="margin:0;color:var(--muted);font-size:0.94rem;">Hardware-matched (vCPU + RAM) GitHub Actions runner pricing benchmark across Blacksmith, Depot, Namespace, WarpBuild, BuildJet &amp; RunsOn on real OSS repos with MiniCI.</p>
+<a class="card-post" href="/blog/why-we-built-minici-7-engines-ai-cicd-lifecycle/">
+  <span class="pill">Architecture • AI CI/CD Lifecycle • 9 min read</span>
+  <h2>Why We Built MiniCI: 7 CI/CD Engines for AI-Written Pull Requests</h2>
+  <p>Why AI coding agents break traditional CI/CD, how MiniCI&#x27;s 7 engines cover the software delivery lifecycle, and where each one fits.</p>
 </a>
-      <a class="card-post" href="/blog/minici-breakdown-ci-cost-and-wait-time/">
-<span class="pill">CLI Command • breakdown • 4 min read</span>
-<h2>minici breakdown: The Monthly CI Bill and the Wait It Hides</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">See the monthly CI bill and the developer wait time it hides with minici breakdown. Real local output, with every default assumption spelled out.</p>
+<a class="card-post" href="/blog/use-minici-in-slack-linear-and-github-and-deploy-it/">
+  <span class="pill">Integrations • Slack • Linear • GitHub • 8 min read</span>
+  <h2>Use MiniCI in Slack, Linear and GitHub, and Deploy the Integration Service</h2>
+  <p>What MiniCI does in GitHub, Slack and Linear, the manifests and endpoints to set up, how to run the integration service in Docker, and the checks to run…</p>
 </a>
-<a class="card-post" href="/blog/minici-diff-pull-request-cost-change/">
-<span class="pill">CLI Command • diff • 5 min read</span>
-<h2>minici diff: The CI Cost a Pull Request Adds Before Merge</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Compare a pull request&#x27;s CI cost with its base branch using minici diff. Real local output, the base-ref trap, and how to read the percent.</p>
+<a class="card-post" href="/blog/safe-ci-architecture-migration-arm64/">
+  <span class="pill">ARM64 • 37% Compute Savings • 6 min read</span>
+  <h2>Safe CI Architecture Migration: Porting x86 Workloads to ARM64 for 37% Savings</h2>
+  <p>Technical guide to migrating GitHub Actions, GitLab, and AWS CodeBuild compute workloads from x86 to ARM64 runners safely with MiniCI migrate.</p>
 </a>
-<a class="card-post" href="/blog/minici-anomalies-spend-velocity-and-why/">
-<span class="pill">CLI Command • anomalies and why • 5 min read</span>
-<h2>minici anomalies: Spend Velocity, Timeouts and Quota Signals</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Read CI spend velocity, quota exhaustion and timeout exposure with minici anomalies (alias: why). Thresholds from the source, real local output.</p>
+<a class="card-post" href="/blog/preventing-ai-test-cheating-assertion-guard/">
+  
+  <h2>Preventing AI Test Cheating: Assertion-Guard vs. Mutation Testing on PR Diffs</h2>
+  <p>How MiniCI Assertion-Guard detects weakened test assertions, deleted invariants, and mock-stubbed validation checks in AI-generated PRs in &lt; 1 ms without…</p>
 </a>
-<a class="card-post" href="/blog/minici-comment-sticky-pr-cost-comment/">
-<span class="pill">CLI Command • comment • 4 min read</span>
-<h2>minici comment: One Sticky Cost Comment per Pull Request</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Render or post one sticky CI cost comment per pull request with minici comment, then answer @minici commands in the same thread. Real local output.</p>
+<a class="card-post" href="/blog/live-ci-telemetry-with-and-without-a-network/">
+  <span class="pill">Live Telemetry • Offline Fallback • 6 min read</span>
+  <h2>Live CI Cost Telemetry With and Without a Network</h2>
+  <p>How minici sync pulls real GitHub Actions run history into your repo, how breakdown labels live versus estimated numbers, and what still works when the…</p>
 </a>
-<a class="card-post" href="/blog/minici-permissions-token-audit-and-consent/">
-<span class="pill">CLI Command • permissions • 5 min read</span>
-<h2>minici permissions: What the Token Audit Proves and What It Doesn&#x27;t</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text.</p>
+<a class="card-post" href="/blog/cut-github-actions-compute-waste-with-surgical-shrink/">
+  <span class="pill">Surgical Pipeline Shrink • 8 min read</span>
+  <h2>How to Cut GitHub Actions CI Compute Waste with Surgical YAML Shrink</h2>
+  <p>Add missing timeouts, concurrency cancel groups and checkout settings to GitHub Actions workflows with minici shrink. Preview first, then apply.</p>
 </a>
-<a class="card-post" href="/blog/minici-sync-telemetry-and-billing-csv/">
-<span class="pill">CLI Command • sync • 5 min read</span>
-<h2>minici sync: Run Telemetry and Billing CSV Imports</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based.</p>
+<a class="card-post" href="/blog/accelerate-ci-toolchains-with-native-rust-tooling/">
+  <span class="pill">Native Tooling Acceleration • 7 min read</span>
+  <h2>Accelerate CI Toolchains 10x with Native Rust Tooling Injection</h2>
+  <p>How minici accelerate replaces legacy pip, eslint, and prettier CI steps with uv, ruff, oxlint, and biome for 10x faster builds and 80% developer wait-time…</p>
 </a>
-<a class="card-post" href="/blog/minici-shrink-verified-workflow-optimizations/">
-<span class="pill">CLI Command • shrink • 4 min read</span>
-<h2>MiniCI shrink: Verified Workflow Cuts Before You Merge</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply.</p>
-</a>
-<a class="card-post" href="/blog/minici-accelerate-rust-tooling-in-ci/">
-<span class="pill">CLI Command • accelerate • 4 min read</span>
-<h2>MiniCI accelerate: Rust Tooling in CI, Priced Before You Merge</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Swap pip, black, eslint and cargo test for uv, ruff, biome and nextest in CI. See how MiniCI accelerate prices the change before you merge.</p>
-</a>
-<a class="card-post" href="/blog/minici-migrate-runner-payback-verdict/">
-<span class="pill">CLI Command • migrate • 5 min read</span>
-<h2>MiniCI migrate: Runner Moves With a Payback Verdict</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model.</p>
-</a>
-<a class="card-post" href="/blog/minici-ask-plain-language-ci-cost-questions/">
-<span class="pill">CLI Command • ask • 5 min read</span>
-<h2>MiniCI ask: Asking CI Cost Questions in Plain Language</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Ask MiniCI a CI cost question in plain English. Local routing, answers from your repo&#x27;s cost model, and when anything leaves your machine.</p>
-</a>
-<a class="card-post" href="/blog/minici-catalog-pricing-data-inspect-and-override/">
-<span class="pill">CLI Command • catalog • 4 min read</span>
-<h2>MiniCI catalog: Inspect and Override the Pricing Rates</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">List the per-minute CI runner and cloud VM rates MiniCI uses, filter them, and override or reset one rate. Covers the read-only list and sync.</p>
-</a>
-<a class="card-post" href="/blog/minici-cloud-price-vm-lookup-aws-gcp-azure/">
-<span class="pill">CLI Command • cloud-price • 4 min read</span>
-<h2>MiniCI cloud-price: Look Up AWS, GCP and Azure VM Rates Offline</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Look up on-demand and spot prices for AWS EC2, GCP and Azure VM types with MiniCI cloud-price. Offline by default, with the source of each rate shown.</p>
-</a>
-<a class="card-post" href="/blog/minici-telemetry-gitlab-circleci-bitbucket-runs/">
-<span class="pill">CLI Command • telemetry • 5 min read</span>
-<h2>MiniCI telemetry pull: GitLab, CircleCI and Bitbucket Run Data</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Pull run and job data from GitLab, CircleCI and Bitbucket into a CSV with minici telemetry pull. Token sources, consent, columns and limits.</p>
-</a>
-<a class="card-post" href="/blog/minici-mcp-server-for-ai-agents-and-editors/">
-<span class="pill">CLI Command • mcp • 4 min read</span>
-<h2>MiniCI MCP Server: 8 CI Cost Tools for AI Agents</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Run minici mcp to give an AI agent or editor 8 CI cost tools over local stdio. Tool list, the two write flags, and the calls that reach GitHub.</p>
-</a>
-<a class="card-post" href="/blog/minici-doctor-environment-and-plugin-health/">
-<span class="pill">CLI Command • doctor • 3 min read</span>
-<h2>minici doctor: Check Your Setup and Plugin Health</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">minici doctor reports the MiniCI version, machine architecture and status of seven plugins in one read-only run. Real output and what each line means.</p>
-</a>
-<a class="card-post" href="/blog/minici-plugin-install-list-remove/">
-<span class="pill">CLI Command • plugin • 4 min read</span>
-<h2>minici plugin: What List, Install and Remove Really Do</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">What minici plugin list, install and remove do in the source: no downloads, a remove that only prints a message, and the GA and Beta tiers.</p>
-</a>
-<a class="card-post" href="/blog/minici-self-update-pricing-and-binary/">
-<span class="pill">CLI Command • self-update • 4 min read</span>
-<h2>minici self-update: What It Writes and What It Skips</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">minici self-update rewrites the local pricing overrides file and copies the binary. It fetches no new release. Written from the source, not run.</p>
-</a>
-<a class="card-post" href="/blog/minici-init-hooks-scaffold-git-and-agent-hooks/">
-<span class="pill">CLI Command • init-hooks • 4 min read</span>
-<h2>minici init-hooks: Scaffold Agent Hooks and a Cost Workflow</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first.</p>
-</a>
-<a class="card-post" href="/blog/minici-login-license-key-for-paid-plans/">
-<span class="pill">CLI Command • login • 4 min read</span>
-<h2>MiniCI login: How the License Key Is Saved and Checked</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">What minici login does with a paid plan license key: where it is saved, what gets printed, how it is verified, and how to remove it.</p>
-</a>
-<a class="card-post" href="/blog/minici-share-unlisted-finops-report-links/">
-<span class="pill">CLI Command • share • 4 min read</span>
-<h2>MiniCI share: Send an Unlisted FinOps Report Link</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">minici share uploads a CI cost report and returns an unlisted link. See exactly what is sent, what it needs, and when to keep the report local.</p>
-</a>
-<a class="card-post" href="/blog/minici-cloud-sync-trend-ledger-and-policy-gate/">
-<span class="pill">CLI Command • cloud-sync • 4 min read</span>
-<h2>MiniCI cloud-sync: Trend Ledger and PR Policy Gate</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">What minici cloud-sync sends to the trend ledger, field by field, and how --enforce-policy decides whether a pull request fails CI.</p>
-</a>
-<a class="card-post" href="/blog/minici-launch-pack-markdown-generator/">
-<span class="pill">CLI Command • launch-pack • 4 min read</span>
-<h2>MiniCI launch-pack: Markdown Drafts for Launch Posts</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">minici launch-pack writes six Markdown drafts for launch posts and partner profiles. See what it writes, what it does not check, and how to run it.</p>
-</a>
-<a class="card-post" href="/blog/minici-yaml-fixer-plugin-sha-pinning-and-repair/">
-<span class="pill">Plugin • yaml-fixer • 5 min read</span>
-<h2>yaml-fixer Plugin: Pin Action SHAs and Repair Workflow YAML</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">MiniCI yaml-fixer plugin (GA, Free) pins GitHub Action tags to commit SHAs and writes workflow repairs as a patch you review.</p>
-</a>
-<a class="card-post" href="/blog/minici-assertion-guard-plugin-blocks-skipped-tests/">
-<span class="pill">Plugin • assertion-guard • 4 min read</span>
-<h2>assertion-guard Plugin: Catch Skipped and Weakened Tests Early</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict.</p>
-</a>
-<a class="card-post" href="/blog/minici-tia-plugin-test-impact-analysis/">
-<span class="pill">Plugin • tia • 4 min read</span>
-<h2>tia Plugin: Run Only the Tests a Change Can Reach</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first.</p>
-</a>
-<a class="card-post" href="/blog/minici-flaky-plugin-flaky-test-detection/">
-<span class="pill">Plugin • flaky • 4 min read</span>
-<h2>flaky Plugin: Find Flaky Tests and Check What Is Real</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">MiniCI flaky plugin Beta (Pro) flags flaky-test patterns in CI reports and test code. Its run retry turns a flake into a pass, so read its output.</p>
-</a>
-<a class="card-post" href="/blog/minici-triage-plugin-ci-log-root-cause/">
-<span class="pill">Plugin • triage • 5 min read</span>
-<h2>triage Plugin: Sort a Failed CI Log Into a Root Cause</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">MiniCI triage plugin Beta (Community) sorts a failed CI log into a category, a recommended action, and a retry policy. Tested on a sample log, with one miss.</p>
-</a>
-<a class="card-post" href="/blog/minici-bisector-plugin-find-regression-commit/">
-<span class="pill">Plugin • bisector • 4 min read</span>
-<h2>bisector Plugin: Find the Commit That Broke Main</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits.</p>
-</a>
-<a class="card-post" href="/blog/slack-linear-and-other-minici-integrations-how-they-work/">
-<span class="pill">Integrations • Slack, Linear and more • 6 min read</span>
-<h2>How MiniCI&#x27;s Slack, GitHub, and Linear Integrations Work</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Which MiniCI integrations ship in the repo, how the GitHub Action and Slack webhook post cost replies, and where Linear stands today.</p>
-</a>
-<a class="card-post" href="/blog/minici-agent-sdk-seo-and-aeo-guide/">
-<span class="pill">Agent Interface • SEO and AEO • 6 min read</span>
-<h2>MiniCI for AI Agents: JSON Output, the MCP Server, and ask</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">MiniCI has no SDK package. Agents use the minici CLI: JSON output with --compact, the 8-tool minici mcp server, and the ask verb.</p>
-</a>
-<a class="card-post" href="/blog/gitlab-ci-cost-with-minici-merge-request-receipts/">
-<span class="pill">GitLab CI • Merge Request Receipts • 7 min read</span>
-<h2>What a GitLab Merge Request Adds to Your CI Bill</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Price each GitLab CI job from its runner tag, then see the change a merge request makes. Sample pipeline, real output, and the GitLab rates used.</p>
-</a>
-<a class="card-post" href="/blog/bitbucket-pipelines-cost-with-minici/">
-<span class="pill">Bitbucket Pipelines • Cost • 6 min read</span>
-<h2>What a Bitbucket Pipelines Pull Request Adds to Your Bill</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Price Bitbucket Pipelines steps by size, from 1x to 32x, and see what a pull request adds. Sample file, real output, and a YAML anchor gap.</p>
+<a class="card-post" href="/blog/zero-egress-ci-log-triage-local-ollama/">
+  
+  <h2>Sub-Millisecond Zero-Egress CI Log Triage with Local Ollama SLMs</h2>
+  <p>How MiniCI compresses 50,000 lines of messy CI build logs by 90% in &lt; 0.4 ms and diagnoses root causes using local on-premise Ollama SLMs with zero cloud…</p>
 </a>
 <a class="card-post" href="/blog/what-a-pull-request-really-costs-in-ci/">
-<span class="pill">Pull Request Economics • 6 min read</span>
-<h2>What One Pull Request Really Costs in CI</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">A step-by-step CI cost model for one pull request: 4 pushes, 433 runs a month, $65 an hour at 40% wait loss. Real MiniCI output included.</p>
+  <span class="pill">Pull Request Economics • 2026-12-25 • 6 min read</span>
+  <h2>What One Pull Request Really Costs in CI</h2>
+  <p>A step-by-step CI cost model for one pull request: 4 pushes, 433 runs a month, $65 an hour at 40% wait loss. Real MiniCI output included.</p>
 </a>
-<a class="card-post" href="/blog/minici-security-model-for-ci-data-and-tokens/">
-<span class="pill">Security • CI Data and Tokens • 7 min read</span>
-<h2>What MiniCI Reads, Sends, and Enforces in Your CI</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">What the MiniCI CLI, GitHub Action, and MCP server read and send, which controls the code enforces, and a checklist for any CI cost vendor.</p>
+<a class="card-post" href="/blog/slack-linear-and-other-minici-integrations-how-they-work/">
+  <span class="pill">Integrations • Slack, Linear and more • 2026-12-25 • 6 min read</span>
+  <h2>How MiniCI&#x27;s Slack, GitHub, and Linear Integrations Work</h2>
+  <p>Which MiniCI integrations ship in the repo, how the GitHub Action and Slack webhook post cost replies, and where Linear stands today.</p>
 </a>
-<a class="card-post" href="/blog/ci-cost-anti-patterns-we-found-in-our-own-workflows/">
-<span class="pill">Anti-Patterns • Our Own Workflows • 7 min read</span>
-<h2>CI Cost Anti-Patterns in Our Own GitHub Workflows</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">We ran MiniCI on our eight GitHub Actions workflows. Six jobs lack timeouts, nothing caches, and macOS legs drive most of the modeled bill.</p>
-</a>
-<a class="card-post" href="/blog/ci-cost-patterns-that-hold-up-in-practice/">
-<span class="pill">Patterns • Cost That Holds Up • 6 min read</span>
-<h2>CI Cost Patterns That Hold Up in Real GitHub Workflows</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Cost patterns our own GitHub Actions workflows already use, each with a file citation, a one-line reason, and a reusable YAML example you can parse.</p>
-</a>
-<a class="card-post" href="/blog/devops-tutorial-how-github-actions-bills-minutes/">
-<span class="pill">DevOps Tutorial • Beginner • 5 min read</span>
-<h2>How GitHub Actions Bills Minutes: A Beginner&#x27;s Tutorial</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand.</p>
-</a>
-<a class="card-post" href="/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/">
-<span class="pill">DevOps Tutorial • Beginner • 6 min read</span>
-<h2>Matrix Builds and Caching for Beginners: Time and Cost</h2>
-<p style="margin:0;color:var(--muted);font-size:0.94rem;">What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation.</p>
-</a>
-
-</div>
+      </div>
+      <nav class="pager" aria-label="Blog pages"><span class="disabled">← Newer</span><span class="current">1</span><a href="/blog/page/2/">2</a><a href="/blog/page/3/">3</a><a href="/blog/page/4/">4</a><a href="/blog/page/5/">5</a><a href="/blog/page/2/" rel="next">Older →</a></nav>
     </article>
-
   </main>
   <footer class="container">
-    <span>Built by MiniCI Maintainers &amp; Developers • Apache-2.0</span>
-    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://polar.sh/minici/portal">Customer Portal</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
+    <span>Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a> • Apache-2.0</span>
+    <span><a href="/">Home</a> • <a href="/blog/">Blog</a> • <a href="https://github.com/minici-dev/minici-cost-action">GitHub</a></span>
   </footer>
 </body>
 </html>

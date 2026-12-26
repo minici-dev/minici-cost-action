@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>minici doctor: Environment and Plugin Health Check | MiniCI Engineering</title>
-  <meta name="description" content="minici doctor reports the MiniCI version, machine architecture and status of seven plugins in one read-only run. Real output and what each line means." />
-  <meta name="keywords" content="minici doctor, MiniCI plugin health, CI cost tool troubleshooting, MiniCI installation check" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-doctor-environment-and-plugin-health/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="minici doctor: Environment and Plugin Health Check" />
-  <meta property="og:description" content="minici doctor reports the MiniCI version, machine architecture and status of seven plugins in one read-only run. Real output and what each line means." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-doctor-environment-and-plugin-health/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici doctor: Environment and Plugin Health Check", "description": "minici doctor reports the MiniCI version, machine architecture and status of seven plugins in one read-only run. Real output and what each line means.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-doctor-environment-and-plugin-health/", "keywords": "minici doctor, MiniCI plugin health, CI cost tool troubleshooting, MiniCI installation check"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="minici doctor reports the MiniCI version, machine architecture and status of seven plugins in one read-only run. Real output and what each line means." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, MiniCI plugins, CI cost report, CI environment health check" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-doctor-environment-and-plugin-health/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici doctor: Check Your Setup and Plugin Health" />
+  <meta property="og:description" content="minici doctor reports the MiniCI version, machine architecture and status of seven plugins in one read-only run. Real output and what each line means." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-doctor-environment-and-plugin-health/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="minici doctor: Check Your Setup and Plugin Health" />
+  <meta name="twitter:description" content="minici doctor reports the MiniCI version, machine architecture and status of seven plugins in one read-only run. Real output and what each line means." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="MiniCI plugins" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici doctor: Check Your Setup and Plugin Health", "name": "minici doctor: Check Your Setup and Plugin Health", "description": "minici doctor reports the MiniCI version, machine architecture and status of seven plugins in one read-only run. Real output and what each line means.", "abstract": "minici doctor reports the MiniCI version, machine architecture and status of seven plugins in one read-only run. Real output and what each line means.", "url": "https://minici.dev/blog/minici-doctor-environment-and-plugin-health/", "mainEntityOfPage": "https://minici.dev/blog/minici-doctor-environment-and-plugin-health/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "MiniCI plugins", "CI cost report", "CI environment health check"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "MiniCI plugins"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "minici doctor: Check Your Setup and Plugin Health", "item": "https://minici.dev/blog/minici-doctor-environment-and-plugin-health/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does minici doctor change anything on my machine?", "acceptedAnswer": {"@type": "Answer", "text": "It writes no files. It does start each plugin binary it finds with --version, so a binary on your PATH or in a sibling checkout runs with that one argument."}}, {"@type": "Question", "name": "Why does doctor show a broken plugin as healthy?", "acceptedAnswer": {"@type": "Answer", "text": "A failed --version call falls back to 0.3.0, and 0.3.0 meets the minimum (plugins.rs, lines 187 and 264). Read a healthy line as \"binary found,\" then run the plugin's own verb to confirm it works."}}, {"@type": "Question", "name": "What do I do with a MISSING line?", "acceptedAnswer": {"@type": "Answer", "text": "Install the plugin binary by another route. minici plugin install does not download anything. It checks for the binary and, if it is missing, tells you to build the plugin and copy the binary into ~/.minici/plugins/bin. The plugin guide explains the details."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

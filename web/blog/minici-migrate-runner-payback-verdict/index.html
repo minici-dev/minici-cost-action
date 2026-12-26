@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MiniCI migrate: runner move payback verdict | MiniCI Engineering</title>
-  <meta name="description" content="Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model." />
-  <meta name="keywords" content="GitHub Actions ARM64 runners, CI platform migration cost, payback period CI migration, GitHub Actions to GitLab CI cost" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-migrate-runner-payback-verdict/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="MiniCI migrate: runner move payback verdict" />
-  <meta property="og:description" content="Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-migrate-runner-payback-verdict/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI migrate: runner move payback verdict", "description": "Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-migrate-runner-payback-verdict/", "keywords": "GitHub Actions ARM64 runners, CI platform migration cost, payback period CI migration, GitHub Actions to GitLab CI cost"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, ARM64 GitHub Actions, ARM64 runners, runner right-sizing, GitHub Actions runners, self-hosted runners, Blacksmith, Depot, WarpBuild, Namespace runners" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-migrate-runner-payback-verdict/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI migrate: Runner Moves With a Payback Verdict" />
+  <meta property="og:description" content="Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-migrate-runner-payback-verdict/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="MiniCI migrate: Runner Moves With a Payback Verdict" />
+  <meta name="twitter:description" content="Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="ARM64 GitHub Actions" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI migrate: Runner Moves With a Payback Verdict", "name": "MiniCI migrate: Runner Moves With a Payback Verdict", "description": "Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model.", "abstract": "Check a runner or CI platform move before you make it. MiniCI migrate prints the compute change, the ARM64 saving and a payback verdict from its model.", "url": "https://minici.dev/blog/minici-migrate-runner-payback-verdict/", "mainEntityOfPage": "https://minici.dev/blog/minici-migrate-runner-payback-verdict/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "ARM64 GitHub Actions", "ARM64 runners", "runner right-sizing", "GitHub Actions runners", "self-hosted runners", "Blacksmith", "Depot", "WarpBuild", "Namespace runners"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "ARM64 GitHub Actions"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "MiniCI migrate: Runner Moves With a Payback Verdict", "item": "https://minici.dev/blog/minici-migrate-runner-payback-verdict/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is the payback verdict a forecast?", "acceptedAnswer": {"@type": "Answer", "text": "No. It is the model's output from three inputs: the monthly compute difference, a formula for the one-time engineering hours and the default developer rate. Use it to decide whether a move deserves a closer look, not as a commitment."}}, {"@type": "Question", "name": "Why do the ARM64 figure and the edit total differ?", "acceptedAnswer": {"@type": "Answer", "text": "The receipt does not say. The ARM64 line repeats the breakdown figure, as its label says. The edit total comes from re-running the cost model on the edited workflows."}}, {"@type": "Question", "name": "Why does the GitLab receipt say more expensive?", "acceptedAnswer": {"@type": "Answer", "text": "The model prices the target platform higher per month for this workflow set, and the verdict reports that. The receipt does not list the per-platform figures, so compare the rates with minici catalog list, and read the plan tiers against your own invoice."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

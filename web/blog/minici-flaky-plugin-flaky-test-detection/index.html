@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>flaky plugin: find flaky tests and check reports | MiniCI Engineering</title>
-  <meta name="description" content="MiniCI flaky plugin Beta (Pro) flags flaky-test patterns in CI reports and test code. Its run retry turns a flake into a pass, so read its output." />
-  <meta name="keywords" content="flaky test detection, find flaky tests CI, quarantine flaky tests, flaky tests CI cost" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-flaky-plugin-flaky-test-detection/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="flaky plugin: find flaky tests and check reports" />
-  <meta property="og:description" content="MiniCI flaky plugin Beta (Pro) flags flaky-test patterns in CI reports and test code. Its run retry turns a flake into a pass, so read its output." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-flaky-plugin-flaky-test-detection/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "flaky plugin: find flaky tests and check reports", "description": "MiniCI flaky plugin Beta (Pro) flags flaky-test patterns in CI reports and test code. Its run retry turns a flake into a pass, so read its output.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-flaky-plugin-flaky-test-detection/", "keywords": "flaky test detection, find flaky tests CI, quarantine flaky tests, flaky tests CI cost"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="MiniCI flaky plugin Beta (Pro) flags flaky-test patterns in CI reports and test code. Its run retry turns a flake into a pass, so read its output." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, flaky tests, flaky test detection, MiniCI plugins, CI cost report" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-flaky-plugin-flaky-test-detection/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="flaky Plugin: Find Flaky Tests and Check What Is Real" />
+  <meta property="og:description" content="MiniCI flaky plugin Beta (Pro) flags flaky-test patterns in CI reports and test code. Its run retry turns a flake into a pass, so read its output." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-flaky-plugin-flaky-test-detection/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="flaky Plugin: Find Flaky Tests and Check What Is Real" />
+  <meta name="twitter:description" content="MiniCI flaky plugin Beta (Pro) flags flaky-test patterns in CI reports and test code. Its run retry turns a flake into a pass, so read its output." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="flaky tests" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "flaky Plugin: Find Flaky Tests and Check What Is Real", "name": "flaky Plugin: Find Flaky Tests and Check What Is Real", "description": "MiniCI flaky plugin Beta (Pro) flags flaky-test patterns in CI reports and test code. Its run retry turns a flake into a pass, so read its output.", "abstract": "MiniCI flaky plugin Beta (Pro) flags flaky-test patterns in CI reports and test code. Its run retry turns a flake into a pass, so read its output.", "url": "https://minici.dev/blog/minici-flaky-plugin-flaky-test-detection/", "mainEntityOfPage": "https://minici.dev/blog/minici-flaky-plugin-flaky-test-detection/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "flaky tests", "flaky test detection", "MiniCI plugins", "CI cost report"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "flaky tests"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "flaky Plugin: Find Flaky Tests and Check What Is Real", "item": "https://minici.dev/blog/minici-flaky-plugin-flaky-test-detection/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What makes a test flaky?", "acceptedAnswer": {"@type": "Answer", "text": "A flaky test passes and fails on identical code. The usual causes are shared state between tests, timing assumptions, unseeded randomness, and test order. The fix goes in the test or its setup."}}, {"@type": "Question", "name": "Does the audit change my test files?", "acceptedAnswer": {"@type": "Answer", "text": "Not with --tier 1 or --tier 3, as far as my check showed. With --fix, the plugin writes auto-heal patches and a quarantine manifest under .minici/. Read the patch before you apply any part of it."}}, {"@type": "Question", "name": "Will running the retry make my CI greener?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, and that is the risk. A retry that passes turns a red job into a green one with exit code 0. Use run to find which tests need repair, keep its HEALED lines in the log, and fix the test instead of relying on the retry."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

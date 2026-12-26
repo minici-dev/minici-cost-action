@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>minici cloud-sync: Trend Ledger and Policy Gate | MiniCI Engineering</title>
-  <meta name="description" content="What minici cloud-sync sends to the trend ledger, field by field, and how --enforce-policy decides whether a pull request fails CI." />
-  <meta name="keywords" content="minici cloud-sync, CI cost trend ledger, CI cost policy gate, pull request cost delta" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-cloud-sync-trend-ledger-and-policy-gate/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="minici cloud-sync: Trend Ledger and Policy Gate" />
-  <meta property="og:description" content="What minici cloud-sync sends to the trend ledger, field by field, and how --enforce-policy decides whether a pull request fails CI." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-cloud-sync-trend-ledger-and-policy-gate/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici cloud-sync: Trend Ledger and Policy Gate", "description": "What minici cloud-sync sends to the trend ledger, field by field, and how --enforce-policy decides whether a pull request fails CI.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-cloud-sync-trend-ledger-and-policy-gate/", "keywords": "minici cloud-sync, CI cost trend ledger, CI cost policy gate, pull request cost delta"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="What minici cloud-sync sends to the trend ledger, field by field, and how --enforce-policy decides whether a pull request fails CI." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, GitHub Actions telemetry, CI run history analysis, pull request cost, PR cost diff, CI cost per pull request" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-cloud-sync-trend-ledger-and-policy-gate/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI cloud-sync: Trend Ledger and PR Policy Gate" />
+  <meta property="og:description" content="What minici cloud-sync sends to the trend ledger, field by field, and how --enforce-policy decides whether a pull request fails CI." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-cloud-sync-trend-ledger-and-policy-gate/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="MiniCI cloud-sync: Trend Ledger and PR Policy Gate" />
+  <meta name="twitter:description" content="What minici cloud-sync sends to the trend ledger, field by field, and how --enforce-policy decides whether a pull request fails CI." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="GitHub Actions telemetry" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI cloud-sync: Trend Ledger and PR Policy Gate", "name": "MiniCI cloud-sync: Trend Ledger and PR Policy Gate", "description": "What minici cloud-sync sends to the trend ledger, field by field, and how --enforce-policy decides whether a pull request fails CI.", "abstract": "What minici cloud-sync sends to the trend ledger, field by field, and how --enforce-policy decides whether a pull request fails CI.", "url": "https://minici.dev/blog/minici-cloud-sync-trend-ledger-and-policy-gate/", "mainEntityOfPage": "https://minici.dev/blog/minici-cloud-sync-trend-ledger-and-policy-gate/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "GitHub Actions telemetry", "CI run history analysis", "pull request cost", "PR cost diff", "CI cost per pull request"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "GitHub Actions telemetry"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "MiniCI cloud-sync: Trend Ledger and PR Policy Gate", "item": "https://minici.dev/blog/minici-cloud-sync-trend-ledger-and-policy-gate/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What exactly does minici cloud-sync send?", "acceptedAnswer": {"@type": "Answer", "text": "Twelve fields: the repository name, provider, branch, commit SHA, expanded job count, billed minutes per run, three monthly cost figures, cost per merged pull request, a spend anomaly flag, and a monthly pull request delta. It sends no workflow files, source code, or HTML report."}}, {"@type": "Question", "name": "Does --enforce-policy block a pull request when the upload fails?", "acceptedAnswer": {"@type": "Answer", "text": "No. A failed request prints nothing and exits 0, so the pull request passes. Only a successful response that contains the exceeded flag exits 1."}}, {"@type": "Question", "name": "Do I need --compare-to for the policy gate?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Without it the CLI sends 0.00 as the pull request delta, so the gate has nothing to test against the threshold. Point --compare-to at the base branch, such as origin/main."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

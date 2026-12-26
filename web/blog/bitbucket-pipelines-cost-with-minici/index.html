@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bitbucket Pipelines Cost per Pull Request with MiniCI | MiniCI Engineering</title>
-  <meta name="description" content="Price Bitbucket Pipelines steps by size, from 1x to 32x, and see what a pull request adds. Sample file, real output, and a YAML anchor gap." />
-  <meta name="keywords" content="Bitbucket Pipelines cost, Bitbucket Pipelines pricing per minute, Bitbucket pull request CI cost, bitbucket-pipelines.yml size" />
-  <link rel="canonical" href="https://minici.dev/blog/bitbucket-pipelines-cost-with-minici/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="Bitbucket Pipelines Cost per Pull Request with MiniCI" />
-  <meta property="og:description" content="Price Bitbucket Pipelines steps by size, from 1x to 32x, and see what a pull request adds. Sample file, real output, and a YAML anchor gap." />
-  <meta property="og:url" content="https://minici.dev/blog/bitbucket-pipelines-cost-with-minici/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Bitbucket Pipelines Cost per Pull Request with MiniCI", "description": "Price Bitbucket Pipelines steps by size, from 1x to 32x, and see what a pull request adds. Sample file, real output, and a YAML anchor gap.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/bitbucket-pipelines-cost-with-minici/", "keywords": "Bitbucket Pipelines cost, Bitbucket Pipelines pricing per minute, Bitbucket pull request CI cost, bitbucket-pipelines.yml size"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="Price Bitbucket Pipelines steps by size, from 1x to 32x, and see what a pull request adds. Sample file, real output, and a YAML anchor gap." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, Bitbucket Pipelines cost, pull request cost, PR cost diff, CI cost per pull request, CI pricing catalog, GitHub Actions rates" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/bitbucket-pipelines-cost-with-minici/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="What a Bitbucket Pipelines Pull Request Adds to Your Bill" />
+  <meta property="og:description" content="Price Bitbucket Pipelines steps by size, from 1x to 32x, and see what a pull request adds. Sample file, real output, and a YAML anchor gap." />
+  <meta property="og:url" content="https://minici.dev/blog/bitbucket-pipelines-cost-with-minici/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="What a Bitbucket Pipelines Pull Request Adds to Your Bill" />
+  <meta name="twitter:description" content="Price Bitbucket Pipelines steps by size, from 1x to 32x, and see what a pull request adds. Sample file, real output, and a YAML anchor gap." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="Bitbucket Pipelines cost" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "What a Bitbucket Pipelines Pull Request Adds to Your Bill", "name": "What a Bitbucket Pipelines Pull Request Adds to Your Bill", "description": "Price Bitbucket Pipelines steps by size, from 1x to 32x, and see what a pull request adds. Sample file, real output, and a YAML anchor gap.", "abstract": "Price Bitbucket Pipelines steps by size, from 1x to 32x, and see what a pull request adds. Sample file, real output, and a YAML anchor gap.", "url": "https://minici.dev/blog/bitbucket-pipelines-cost-with-minici/", "mainEntityOfPage": "https://minici.dev/blog/bitbucket-pipelines-cost-with-minici/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "Bitbucket Pipelines cost", "pull request cost", "PR cost diff", "CI cost per pull request", "CI pricing catalog", "GitHub Actions rates"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "Bitbucket Pipelines cost"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "What a Bitbucket Pipelines Pull Request Adds to Your Bill", "item": "https://minici.dev/blog/bitbucket-pipelines-cost-with-minici/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How much does a Bitbucket Pipelines minute cost?", "acceptedAnswer": {"@type": "Answer", "text": "According to site/pricing/bitbucket.csv, a 1x step is $0.01 per minute, 2x is $0.02, 4x is $0.04, 8x is $0.08, and 16x is $0.16. The 24x and 32x sizes are $0.24 and $0.32 on the standard plan. Plan allowances are separate: 50 free minutes, 2,500 on standard, 3,500 on premium, and $10 for each extra 1,000 minutes."}}, {"@type": "Question", "name": "Does MiniCI handle Bitbucket YAML anchors?", "acceptedAnswer": {"@type": "Answer", "text": "Only partly. It counts aliased steps, but it does not read their name or size from the definitions: block, so they bill at the 1x rate. Expand them into full step blocks and compare the total with the expanded file before you rely on the number."}}, {"@type": "Question", "name": "Can MiniCI post a cost note on a Bitbucket pull request?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. minici comment bitbucket --post posts a sticky note using BITBUCKET_TOKEN or BITBUCKET_ACCESS_TOKEN. Without a token it prints a warning and does not post."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

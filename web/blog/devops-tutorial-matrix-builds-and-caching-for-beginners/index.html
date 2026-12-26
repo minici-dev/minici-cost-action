@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Matrix Builds and Caching for Beginners | MiniCI Engineering</title>
-  <meta name="description" content="What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation." />
-  <meta name="keywords" content="GitHub Actions matrix, GitHub Actions cache, GitHub Actions matrix cost, GitHub Actions dependency caching" />
-  <link rel="canonical" href="https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="Matrix Builds and Caching for Beginners" />
-  <meta property="og:description" content="What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation." />
-  <meta property="og:url" content="https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Matrix Builds and Caching for Beginners", "description": "What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/", "keywords": "GitHub Actions matrix, GitHub Actions cache, GitHub Actions matrix cost, GitHub Actions dependency caching"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, GitHub Actions matrix builds, matrix cost, GitHub Actions caching, dependency cache" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="Matrix Builds and Caching for Beginners: Time and Cost" />
+  <meta property="og:description" content="What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation." />
+  <meta property="og:url" content="https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Matrix Builds and Caching for Beginners: Time and Cost" />
+  <meta name="twitter:description" content="What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="GitHub Actions matrix builds" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "Matrix Builds and Caching for Beginners: Time and Cost", "name": "Matrix Builds and Caching for Beginners: Time and Cost", "description": "What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation.", "abstract": "What a GitHub Actions matrix is, how it multiplies jobs, and how caching changes time and cost, with a small workflow and a hand calculation.", "url": "https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/", "mainEntityOfPage": "https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "GitHub Actions matrix builds", "matrix cost", "GitHub Actions caching", "dependency cache"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "GitHub Actions matrix builds"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "Matrix Builds and Caching for Beginners: Time and Cost", "item": "https://minici.dev/blog/devops-tutorial-matrix-builds-and-caching-for-beginners/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does a bigger matrix always cost more?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, per run, because every combination bills its own minutes. It does not always take longer, because the combinations run in parallel. Time and cost move separately, so track both."}}, {"@type": "Question", "name": "Will a cache always make my build faster?", "acceptedAnswer": {"@type": "Answer", "text": "No. The first run on a new key is cold, and a small install gains little. Measure one cold and one cached run before you count on it."}}, {"@type": "Question", "name": "Can I turn a cache off?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Remove the cache: line, or set it to false where the action supports that option. The repo's parser treats an explicit cache: false as no cache (crates/minici/src/engine.rs, line 1408)."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

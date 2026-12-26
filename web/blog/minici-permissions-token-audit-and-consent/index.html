@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>minici permissions: Token Audit and Consent | MiniCI Engineering</title>
-  <meta name="description" content="What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text." />
-  <meta name="keywords" content="CI token least privilege, GitHub token read-only audit, minici permissions, CI credential consent" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-permissions-token-audit-and-consent/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="minici permissions: Token Audit and Consent" />
-  <meta property="og:description" content="What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-permissions-token-audit-and-consent/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici permissions: Token Audit and Consent", "description": "What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-permissions-token-audit-and-consent/", "keywords": "CI token least privilege, GitHub token read-only audit, minici permissions, CI credential consent"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, CI security, token permissions, least privilege CI" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-permissions-token-audit-and-consent/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici permissions: What the Token Audit Proves and What It Doesn&#x27;t" />
+  <meta property="og:description" content="What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-permissions-token-audit-and-consent/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="minici permissions: What the Token Audit Proves and What It Doesn&#x27;t" />
+  <meta name="twitter:description" content="What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="CI security" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici permissions: What the Token Audit Proves and What It Doesn't", "name": "minici permissions: What the Token Audit Proves and What It Doesn't", "description": "What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text.", "abstract": "What minici permissions checks on a CI token, what it cannot prove, and how consent controls ambient credentials. Based on the source and help text.", "url": "https://minici.dev/blog/minici-permissions-token-audit-and-consent/", "mainEntityOfPage": "https://minici.dev/blog/minici-permissions-token-audit-and-consent/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "CI security", "token permissions", "least privilege CI"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "CI security"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "minici permissions: What the Token Audit Proves and What It Doesn't", "item": "https://minici.dev/blog/minici-permissions-token-audit-and-consent/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does this prove my token is read-only?", "acceptedAnswer": {"@type": "Answer", "text": "It proves less than the name suggests. It shows the scopes GitHub reports and flags write-capable ones. Issue the token with read permissions only, then confirm check --enforce passes."}}, {"@type": "Question", "name": "Will the audit ever change anything in my repository?", "acceptedAnswer": {"@type": "Answer", "text": "No. It makes GET requests and writes no files. Only consent grant, consent revoke, and an always answer at the consent prompt write, and only to ~/.minici/consent.json."}}, {"@type": "Question", "name": "Why does my --enforce gate pass when the token has write access?", "acceptedAnswer": {"@type": "Answer", "text": "Most likely the gate ran with --offline. Offline mode does not probe, so it sees no scopes. Run the gate in live mode, and check that MINICI_ASSUMED_TOKEN_SCOPES is not set in the job environment."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

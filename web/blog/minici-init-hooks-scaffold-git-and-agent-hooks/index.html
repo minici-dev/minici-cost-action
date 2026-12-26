@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>minici init-hooks: Agent Hooks and CI Cost Setup | MiniCI Engineering</title>
-  <meta name="description" content="minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first." />
-  <meta name="keywords" content="minici init-hooks, AI coding agent hooks, GitHub Actions cost workflow, MCP config CI cost" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="minici init-hooks: Agent Hooks and CI Cost Setup" />
-  <meta property="og:description" content="minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici init-hooks: Agent Hooks and CI Cost Setup", "description": "minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/", "keywords": "minici init-hooks, AI coding agent hooks, GitHub Actions cost workflow, MCP config CI cost"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, AI coding agents, MCP server, AI-generated pull requests" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici init-hooks: Scaffold Agent Hooks and a Cost Workflow" />
+  <meta property="og:description" content="minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="minici init-hooks: Scaffold Agent Hooks and a Cost Workflow" />
+  <meta name="twitter:description" content="minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="AI coding agents" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici init-hooks: Scaffold Agent Hooks and a Cost Workflow", "name": "minici init-hooks: Scaffold Agent Hooks and a Cost Workflow", "description": "minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first.", "abstract": "minici init-hooks writes 16 files: agent hooks, MCP entries, skills and a GitHub workflow. Which three it overwrites, and what to review first.", "url": "https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/", "mainEntityOfPage": "https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "AI coding agents", "MCP server", "AI-generated pull requests"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "AI coding agents"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "minici init-hooks: Scaffold Agent Hooks and a Cost Workflow", "item": "https://minici.dev/blog/minici-init-hooks-scaffold-git-and-agent-hooks/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Will init-hooks overwrite my existing files?", "acceptedAnswer": {"@type": "Answer", "text": "Three of them, yes: .minici/hooks.json, .mcp.json and .github/workflows/minici-cost.yml. The rest are written only when missing. Commit first, so git diff shows exactly what changed."}}, {"@type": "Question", "name": "Does it add a git pre-commit hook to every repository?", "acceptedAnswer": {"@type": "Answer", "text": "No. It adds one only when .git is a folder and no pre-commit hook exists. A linked git worktree has a .git file instead of a folder, so it gets no hook."}}, {"@type": "Question", "name": "Which tools does it set up?", "acceptedAnswer": {"@type": "Answer", "text": "Claude Code (.claude), Cursor (.cursor), VS Code (.vscode), and skill folders under .agents and .github for the other agents named in the source comments (crates/minici/src/main.rs, lines 1347 to 1349)."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

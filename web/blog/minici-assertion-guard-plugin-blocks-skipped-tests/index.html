@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>assertion-guard plugin: catch skipped and weakened tests | MiniCI Engineering</title>
-  <meta name="description" content="MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict." />
-  <meta name="keywords" content="detect skipped tests in pull request, AI agent test tampering, assertion removal detection, minici guard" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="assertion-guard plugin: catch skipped and weakened tests" />
-  <meta property="og:description" content="MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "assertion-guard plugin: catch skipped and weakened tests", "description": "MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/", "keywords": "detect skipped tests in pull request, AI agent test tampering, assertion removal detection, minici guard"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, AI test cheating, assertion guard, skipped tests, MiniCI plugins, pull request cost, PR cost diff, CI cost per pull request" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="assertion-guard Plugin: Catch Skipped and Weakened Tests Early" />
+  <meta property="og:description" content="MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="assertion-guard Plugin: Catch Skipped and Weakened Tests Early" />
+  <meta name="twitter:description" content="MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="AI test cheating" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "assertion-guard Plugin: Catch Skipped and Weakened Tests Early", "name": "assertion-guard Plugin: Catch Skipped and Weakened Tests Early", "description": "MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict.", "abstract": "MiniCI assertion-guard plugin (GA, Free) scans a git diff for skipped tests and removed or weakened assertions, and exits 1 under --strict.", "url": "https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/", "mainEntityOfPage": "https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "AI test cheating", "assertion guard", "skipped tests", "MiniCI plugins", "pull request cost", "PR cost diff", "CI cost per pull request"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "AI test cheating"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "assertion-guard Plugin: Catch Skipped and Weakened Tests Early", "item": "https://minici.dev/blog/minici-assertion-guard-plugin-blocks-skipped-tests/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can I run it before a commit?", "acceptedAnswer": {"@type": "Answer", "text": "The plugin's help lists a --hook option for pre-commit and agent hooks, and an init-hooks subcommand that installs them. I did not test either one for this post, and I did not run init-hooks because it writes files."}}, {"@type": "Question", "name": "What does a blocked pull request look like?", "acceptedAnswer": {"@type": "Answer", "text": "Use --format markdown to get a receipt you can paste into a comment. The table view lists each finding with its file and line. When no test file changed, the markdown receipt is two lines: a marker comment and a status line."}}, {"@type": "Question", "name": "Is this the same as mutation testing?", "acceptedAnswer": {"@type": "Answer", "text": "No. Mutation testing changes your code and runs your tests to see which changes survive. This check reads the diff text and counts skips and assertions. The two catch different things, so use mutation testing where its cost is justified and this check on every pull request."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

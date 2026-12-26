@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>bisector plugin: find the commit that broke main | MiniCI Engineering</title>
-  <meta name="description" content="MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits." />
-  <meta name="keywords" content="git bisect automation, find regression commit, merge queue bisect, binary search commit history" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="bisector plugin: find the commit that broke main" />
-  <meta property="og:description" content="MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "bisector plugin: find the commit that broke main", "description": "MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/", "keywords": "git bisect automation, find regression commit, merge queue bisect, binary search commit history"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, git bisect automation, regression commit, CI log triage, root cause analysis, failed CI logs, MiniCI plugins, offline CI cost analysis, zero-egress CI" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="bisector Plugin: Find the Commit That Broke Main" />
+  <meta property="og:description" content="MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="bisector Plugin: Find the Commit That Broke Main" />
+  <meta name="twitter:description" content="MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="git bisect automation" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "bisector Plugin: Find the Commit That Broke Main", "name": "bisector Plugin: Find the Commit That Broke Main", "description": "MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits.", "abstract": "MiniCI bisector plugin Beta (Pro) finds a regression commit by binary search, using about log2(N) test runs. Learn the modes and their limits.", "url": "https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/", "mainEntityOfPage": "https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "git bisect automation", "regression commit", "CI log triage", "root cause analysis", "failed CI logs", "MiniCI plugins", "offline CI cost analysis", "zero-egress CI"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "git bisect automation"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "bisector Plugin: Find the Commit That Broke Main", "item": "https://minici.dev/blog/minici-bisector-plugin-find-regression-commit/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What is a merge-tree?", "acceptedAnswer": {"@type": "Answer", "text": "git merge-tree --write-tree merges two commits and writes the result as a tree object, without touching your working folder."}}, {"@type": "Question", "name": "Why does a bisect need only about log2(N) runs?", "acceptedAnswer": {"@type": "Answer", "text": "Each run halves the candidates. Two runs leave a quarter, three leave an eighth. Since 2 to the power of 10 is 1,024, ten runs cover 1,000 commits."}}, {"@type": "Question", "name": "Can I run it on every merge?", "acceptedAnswer": {"@type": "Answer", "text": "Run it after a red build, on the range between the last green and the first red commit. Running it on every merge spends CI time on searches you may not need."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MiniCI shrink: verified CI workflow optimizations | MiniCI Engineering</title>
-  <meta name="description" content="Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply." />
-  <meta name="keywords" content="GitHub Actions optimization, CI workflow cost reduction, GitHub Actions timeout-minutes, GitHub Actions concurrency cancel-in-progress" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="MiniCI shrink: verified CI workflow optimizations" />
-  <meta property="og:description" content="Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI shrink: verified CI workflow optimizations", "description": "Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/", "keywords": "GitHub Actions optimization, CI workflow cost reduction, GitHub Actions timeout-minutes, GitHub Actions concurrency cancel-in-progress"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, timeout-minutes, concurrency cancel-in-progress, GitHub Actions workflow optimization" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="MiniCI shrink: Verified Workflow Cuts Before You Merge" />
+  <meta property="og:description" content="Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="MiniCI shrink: Verified Workflow Cuts Before You Merge" />
+  <meta name="twitter:description" content="Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="timeout-minutes" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "MiniCI shrink: Verified Workflow Cuts Before You Merge", "name": "MiniCI shrink: Verified Workflow Cuts Before You Merge", "description": "Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply.", "abstract": "Run MiniCI shrink as a plan first. See verified before and after compute, storage and timeout numbers for a real repo, then decide what to apply.", "url": "https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/", "mainEntityOfPage": "https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "timeout-minutes", "concurrency cancel-in-progress", "GitHub Actions workflow optimization"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "timeout-minutes"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "MiniCI shrink: Verified Workflow Cuts Before You Merge", "item": "https://minici.dev/blog/minici-shrink-verified-workflow-optimizations/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does minici shrink change my repository when I run it?", "acceptedAnswer": {"@type": "Answer", "text": "Not in a plan run. Without --apply, --write or --out-file, it prints the receipt and leaves your workflow files alone. It uses a temporary copy under the system temp directory and deletes it before returning."}}, {"@type": "Question", "name": "What does --suggest-pr change?", "acceptedAnswer": {"@type": "Answer", "text": "Nothing in your repository. It formats the same edits as GitHub suggestion blocks, so a reviewer can accept each one from the pull request page."}}, {"@type": "Question", "name": "Is the verified number a forecast of my next invoice?", "acceptedAnswer": {"@type": "Answer", "text": "No. It is the cost model's before and after for the same workflows, useful for ranking edits. Your invoice depends on real run volume, runner prices and your plan, which the receipt does not see."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

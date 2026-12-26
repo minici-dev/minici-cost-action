@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>tia plugin: run only the tests a change reaches | MiniCI Engineering</title>
-  <meta name="description" content="MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first." />
-  <meta name="keywords" content="test impact analysis, run only affected tests, CI test selection, pytest test selection" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="tia plugin: run only the tests a change reaches" />
-  <meta property="og:description" content="MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "tia plugin: run only the tests a change reaches", "description": "MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/", "keywords": "test impact analysis, run only affected tests, CI test selection, pytest test selection"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, test impact analysis, run only affected tests, MiniCI plugins" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="tia Plugin: Run Only the Tests a Change Can Reach" />
+  <meta property="og:description" content="MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="tia Plugin: Run Only the Tests a Change Can Reach" />
+  <meta name="twitter:description" content="MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="test impact analysis" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "tia Plugin: Run Only the Tests a Change Can Reach", "name": "tia Plugin: Run Only the Tests a Change Can Reach", "description": "MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first.", "abstract": "MiniCI tia plugin Beta (Enterprise) maps changed files to the tests that can reach them and runs only that set. Check the base ref first.", "url": "https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/", "mainEntityOfPage": "https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "test impact analysis", "run only affected tests", "MiniCI plugins"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "test impact analysis"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "tia Plugin: Run Only the Tests a Change Can Reach", "item": "https://minici.dev/blog/minici-tia-plugin-test-impact-analysis/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is it safe to skip tests with this plugin?", "acceptedAnswer": {"@type": "Answer", "text": "Not without measurement. Run the full suite on a schedule, compare its failures with the selected run for a few weeks, and only then make the selected run a merge gate. In the job, fail the build when the output contains Skipped, so a bad base ref cannot pass silently."}}, {"@type": "Question", "name": "Which test frameworks does it support?", "acceptedAnswer": {"@type": "Answer", "text": "trace-command generates commands for pytest, vitest, jest, go, cargo, audithook, and ebpf. Verify your framework on a test branch first."}}, {"@type": "Question", "name": "Does it need root?", "acceptedAnswer": {"@type": "Answer", "text": "The doctor report checks for root or CAP_BPF, which the eBPF tier needs. Run minici-tia doctor on your runner and read which tiers it reports as active."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

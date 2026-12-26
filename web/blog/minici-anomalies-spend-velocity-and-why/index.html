@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>minici anomalies: Spend Velocity and Quota Signals | MiniCI Engineering</title>
-  <meta name="description" content="Read CI spend velocity, quota exhaustion and timeout exposure with minici anomalies (alias: why). Thresholds from the source, real local output." />
-  <meta name="keywords" content="CI spend anomaly alert, GitHub Actions spend velocity, timeout-minutes cost, GitHub Actions free minutes quota" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-anomalies-spend-velocity-and-why/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="minici anomalies: Spend Velocity and Quota Signals" />
-  <meta property="og:description" content="Read CI spend velocity, quota exhaustion and timeout exposure with minici anomalies (alias: why). Thresholds from the source, real local output." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-anomalies-spend-velocity-and-why/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici anomalies: Spend Velocity and Quota Signals", "description": "Read CI spend velocity, quota exhaustion and timeout exposure with minici anomalies (alias: why). Thresholds from the source, real local output.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-anomalies-spend-velocity-and-why/", "keywords": "CI spend anomaly alert, GitHub Actions spend velocity, timeout-minutes cost, GitHub Actions free minutes quota"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="Read CI spend velocity, quota exhaustion and timeout exposure with minici anomalies (alias: why). Thresholds from the source, real local output." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, timeout-minutes, concurrency cancel-in-progress, GitHub Actions workflow optimization, CI spend anomaly detection" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-anomalies-spend-velocity-and-why/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici anomalies: Spend Velocity, Timeouts and Quota Signals" />
+  <meta property="og:description" content="Read CI spend velocity, quota exhaustion and timeout exposure with minici anomalies (alias: why). Thresholds from the source, real local output." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-anomalies-spend-velocity-and-why/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="minici anomalies: Spend Velocity, Timeouts and Quota Signals" />
+  <meta name="twitter:description" content="Read CI spend velocity, quota exhaustion and timeout exposure with minici anomalies (alias: why). Thresholds from the source, real local output." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="timeout-minutes" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici anomalies: Spend Velocity, Timeouts and Quota Signals", "name": "minici anomalies: Spend Velocity, Timeouts and Quota Signals", "description": "Read CI spend velocity, quota exhaustion and timeout exposure with minici anomalies (alias: why). Thresholds from the source, real local output.", "abstract": "Read CI spend velocity, quota exhaustion and timeout exposure with minici anomalies (alias: why). Thresholds from the source, real local output.", "url": "https://minici.dev/blog/minici-anomalies-spend-velocity-and-why/", "mainEntityOfPage": "https://minici.dev/blog/minici-anomalies-spend-velocity-and-why/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "timeout-minutes", "concurrency cancel-in-progress", "GitHub Actions workflow optimization", "CI spend anomaly detection"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "timeout-minutes"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "minici anomalies: Spend Velocity, Timeouts and Quota Signals", "item": "https://minici.dev/blog/minici-anomalies-spend-velocity-and-why/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "What does the 1.50x alert compare?", "acceptedAnswer": {"@type": "Answer", "text": "It compares run counts: the average runs per day over the last 7 days, against the average runs per day over the 23 days before that. A ratio of 1.50 or more, with at least 5 runs, raises the alert. The same ratio then scales the month-end projection."}}, {"@type": "Question", "name": "Why does my quota show exhaustion on day 1?", "acceptedAnswer": {"@type": "Answer", "text": "Because the projected pool minutes are far larger than the included pool. In this repository, the weighted monthly minutes come to about 160,000 against a 2,000-minute pool, and the formula's 3 percent floor on the month fraction puts the day at 1. The macOS weighting drives most of that number, so check the job rows in the breakdown before you act on it."}}, {"@type": "Question", "name": "Is the timeout figure a cost I will pay?", "acceptedAnswer": {"@type": "Answer", "text": "No. It is what a job without timeout-minutes costs if it runs to the platform maximum once. Setting a timeout per job caps the exposure, and minici shrink can suggest the change."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

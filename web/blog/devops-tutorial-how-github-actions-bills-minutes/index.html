@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>How GitHub Actions Bills Minutes: Beginner Tutorial | MiniCI Engineering</title>
-  <meta name="description" content="Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand." />
-  <meta name="keywords" content="how GitHub Actions bills minutes, GitHub Actions per-minute rate, GitHub Actions public repo free, GitHub Actions included minutes" />
-  <link rel="canonical" href="https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="How GitHub Actions Bills Minutes: Beginner Tutorial" />
-  <meta property="og:description" content="Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand." />
-  <meta property="og:url" content="https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "How GitHub Actions Bills Minutes: Beginner Tutorial", "description": "Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/", "keywords": "how GitHub Actions bills minutes, GitHub Actions per-minute rate, GitHub Actions public repo free, GitHub Actions included minutes"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, GitHub Actions runners, self-hosted runners, Blacksmith, Depot, WarpBuild, Namespace runners" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="How GitHub Actions Bills Minutes: A Beginner&#x27;s Tutorial" />
+  <meta property="og:description" content="Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand." />
+  <meta property="og:url" content="https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="How GitHub Actions Bills Minutes: A Beginner&#x27;s Tutorial" />
+  <meta name="twitter:description" content="Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="GitHub Actions runners" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "How GitHub Actions Bills Minutes: A Beginner's Tutorial", "name": "How GitHub Actions Bills Minutes: A Beginner's Tutorial", "description": "Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand.", "abstract": "Learn how GitHub Actions bills minutes: per-job rounding, runner rates, public versus private repos, and a worked calculation you can redo by hand.", "url": "https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/", "mainEntityOfPage": "https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "GitHub Actions runners", "self-hosted runners", "Blacksmith", "Depot", "WarpBuild", "Namespace runners"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "GitHub Actions runners"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "How GitHub Actions Bills Minutes: A Beginner's Tutorial", "item": "https://minici.dev/blog/devops-tutorial-how-github-actions-bills-minutes/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Why does my invoice differ from the estimate?", "acceptedAnswer": {"@type": "Answer", "text": "The estimate uses an assumed run count, and the invoice uses your real one. Redo the three steps above with your count from the billing usage page."}}, {"@type": "Question", "name": "Do failed jobs cost money?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. You pay for the minutes they used, rounded up per job. A job that fails early is cheap, and one that fails after a long test run is not."}}, {"@type": "Question", "name": "Is a public repository always free?", "acceptedAnswer": {"@type": "Answer", "text": "Not entirely. Standard hosted runners in public repositories are free, but larger runners are billed (docs/pricing-sources/github-actions-billing.txt, line 23). Check the storage rules for your case on the provider's page."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>

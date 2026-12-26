@@ -4,16 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>minici sync: Telemetry and Billing CSV Import | MiniCI Engineering</title>
-  <meta name="description" content="How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based." />
-  <meta name="keywords" content="GitHub Actions telemetry, billing CSV CI cost, minici sync, ETag cache GitHub API" />
-  <link rel="canonical" href="https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/" />
   <link rel="icon" type="image/svg+xml" href="/minici-icon.svg" />
-  <meta property="og:type" content="article" />
-  <meta property="og:title" content="minici sync: Telemetry and Billing CSV Import" />
-  <meta property="og:description" content="How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based." />
-  <meta property="og:url" content="https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/" />
-  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
-  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici sync: Telemetry and Billing CSV Import", "description": "How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based.", "datePublished": "2026-12-25", "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev"}, "url": "https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/", "keywords": "GitHub Actions telemetry, billing CSV CI cost, minici sync, ETag cache GitHub API"}</script>
   <style>
 :root {
   --bg: #07090e; --card: #0d121b; --card-alt: #121926; --border: #1e293b;
@@ -56,6 +47,38 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 34px 0; }
 .card-post h2 { border: 0; margin: 10px 0 8px; padding: 0; font-size: 1.32rem; color: var(--text); }
 footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 </style>
+<!-- seo:start -->
+  <meta name="description" content="How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based." />
+  <meta name="keywords" content="GitHub Actions cost, CI/CD cost, reduce GitHub Actions bill, GitHub Actions pricing, CI cost optimization, CI/CD FinOps, MiniCI, GitHub Actions caching, dependency cache, GitHub Actions telemetry, CI run history analysis" />
+  <meta name="author" content="MiniCI" />
+  <meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+  <link rel="canonical" href="https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/" />
+  <meta property="og:site_name" content="MiniCI Engineering Blog" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:type" content="article" />
+  <meta property="og:title" content="minici sync: Run Telemetry and Billing CSV Imports" />
+  <meta property="og:description" content="How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based." />
+  <meta property="og:url" content="https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="minici sync: Run Telemetry and Billing CSV Imports" />
+  <meta name="twitter:description" content="How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png" />
+  <meta property="article:published_time" content="2026-12-25" />
+  <meta property="article:author" content="MiniCI" />
+  <meta property="article:section" content="CI/CD FinOps" />
+  <meta property="article:tag" content="GitHub Actions cost" />
+  <meta property="article:tag" content="CI/CD cost" />
+  <meta property="article:tag" content="reduce GitHub Actions bill" />
+  <meta property="article:tag" content="GitHub Actions pricing" />
+  <meta property="article:tag" content="CI cost optimization" />
+  <meta property="article:tag" content="CI/CD FinOps" />
+  <meta property="article:tag" content="MiniCI" />
+  <meta property="article:tag" content="GitHub Actions caching" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "TechArticle", "headline": "minici sync: Run Telemetry and Billing CSV Imports", "name": "minici sync: Run Telemetry and Billing CSV Imports", "description": "How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based.", "abstract": "How minici sync pulls CI run telemetry with ETag caching, or imports a billing CSV, into one lock file that breakdown reads. Source-based.", "url": "https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/", "mainEntityOfPage": "https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/", "inLanguage": "en", "keywords": ["GitHub Actions cost", "CI/CD cost", "reduce GitHub Actions bill", "GitHub Actions pricing", "CI cost optimization", "CI/CD FinOps", "MiniCI", "GitHub Actions caching", "dependency cache", "GitHub Actions telemetry", "CI run history analysis"], "author": {"@type": "Organization", "name": "MiniCI", "url": "https://github.com/minici-dev"}, "publisher": {"@type": "Organization", "name": "MiniCI", "url": "https://minici.dev", "logo": {"@type": "ImageObject", "url": "https://minici.dev/minici-icon-512.png"}}, "image": "https://raw.githubusercontent.com/minici-dev/minici-cost-action/main/web/social-preview-1280x640.png", "isPartOf": {"@type": "Blog", "name": "MiniCI Engineering Blog", "url": "https://minici.dev/blog/"}, "datePublished": "2026-12-25", "dateModified": "2026-12-25", "about": [{"@type": "Thing", "name": "GitHub Actions cost"}, {"@type": "Thing", "name": "CI/CD cost"}, {"@type": "Thing", "name": "reduce GitHub Actions bill"}, {"@type": "Thing", "name": "GitHub Actions pricing"}, {"@type": "Thing", "name": "CI cost optimization"}, {"@type": "Thing", "name": "CI/CD FinOps"}, {"@type": "Thing", "name": "MiniCI"}, {"@type": "Thing", "name": "GitHub Actions caching"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "MiniCI", "item": "https://minici.dev/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://minici.dev/blog/"}, {"@type": "ListItem", "position": 3, "name": "minici sync: Run Telemetry and Billing CSV Imports", "item": "https://minici.dev/blog/minici-sync-telemetry-and-billing-csv/"}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does sync change anything in the CI provider?", "acceptedAnswer": {"@type": "Answer", "text": "No write request goes to the provider. Every telemetry call goes through one curl helper that sends a GET. Local writes are the lock file, the vendor CSVs under .minici/, the ETag cache, and, for --repo without --path, a cache folder under ~/.minici/cache/repos/. That path also falls back to git clone --depth 1, which is a read, not a GET (crates/minici/src/main.rs, lines 675, 866, and 3927 to 3936). I read this from the source and did not trace it at runtime."}}, {"@type": "Question", "name": "Why does my sync only see 100 runs?", "acceptedAnswer": {"@type": "Answer", "text": "You are probably running without a token, which caps the sample at 100 runs on one page. Set GITHUB_TOKEN or GH_TOKEN to raise it to 1000."}}, {"@type": "Question", "name": "Can I import a billing CSV without any network access?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, with --path. The --billing-csv branch reads a local file and makes no HTTP call. With --repo and no --path, sync first fetches the workflow files over HTTP. Check the totals against the invoice, because column matching is heuristic."}}]}</script>
+<!-- seo:end -->
 </head>
 <body>
   <header>
