@@ -120,7 +120,7 @@ footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84re
 
       <h2>1. GitHub Actions PR Bot: Immediate Pre-Merge Feedback</h2>
       <p>
-        Every time a developer or AI agent pushes code to a Pull Request, MiniCI runs in <code>&lt; 2 ms</code> and updates a sticky GitHub PR comment with exact dollar deltas, matrix impact, and critical-path developer wait time.
+        Every time a developer or AI agent pushes code to a Pull Request, MiniCI runs quickly and updates a sticky GitHub PR comment with exact dollar deltas, matrix impact, and critical-path developer wait time.
       </p>
       <pre><code>name: MiniCI Cost Gate
 on: [pull_request]
@@ -160,7 +160,7 @@ jobs:
       </p>
       <ul>
         <li><code>minici_ask</code>: Natural-language AI FinOps query router (e.g. <em>"How do I reduce our CI spend by 40%?"</em>).</li>
-        <li><code>minici_breakdown</code>: Deep inspection of all 7 CI providers and 227+ runner SKUs in &lt; 2 ms.</li>
+        <li><code>minici_breakdown</code>: Deep inspection of all 7 CI providers and 227+ runner SKUs quickly.</li>
         <li><code>minici_shrink</code>: Comment-preserving matrix deduplication and cancel-in-progress injection.</li>
         <li><code>minici_diff</code>: Compares a Pull Request or Merge Request CI workflow cost against a base branch.</li>
         <li><code>minici_sync_live</code>: Syncs live GitHub Actions telemetry or imports a FOCUS v1.1 billing CSV.</li>

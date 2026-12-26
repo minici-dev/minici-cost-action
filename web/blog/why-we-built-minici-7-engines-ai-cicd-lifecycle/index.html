@@ -131,28 +131,28 @@ footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84re
               <td>PR Authoring / Pre-Push</td>
               <td>Manual yamllint / actionlint</td>
               <td>Rewrites YAML automatically with 100+ FinOps and cache rules, plus live dollar math</td>
-              <td><code>&lt; 1 ms</code></td>
+              <td>—</td>
             </tr>
             <tr>
               <td><strong>2. tia</strong></td>
               <td>Pre-Test Execution</td>
               <td>Re-run entire test suite</td>
               <td>Uses a Rust AST and Linux audit hooks to select only the tests the diff affects</td>
-              <td><code>&lt; 1 ms</code></td>
+              <td>—</td>
             </tr>
             <tr>
               <td><strong>3. hermit</strong></td>
               <td>Test Sandbox &amp; Run</td>
               <td>Flaky retries &amp; sleeps</td>
               <td>Sandboxes the OS clock and RNG, and audits concurrency for deadlocks and leaks</td>
-              <td><code>&lt; 2 ms</code></td>
+              <td>—</td>
             </tr>
             <tr>
               <td><strong>4. assertion-guard</strong></td>
               <td>PR Review Gate</td>
               <td>Slow hours-long mutation testing</td>
               <td>An AST scanner on the diff stops AI agents from weakening assertions</td>
-              <td><code>&lt; 1 ms</code></td>
+              <td>—</td>
             </tr>
             <tr>
               <td><strong>5. flaky</strong></td>
@@ -193,7 +193,7 @@ footer { border-top: 1px solid var(--border); padding: 32px 0; font-size: 0.84re
       <div class="cta-box">
         <div>
           <strong style="color:var(--text);font-size:1.15rem;">Try MiniCI in Your Repo</strong>
-          <p style="margin:4px 0 0;color:var(--muted);font-size:0.9rem;">Sub-millisecond install via curl, brew, or GitHub Action.</p>
+          <p style="margin:4px 0 0;color:var(--muted);font-size:0.9rem;">Quick install via curl, brew, or GitHub Action.</p>
         </div>
         <a href="/#pricing" class="btn">View Plans &amp; Quickstart &rarr;</a>
       </div>
