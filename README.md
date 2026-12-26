@@ -420,12 +420,12 @@ MiniCI's hosted API origin is one config value, defaulting to `https://minici.de
 | GitHub App / Slack manifests (`integrations/*-manifest.json`) | `{{MINICI_API_URL}}` placeholder, substituted before upload: `sed "s#{{MINICI_API_URL}}#$MINICI_API_URL#g" integrations/github-app-manifest.json` | `https://minici.dev` |
 | Blog generator (`tools/build_seo_blog_hub.py`) | `MINICI_API_URL` env var | `https://minici.dev` |
 
-Static pages in `web/` (blog canonicals, `sitemap.xml`, `robots.txt`) hold the literal default origin, since they cannot read env vars. `web/setup-github-app.html` takes its origin from one `MINICI_API_URL` constant at the top of its script.
+The hosted website's pages hold the literal default origin, since they cannot read env vars. They are maintained outside this repository.
 
 Hostnames in use under `minici.dev`:
 
-- `minici.dev` (apex): the one official host. It serves the website (`web/`) and the Worker API through the `routes` in `wrangler.jsonc` (`custom_domain: true`).
-- `www.minici.dev`: 301-redirects to `https://minici.dev` (in `worker.js`).
+- `minici.dev` (apex): the one official host. The hosted website and API are operated separately and are not part of this repository.
+- `www.minici.dev`: 301-redirects to `https://minici.dev`.
 - The L1 report cache (`/v1/report/...`) uses `https://minici.dev/v1/report/...` only as a Cache API key. It is never fetched, so it needs no separate subdomain. There is no `api.` or `cache.` subdomain.
 
 Workspace OAuth and the required Worker/Edge provider configuration are documented in [Workspace OAuth Setup](docs/WORKSPACE_OAUTH_SETUP.md).
