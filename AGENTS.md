@@ -11,7 +11,7 @@
 | **Core Rust CLI & Action** | `/Users/araza/personal/minici-cost-action` | `https://github.com/minici-dev/minici-cost-action.git` (`main`) | Public, Version `0.9.8`, Protected `main` branch. |
 | **Landing Page & Web Assets** | `minici-cost-action/web/` | Cloudflare Static Assets (`./web`) | Live at `https://minici.dev/`. Single source for landing page. |
 | **Cloudflare Edge Worker API** | `minici-cost-action/worker.js` | Cloudflare Workers (`wrangler.jsonc`) | Custom domains: `minici.dev`, `www.minici.dev`. |
-| **Cloudflare Deploy Tool** | `npx wrangler` (v4.177.0) | Account ID: `2900b0b6b1472784f80453b496311011` | Logged in (`raza.aamir01@gmail.com`). |
+| **Cloudflare Deploy Tool** | `npx wrangler` (v4.177.0) | Account ID: `2900b0b6b1472784f80453b496311011` | Logged in (personal account). |
 | **Local LLM Classifier (Ollama)** | `127.0.0.1:11434` | System PID `3170` | Local triage reasoning. |
 | **Local Shim Service (Ollaya)** | `127.0.0.1:11435` | System PID `68784` (`/usr/local/bin/ollaya serve`) | Wire fixture and shim port. |
 | **Jev-Ollaya Bridge** | `~/.local/bin/jev-ollaya-bridge.py` | System PID `85238` | Local routing bridge. |
