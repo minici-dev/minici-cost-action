@@ -13,7 +13,7 @@ Tests all repositories in parallel across:
        `parallelism_cost`, `log_retention_cost`, `cross_region_egress_cost`)
      - Official 2026 GitHub Billing Docs Math (`docs.github.com` 1-min ceiling, 2,000 free mins, 2026 SKU rates)
      - `Infracost v2.19.0`
-     - Golden Baseline Lock (`tests/golden_baseline_10_repos.json` + `docs/GOLDEN_BASELINE_27_REPOS_KPI_AND_PERFORMANCE.md`)
+     - Golden Baseline Lock (`tests/golden_baseline_10_repos.json` + `benchmark_out/GOLDEN_BASELINE_27_REPOS_KPI_AND_PERFORMANCE.md`, generated)
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ DEFAULT_CACHE_DIR = Path.home() / ".minici" / "10-repos-cache"
 FALLBACK_TMP_DIR = Path(tempfile.gettempdir()) / "minici-cost-10-repos"
 FRESH_10_DIR = Path(os.environ.get("MINICI_SNAPSHOT_DIR") or DEFAULT_CACHE_DIR / "world-scale")
 DEFAULT_GOLDEN_BASELINE = REPO_ROOT / "tests" / "golden_baseline_10_repos.json"
-DEFAULT_MARKDOWN_BASELINE = REPO_ROOT / "docs" / "GOLDEN_BASELINE_27_REPOS_KPI_AND_PERFORMANCE.md"
+DEFAULT_MARKDOWN_BASELINE = REPO_ROOT / "benchmark_out" / "GOLDEN_BASELINE_27_REPOS_KPI_AND_PERFORMANCE.md"
 
 TEN_REPOS = [
     ("04_astral-sh__uv", "astral-sh/uv", "Fresh OSS (Rust/Python Packaging)"),
@@ -839,6 +839,7 @@ def main():
     if args.write_locked_baseline or not golden_path.exists():
         golden_path.parent.mkdir(parents=True, exist_ok=True)
         golden_path.write_text(json.dumps(locked_deterministic, indent=2) + "\n")
+        md_path.parent.mkdir(parents=True, exist_ok=True)
         write_markdown_baseline_doc(md_path, results, fresh_results)
         print(f"🔒 Wrote locked 17-repo golden JSON baseline to: {golden_path}")
         print(f"🔒 Wrote locked 17-repo Markdown KPI & Performance baseline to: {md_path}")

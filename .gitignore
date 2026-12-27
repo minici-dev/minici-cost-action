@@ -22,3 +22,6 @@ test_artifacts/casts/*
 *.mp4
 *.env
 launch_packs/
+
+# generated benchmark/baseline reports (not published)
+benchmark_out/
