@@ -428,8 +428,6 @@ Hostnames in use under `minici.dev`:
 - `www.minici.dev`: 301-redirects to `https://minici.dev`.
 - The L1 report cache (`/v1/report/...`) uses `https://minici.dev/v1/report/...` only as a Cache API key. It is never fetched, so it needs no separate subdomain. There is no `api.` or `cache.` subdomain.
 
-Workspace OAuth and the required Worker/Edge provider configuration are documented in [Workspace OAuth Setup](docs/WORKSPACE_OAUTH_SETUP.md).
-
 ## Troubleshooting
 
 | Symptom | Cause & 1-Line Fix |
@@ -482,7 +480,7 @@ Instead of re-serializing YAML ASTs (which destroys comments and formatting), `m
 <details>
 <summary><strong>6. What are the known static-analysis boundaries in offline mode?</strong></summary>
 
-Local reusable workflows (`uses: ./.github/workflows/...`) resolve automatically without double-counting orchestrator jobs. Dynamic runtime matrices (`${{ fromJSON(...) }}`), YAML merge anchors (`<<: *base`), and cross-repository reusable workflows default to `1x` cardinality offline unless paired with `live-telemetry: "true"`. Full details in [CAPABILITIES_AND_LIMITATIONS.md](https://github.com/minici-dev/minici-cost-action/blob/main/docs/CAPABILITIES_AND_LIMITATIONS.md) and [BENCHMARK_217_CASES_3ARM_RESULTS.md](https://github.com/minici-dev/minici-cost-action/blob/main/docs/BENCHMARK_217_CASES_3ARM_RESULTS.md).
+Local reusable workflows (`uses: ./.github/workflows/...`) resolve automatically without double-counting orchestrator jobs. Dynamic runtime matrices (`${{ fromJSON(...) }}`), YAML merge anchors (`<<: *base`), and cross-repository reusable workflows default to `1x` cardinality offline unless paired with `live-telemetry: "true"`. Full details in [CAPABILITIES_AND_LIMITATIONS.md](https://github.com/minici-dev/minici-cost-action/blob/main/docs/CAPABILITIES_AND_LIMITATIONS.md).
 
 </details>
 

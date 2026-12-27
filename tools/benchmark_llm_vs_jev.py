@@ -42,7 +42,7 @@ from jev_systemone_server import ClassifierEngine, make_handler  # noqa: E402
 MINICI_BIN = REPO_ROOT / "target" / "release" / "minici"
 GOLDEN_JSON = REPO_ROOT / "tests" / "golden_baseline_10_repos.json"
 DEFAULT_JSON_OUT = REPO_ROOT / "tests" / "benchmark_llm_vs_jev_results.json"
-DEFAULT_MD_OUT = REPO_ROOT / "docs" / "BENCHMARK_217_CASES_3ARM_RESULTS.md"
+DEFAULT_MD_OUT = REPO_ROOT / "benchmark_out" / "BENCHMARK_217_CASES_3ARM_RESULTS.md"
 
 ALLOWED_RUNNER_SKUS = [
     "ubuntu-latest",
