@@ -2606,7 +2606,7 @@ fn print_subcommand_help(sub: &str) -> bool {
         "login" => println!(
             "Usage: minici login [KEY] [OPTIONS]\n\n\
              Save, verify, or remove an optional Polar.sh Cloud License Key for paid plans.\n\
-             Plans (as of 0.9.2, may change): Starter $1, Pro $10, Team Flex.\n\n\
+             Plans (as of 0.9.2, may change): Starter $1, Pro $10, Team $30.\n\n\
              OPTIONS:\n\
                [KEY], --key, --token <KEY>    License key to save (a key on the command line may end up in shell history)\n\
                --status                       Show the saved license status\n\
@@ -4917,7 +4917,7 @@ fn main() {
                 println!(
                     "MiniCI Local CLI, MCP & GitHub Action are 100% Free ($0) with no login required.\n\
                      To enable optional Cloud Sync (`minici share`, 30d/365d trend badges, Friday Slack digests):\n\
-                     1. Get a $1 Starter, $10 Pro, or Team Flex key at {checkout_url}\n\
+                     1. Get a $1 Starter, $10 Pro, or $30 Team key at {checkout_url}\n\
                      2. Run: minici login <MINICI_KEY>"
                 );
                 return;
