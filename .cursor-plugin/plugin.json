@@ -10,6 +10,14 @@
   "homepage": "https://minici.dev",
   "repository": "https://github.com/minici-dev/minici-cost-action",
   "license": "Apache-2.0",
-  "skills": "./skills",
+  "keywords": [
+    "ci-cd",
+    "github-actions",
+    "gitlab-ci",
+    "finops",
+    "cost-optimization",
+    "arm64",
+    "devops"
+  ],
   "mcpServers": "./.mcp.json"
 }

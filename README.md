@@ -318,9 +318,36 @@ minici init-hooks --path .
 | **35+ Agents (`skills.sh`)** | [`skills/minici-cost/SKILL.md`](https://github.com/minici-dev/minici-cost-action/blob/main/skills/minici-cost/SKILL.md) | Progressive-disclosure CI FinOps runbook + auto-bootstrap installer |
 | **Google Antigravity** | [`plugin.json`](https://github.com/minici-dev/minici-cost-action/blob/main/plugin.json) + `.agents/skills/minici-cost/` | Native plugin card, starter prompts, `SKILL.md`, and `PreToolUse`/`PostToolUse` hooks |
 | **Claude Code** | [`.claude-plugin/plugin.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.claude-plugin/plugin.json) + [`.mcp.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.mcp.json) | 1-step `/plugin install`, `/minici-cost` skill, and 8-tool stdio MCP server |
-| **Cursor** | [`.cursor-plugin/plugin.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.cursor-plugin/plugin.json) + `.cursor/skills/` | Native Cursor plugin bundle (`skills/` + `.mcp.json`) |
+| **Cursor** | [`.cursor-plugin/plugin.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.cursor-plugin/plugin.json) + [`.cursor-plugin/marketplace.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.cursor-plugin/marketplace.json) | Cursor plugin: `minici-cost` skill + 8-tool stdio MCP server (see [Cursor plugin](#cursor-plugin)) |
 | **OpenAI Codex & ChatGPT** | [`skills/minici-cost/agents/openai.yaml`](https://github.com/minici-dev/minici-cost-action/blob/main/skills/minici-cost/agents/openai.yaml) + `.agents/skills/` | `$minici-cost` UI card, implicit workflow invocation, and starter prompt |
 | **GitHub Copilot & VS Code** | `.github/skills/minici-cost/SKILL.md` + `.vscode/mcp.json` | Workspace Copilot skill + stdio MCP server |
+
+### Cursor plugin
+
+Bundles the `minici-cost` skill and the 8-tool `minici` MCP server for Cursor.
+
+**Install**
+
+1. Install the `minici` binary and check it is on `PATH`: `minici --version`.
+2. Clone the plugin into Cursor's local plugin folder:
+
+   ```bash
+   git clone --depth 1 https://github.com/minici-dev/minici-cost-action.git ~/.cursor/plugins/local/minici-cost
+   ```
+
+3. Restart Cursor, or run `Developer: Reload Window`.
+
+Cursor loads local plugins only from inside `~/.cursor/plugins/local/`, so a symlink to another checkout is rejected.
+
+**Use**
+
+Ask the agent to audit your CI/CD spend, for example "audit our CI costs" or "what does this PR add to CI?". The skill runs `minici breakdown`, `minici diff` and `minici shrink`. Set `GITHUB_TOKEN` if you hit GitHub API rate limits.
+
+**Included**
+
+- [`skills/minici-cost/SKILL.md`](https://github.com/minici-dev/minici-cost-action/blob/main/skills/minici-cost/SKILL.md): the CI FinOps runbook
+- [`.mcp.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.mcp.json): the stdio MCP server, started with `minici mcp`
+- [`.cursor-plugin/marketplace.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.cursor-plugin/marketplace.json): marketplace index for this repo
 
 ---
 
