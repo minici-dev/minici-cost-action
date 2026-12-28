@@ -20,6 +20,10 @@
 </p>
 
 <p align="center">
+  <a href="https://mcprush.com/to/minici-mcp?ref=badge"><img width="380" height="200" src="https://mcprush.com/badge/minici-mcp/card.svg" alt="Minici MCP server" /></a>
+</p>
+
+<p align="center">
   <a href="#what-your-team-sees-on-every-pull-request">PR Preview</a> &middot;
   <a href="#15-second-github-action-quickstart">Action Quickstart</a> &middot;
   <a href="#1-click-slack-bot-install">1-Click Slack Install</a> &middot;
