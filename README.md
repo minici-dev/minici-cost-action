@@ -12,11 +12,9 @@
 
 <p align="center">
   <a href="https://github.com/marketplace/actions/minici-ci-cd-cost-breakdown-pr-diff-quota-receipt"><img src="https://img.shields.io/badge/Marketplace-MiniCI_Cost_Action-0969da?logo=github" alt="GitHub Marketplace" /></a>
-  <a href="https://www.claudemarketplace.net/skills/minici-cost"><img src="https://www.claudemarketplace.net/badge/listed.svg" alt="Listed on Claude Code Marketplace" height="20" /></a>
   <a href="https://github.com/minici-dev/minici-cost-action/actions/workflows/ci.yml"><img src="https://github.com/minici-dev/minici-cost-action/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/minici-dev/minici-cost-action/releases/latest"><img src="https://img.shields.io/github/v/release/minici-dev/minici-cost-action?color=0ea5e9&amp;label=release" alt="Release" /></a>
   <a href="https://github.com/minici-dev/minici-cost-action/blob/main/crates/minici/Cargo.toml"><img src="https://img.shields.io/badge/rust-std_only_(0_crates)-f97316.svg" alt="Pure Rust" /></a>
-  <a href="https://buy.polar.sh/polar_cl_SCcWdjeIJvtwoa3JKBo5ouVXBL0yBv40bzuZr36iPMm"><img src="https://img.shields.io/badge/Plans_%26_Checkout-Polar.sh-10b981" alt="MiniCI Plans on Polar" /></a>
 </p>
 
 <p align="center">
@@ -243,11 +241,11 @@ The [Infracost pricing page](https://www.infracost.io/pricing/) currently lists 
 Build the pinned release with Cargo, or download release binaries and checksums from [GitHub Releases](https://github.com/minici-dev/minici-cost-action/releases/latest):
 
 ```bash
-# Option A: Install from a pinned source revision
-cargo install --locked --git https://github.com/minici-dev/minici-cost-action.git --rev 5c2152f912efcfaf89f82d6cbee3b0dd455a2bba minici
+# Option A: Install a released version from git
+cargo install --locked --git https://github.com/minici-dev/minici-cost-action.git --tag v0.9.11 minici
 
-# Option B: Build from a local checkout
-cargo install --locked --path crates/minici
+# Option B: Build from a local checkout of the same release
+git checkout v0.9.11 && cargo install --locked --path crates/minici
 ```
 
 Try it immediately — locally or against any public GitHub repo without cloning:
@@ -326,7 +324,7 @@ minici init-hooks --path .
 | **OpenAI Codex & ChatGPT** | [`skills/minici-cost/agents/openai.yaml`](https://github.com/minici-dev/minici-cost-action/blob/main/skills/minici-cost/agents/openai.yaml) | `$minici-cost` UI card, implicit workflow invocation, and starter prompt. `minici init-hooks --path .` writes `.agents/skills/` |
 | **GitHub Copilot & VS Code** | [`skills/minici-cost/SKILL.md`](https://github.com/minici-dev/minici-cost-action/blob/main/skills/minici-cost/SKILL.md) | `minici init-hooks --path .` writes `.github/skills/minici-cost/SKILL.md` and `.vscode/mcp.json` into a project (stdio MCP server) |
 
-**Local setup (CLI 0.9.11):** the plugin's `.mcp.json` runs `minici mcp`, so the `minici` binary must be on PATH. The npm wrapper (`npx -y @minici/minici`) runs the binary but does not put `minici` on PATH. Install from the [v0.9.11 release](https://github.com/minici-dev/minici-cost-action/releases/tag/v0.9.11) or with `cargo install --locked --path crates/minici` from a clone. `breakdown --path .` and a `shrink --path .` dry run were run against this repo. The Cursor and VS Code apps themselves were not run. `minici_sync_live`, `minici_shrink` and `minici_migrate` are marked as write tools. There is no Cursor or VS Code marketplace listing, so install the plugin from a clone.
+**Local setup (CLI 0.9.11):** the plugin's `.mcp.json` runs `minici mcp`, so the `minici` binary must be on PATH. The npm wrapper (`npx -y @minici/minici`) runs the binary but does not put `minici` on PATH. Install from the [v0.9.11 release](https://github.com/minici-dev/minici-cost-action/releases/tag/v0.9.11) or with `cargo install --locked --git https://github.com/minici-dev/minici-cost-action.git --tag v0.9.11 minici`. `breakdown --path .` and a `shrink --path .` dry run were run against this repo. The Cursor and VS Code apps themselves were not run. `minici_sync_live`, `minici_shrink` and `minici_migrate` are marked as write tools. There is no Cursor or VS Code marketplace listing, so install the plugin from a clone.
 
 ---
 
