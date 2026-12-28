@@ -320,11 +320,13 @@ minici init-hooks --path .
 | AI Agent / Ecosystem | Included Manifest / Path | What It Enables |
 | :--- | :--- | :--- |
 | **35+ Agents (`skills.sh`)** | [`skills/minici-cost/SKILL.md`](https://github.com/minici-dev/minici-cost-action/blob/main/skills/minici-cost/SKILL.md) | Progressive-disclosure CI FinOps runbook + auto-bootstrap installer |
-| **Google Antigravity** | [`plugin.json`](https://github.com/minici-dev/minici-cost-action/blob/main/plugin.json) + `.agents/skills/minici-cost/` | Native plugin card, starter prompts, `SKILL.md`, and `PreToolUse`/`PostToolUse` hooks |
+| **Google Antigravity** | [`plugin.json`](https://github.com/minici-dev/minici-cost-action/blob/main/plugin.json) | Native plugin card and starter prompts. `minici init-hooks --path .` writes `.agents/skills/minici-cost/` and the hooks into your project |
 | **Claude Code** | [`.claude-plugin/plugin.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.claude-plugin/plugin.json) + [`.mcp.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.mcp.json) | 1-step `/plugin install`, `/minici-cost` skill, and 8-tool stdio MCP server |
-| **Cursor** | [`.cursor-plugin/plugin.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.cursor-plugin/plugin.json) + `.cursor/skills/` | Native Cursor plugin bundle (`skills/` + `.mcp.json`) |
-| **OpenAI Codex & ChatGPT** | [`skills/minici-cost/agents/openai.yaml`](https://github.com/minici-dev/minici-cost-action/blob/main/skills/minici-cost/agents/openai.yaml) + `.agents/skills/` | `$minici-cost` UI card, implicit workflow invocation, and starter prompt |
-| **GitHub Copilot & VS Code** | `.github/skills/minici-cost/SKILL.md` + `.vscode/mcp.json` | Workspace Copilot skill + stdio MCP server |
+| **Cursor** | [`.cursor-plugin/plugin.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.cursor-plugin/plugin.json) + [`skills/`](https://github.com/minici-dev/minici-cost-action/blob/main/skills/) + [`.mcp.json`](https://github.com/minici-dev/minici-cost-action/blob/main/.mcp.json) | Plugin bundle with the skill and the 8-tool MCP server. Needs the `minici` CLI on PATH. `minici init-hooks --path .` writes `.cursor/skills/` into a project |
+| **OpenAI Codex & ChatGPT** | [`skills/minici-cost/agents/openai.yaml`](https://github.com/minici-dev/minici-cost-action/blob/main/skills/minici-cost/agents/openai.yaml) | `$minici-cost` UI card, implicit workflow invocation, and starter prompt. `minici init-hooks --path .` writes `.agents/skills/` |
+| **GitHub Copilot & VS Code** | [`skills/minici-cost/SKILL.md`](https://github.com/minici-dev/minici-cost-action/blob/main/skills/minici-cost/SKILL.md) | `minici init-hooks --path .` writes `.github/skills/minici-cost/SKILL.md` and `.vscode/mcp.json` into a project (stdio MCP server) |
+
+**Local setup (CLI 0.9.11):** the plugin's `.mcp.json` runs `minici mcp`, so the `minici` binary must be on PATH. The npm wrapper (`npx -y @minici/minici`) runs the binary but does not put `minici` on PATH. Install from the [v0.9.11 release](https://github.com/minici-dev/minici-cost-action/releases/tag/v0.9.11) or with `cargo install --locked --path crates/minici` from a clone. `breakdown --path .` and a `shrink --path .` dry run were run against this repo. The Cursor and VS Code apps themselves were not run. `minici_sync_live`, `minici_shrink` and `minici_migrate` are marked as write tools. There is no Cursor or VS Code marketplace listing, so install the plugin from a clone.
 
 ---
 
