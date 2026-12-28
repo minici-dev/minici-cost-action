@@ -1,7 +1,7 @@
 {
   "name": "minici-cost",
   "description": "Deterministic sub-millisecond CI/CD cost breakdown, Pull Request cost diff, ARM64 runner right-sizing, and comment-preserving YAML optimization across 7 CI platforms.",
-  "version": "0.9.1",
+  "version": "0.9.11",
   "icon": "web/minici-icon-512.png",
   "author": {
     "name": "MiniCI",
