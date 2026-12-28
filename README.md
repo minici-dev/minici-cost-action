@@ -16,7 +16,7 @@
   <a href="https://github.com/minici-dev/minici-cost-action/actions/workflows/ci.yml"><img src="https://github.com/minici-dev/minici-cost-action/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/minici-dev/minici-cost-action/releases/latest"><img src="https://img.shields.io/github/v/release/minici-dev/minici-cost-action?color=0ea5e9&amp;label=release" alt="Release" /></a>
   <a href="https://github.com/minici-dev/minici-cost-action/blob/main/crates/minici/Cargo.toml"><img src="https://img.shields.io/badge/rust-std_only_(0_crates)-f97316.svg" alt="Pure Rust" /></a>
-  <a href="https://buy.polar.sh/polar_cl_SCcWdjeIJvtwoa3JKBo5ouVXBL0yBv40bzuZr36iPMm"><img src="https://img.shields.io/badge/Plans_%26_Checkout-Polar.sh-10b981" alt="MiniCI Plans on Polar" /></a>
+  <a href="https://minici.dev/#pricing"><img src="https://img.shields.io/badge/Plans_%26_Pricing-minici.dev-10b981" alt="MiniCI Plans" /></a>
 </p>
 
 <p align="center">
@@ -488,7 +488,7 @@ Local reusable workflows (`uses: ./.github/workflows/...`) resolve automatically
 
 <p align="center">
   Licensed under <a href="https://github.com/minici-dev/minici-cost-action/blob/main/LICENSE">Apache-2.0</a> &middot;
-  <a href="https://buy.polar.sh/polar_cl_SCcWdjeIJvtwoa3JKBo5ouVXBL0yBv40bzuZr36iPMm">Plans (Polar.sh)</a> &middot;
+  <a href="https://minici.dev/#pricing">Plans</a> &middot;
   <a href="https://polar.sh/minici/portal">Customer Portal</a> &middot;
   Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a>.
 </p>
