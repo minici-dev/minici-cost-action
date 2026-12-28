@@ -492,7 +492,5 @@ Local reusable workflows (`uses: ./.github/workflows/...`) resolve automatically
 
 <p align="center">
   Licensed under <a href="https://github.com/minici-dev/minici-cost-action/blob/main/LICENSE">Apache-2.0</a> &middot;
-  <a href="https://buy.polar.sh/polar_cl_SCcWdjeIJvtwoa3JKBo5ouVXBL0yBv40bzuZr36iPMm">Plans (Polar.sh)</a> &middot;
-  <a href="https://polar.sh/minici/portal">Customer Portal</a> &middot;
   Built in pure Rust by the <a href="https://github.com/minici-dev">MiniCI maintainers</a>.
 </p>
