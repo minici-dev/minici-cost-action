@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.11
+
+- Declare MCP tool annotations for all eight tools. `minici_sync_live`, `minici_shrink` and `minici_migrate` are marked as writers; the rest are read-only.
+- Report the package version in the MCP `initialize` response instead of a fixed `0.9.0`.
+
 ## 0.9.7
 
 - Resolve public GitHub repository targets for optimizer previews and reject remote write requests.
